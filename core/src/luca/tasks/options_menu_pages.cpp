@@ -22,6 +22,7 @@
 #include "nyan/luca/tasks/language_list.hpp"
 #include "nyan/luca/tasks/options_menu.hpp"
 #include "nyan/luca/tasks/script.hpp"
+#include "nyan/luca/text_object.hpp"
 
 namespace nyan::luca {
 
@@ -160,13 +161,25 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
 
 // ---- what the pages share ---------------------------------------------------------------------------------------------
 
+// CARTAGRA.exe 0x14036a0c0: the names (0x1410e6150, got through 0x1401dcdc0) of the languages the game offers (0x140592a0c, 0x140592a10).
+// 0x140362850 makes each a text in that language alone, so its letters are that language's whatever the game's is now.
+std::vector<OptionsPage::Texts> OptionsMenu::languageWords() const {
+    const LanguageStrings names = fixedText(*engine_.exe, FixedText::LanguageName);
+    std::vector<OptionsPage::Texts> all;
+    for (const Language offered : engine_.languages()) {
+        const auto language = static_cast<size_t>(offered);
+        all.emplace_back()[language] = names[static_cast<size_t>(languageWithText(names, static_cast<int>(offered)))];
+    }
+    return all;
+}
+
 OptionsPage& OptionsMenu::makePage(OptionsTab tab, const std::function<void(OptionsPage&)>& prepare,
                                    const std::function<void(OptionsPage&, size_t row)>& afterRow) {
     const OptionsTabRows& rows = optionsTabRows(engine_.game, tab);
     OptionsPage& page = list_.addOptionsPage(optionWords(*engine_.exe, rows.name));
     if (prepare) prepare(page);
     if (!afterRow) {
-        addOptionRows(page, rows, *engine_.exe, options());
+        addOptionRows(page, rows, *engine_.exe, options(), languageWords());
         return page;
     }
     // Row by row, for a maker that does something between two rows.
@@ -174,7 +187,7 @@ OptionsPage& OptionsMenu::makePage(OptionsTab tab, const std::function<void(Opti
         OptionsTabRows one;
         one.tab = rows.tab;
         one.rows.push_back(rows.rows[i]);
-        addOptionRows(page, one, *engine_.exe, options());
+        addOptionRows(page, one, *engine_.exe, options(), languageWords());
         afterRow(page, i);
     }
     return page;

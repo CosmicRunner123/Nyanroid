@@ -97,6 +97,6 @@ OptionsPage::TextLooks textLooks(const OptionRow::Letters& letters);
 
 // Puts a tab's rows on its page. `languages`: the words for a row with languageNames.
 void addOptionRows(OptionsPage& page, const OptionsTabRows& tab, const ExeImage& exe, Options& options,
-                   const std::vector<OptionsPage::Texts>& languages = {});
+                   const std::vector<OptionsPage::Texts>& languages);
 
 }  // namespace nyan::luca
