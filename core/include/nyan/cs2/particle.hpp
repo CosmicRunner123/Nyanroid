@@ -94,6 +94,12 @@ struct ParticleMixing {
     bool alpha = true, colour = true;  // false: a new one at random each update, which stays the update's
     bool bytesWrap = false;            // a colour's byte runs on past 255 to 0 (then it stays the update's)
     int32_t stillTurn = -1;            // a record whose turn is a new one at random each update: that stays
+    // The records from here on are pieces of which each update throws off another: held until its update, the newest
+    // and brightest would be missing from every picture between, and the whole would pulse. It comes up where it is
+    // thrown, by its alpha, while the piece that ended there goes out (ParticleAhead::Comes). -1: none.
+    int32_t thrownFrom = -1;
+    // The most the effect turns a record's corners in an update, where it does so itself (ParticleEffect::corners).
+    float cornerTurn = 0;
     // The texture's part: Own, a change of it is another picture (the record waits for the update). Frames, an
     // animation's frames on a record that moves on under them. Scrolls, it moves over the texture.
     enum class Uv : uint8_t { Own, Frames, Scrolls } uv = Uv::Own;
@@ -165,6 +171,8 @@ public:
     // Where the last update had its plane.
     const std::array<float, 2>& lastPlane() const { return planePos_; }
     const ParticleMixing& mixing() const { return mix_; }
+    // Record i on that way, neither held nor coming up.
+    ParticleRecord between(const ParticleAhead& way, size_t i, float part) const;
 
 protected:
     explicit ParticleEffect(const ParticleParams& params, uint32_t seed);
@@ -174,6 +182,9 @@ protected:
     // globals are the same object's until foresee gives the copy others.
     virtual std::unique_ptr<ParticleEffect> copy() const = 0;
     virtual void take(const ParticleEffect& e) = 0;
+    // The corners of record i that part of the way to the next update, for an effect that turns them itself: mixed in a
+    // straight line they would come closer together on the way.
+    virtual void corners(const ParticleEffect& next, size_t i, float part, ParticleRecord& r) const { (void)next, (void)i, (void)part, (void)r; }
     // The record is somewhere else from here on (ParticleRecord::cut).
     static void jump(ParticleRecord& r) { ++r.cut; }
     ParticleParams params_;
@@ -212,6 +223,7 @@ private:
 // its picture changes and where a corner goes past the eye; all of them are when the layer's floats were set since
 // the last update, and when the plane jumps that the effect follows.
 struct ParticleAhead {
+    enum : uint8_t { Goes, Held, Comes };  // (Comes: ParticleMixing::thrownFrom)
     uint64_t frame = 0;
     std::unique_ptr<ParticleEffect> next;
     std::vector<uint8_t> hold;  // by record
@@ -243,7 +255,7 @@ struct ParticleQuad {
 //
 // `ahead` and `part`: a picture between two updates, that part of the way to the next. The records' own values are
 // mixed and then put on the screen (a turning quad's corners, mixed there, would shrink it), in the order of the
-// update that was drawn last.
+// update that was drawn last; pieces that come up (ParticleAhead::Comes) are drawn after them, all in additive layers.
 std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float screenW, float screenH, int32_t layerAlpha,
                                            const ParticleAhead* ahead = nullptr, float part = 0);
 // A layer's opacity as the engine keeps it for that: 255 and over made 0x100, so that a full layer

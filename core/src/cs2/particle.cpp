@@ -3640,6 +3640,7 @@ public:
         trail_ = count != 0 ? count - 1 : 0;
         if (count == 0) return;
         if (trail_ > 0) mix_.stillTurn = 0;  // (the head: another turn at random with each piece, one an update)
+        mix_.thrownFrom = 1;
         pieces_.resize(trail_);
         ParticleRecord& r = records_[0];
         const auto& f = p.f;
@@ -3670,8 +3671,10 @@ public:
             if (rising3_ && f[4] < static_cast<float>(counter_)) phase_ = 1, start_ = counter_;
         } else if (phase_ == 1) {
             const float lo = static_cast<float>(start_), hi = f[5] + lo, x = static_cast<float>(counter_);
+            // There in one update, or it sets out from elsewhere than it waited (floats a line set meanwhile).
+            if (f[5] <= 1 || (!going_ && r.pos != std::array<float, 3>{f[0], f[1], f[2]})) jump(r);
+            going_ = true;
             r.pos = {mapRange(f[0], f[6], lo, hi, x), mapRange(f[1], f[7], lo, hi, x), mapRange(f[2], f[8], lo, hi, x)};
-            if (f[5] <= 1) jump(r);  // there in one update
             r.rot[2] = spin_ + r.rot[2];
             if (hi < x) phase_ = 2, start_ = counter_;
         }
@@ -3728,6 +3731,7 @@ private:
     std::vector<Piece> pieces_;
     uint32_t trail_ = 0;
     int32_t counter_ = 0, start_ = 0, phase_ = 0;  // the head's
+    bool going_ = false;                           // it has set out (for smooth motion only)
     float spin_ = 0;
 };
 
@@ -6021,6 +6025,7 @@ class SwordSpark : public Copied<SwordSpark> {
 public:
     SwordSpark(const ParticleParams& p, uint32_t seed) : Copied(p, seed) {
         if (p.f[4] < 1.0f) blend_ = 1;
+        mix_.cornerTurn = 1.8f;  // (three spins of 0.6 at most)
         state_.resize(records_.size());
         for (size_t i = 0; i < records_.size(); ++i) spawn(i);
     }
@@ -6045,14 +6050,7 @@ public:
                 setAlpha(r, static_cast<int32_t>(mapRange(static_cast<float>(s.from), 0, f[7], f[8], t)));
                 if (f[8] < t) s.phase = 3, s.from = s.counter, setAlpha(r, 0);
             }
-            Mat m = identity();
-            plugRotate(m, s.rot[0], s.rot[1], s.rot[2]);
-            m[12] = m[12] + s.pos[0], m[13] = s.pos[1] + m[13], m[14] = s.pos[2] + m[14];
-            m = mul(scaling(s.scale, s.scale, 1.0f), m);
-            for (size_t j = 0; j < 4; ++j) {
-                const auto v = transform(corner(j), m);
-                r.v[j].x = v[0], r.v[j].y = v[1], r.v[j].z = v[2];
-            }
+            place(r, s.pos, s.rot, s.scale);
             const float e1x = r.v[1].x - r.v[0].x, e1y = r.v[1].y - r.v[0].y, e1z = r.v[1].z - r.v[0].z;
             const float e2x = r.v[2].x - r.v[0].x, e2y = r.v[2].y - r.v[0].y, e2z = r.v[2].z - r.v[0].z;
             float nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
@@ -6074,6 +6072,28 @@ private:
     std::array<float, 3> corner(size_t j) const {
         const float x = params_.texW * 0.5f, y = params_.texH * 0.5f;
         return {(j & 1) ? x : -x, (j & 2) ? y : -y, 0};
+    }
+
+    void place(ParticleRecord& r, const std::array<float, 3>& pos, const std::array<float, 3>& rot, float scale) const {
+        Mat m = identity();
+        plugRotate(m, rot[0], rot[1], rot[2]);
+        m[12] = m[12] + pos[0], m[13] = pos[1] + m[13], m[14] = pos[2] + m[14];
+        m = mul(scaling(scale, scale, 1.0f), m);
+        for (size_t j = 0; j < 4; ++j) {
+            const auto v = transform(corner(j), m);
+            r.v[j].x = v[0], r.v[j].y = v[1], r.v[j].z = v[2];
+        }
+    }
+
+    // On between its turns, as the effect turns it.
+    void corners(const ParticleEffect& next, size_t i, float part, ParticleRecord& r) const override {
+        const State &a = state_[i], &b = static_cast<const SwordSpark&>(next).state_[i];
+        std::array<float, 3> pos{}, rot{};
+        for (size_t k = 0; k < 3; ++k) {
+            pos[k] = a.pos[k] + (b.pos[k] - a.pos[k]) * part;
+            rot[k] = a.rot[k] + (b.rot[k] - a.rot[k]) * part;
+        }
+        place(r, pos, rot, a.scale);
     }
 
     void spawn(size_t i) {
@@ -7070,15 +7090,26 @@ float reach(const ParticleRecord& r) {
     return sum;
 }
 
+// How far a corner the effect turns itself can be from the line between its ends (ParticleMixing::cornerTurn).
+float cornerBulge(const ParticleRecord& r, float turn) {
+    if (turn <= 0) return 0;
+    std::array<float, 3> middle{};
+    for (const auto& v : r.v) middle[0] += v.x / 4, middle[1] += v.y / 4, middle[2] += v.z / 4;
+    float most = 0;
+    for (const auto& v : r.v) most = std::max(most, std::hypot(v.x - middle[0], v.y - middle[1], v.z - middle[2]));
+    return most * std::min(turn * turn / 8.0f, 2.0f);
+}
+
 // Whether a corner goes past the eye (1000 before the screen) on the way from one update to the next, or a turn may
 // take it there: the perspective would throw it across the screen. Both ends well before the eye, as nearly always,
 // need no matrices.
 bool passesEye(const ParticleRecord& a, const ParticleRecord& b, const ParticleMixing& mix) {
     const float ra = reach(a), rb = reach(b);
-    if (a.pos[2] + ra < 1000.0f && b.pos[2] + rb < 1000.0f) return false;
+    const float own = std::max(cornerBulge(a, mix.cornerTurn), cornerBulge(b, mix.cornerTurn));
+    if (a.pos[2] + ra + own < 1000.0f && b.pos[2] + rb + own < 1000.0f) return false;
     // A turn's arc goes past the line between its ends by no more than this.
     const float turn = std::fabs(turnBy(a.rot[0], b.rot[0], mix.shortTurn[0])) + std::fabs(turnBy(a.rot[1], b.rot[1], mix.shortTurn[1]));
-    const float bulge = std::max(ra, rb) * std::min(turn * turn / 8.0f, 2.0f);
+    const float bulge = std::max(ra, rb) * std::min(turn * turn / 8.0f, 2.0f) + own;
     const Mat ma = recordMatrix(a), mb = recordMatrix(b);
     for (size_t k = 0; k < 4; ++k) {
         const float da = 1000.0f - cornerPlace(a, k, ma)[2], db = 1000.0f - cornerPlace(b, k, mb)[2];
@@ -7155,18 +7186,29 @@ const ParticleAhead& ParticleEffect::foresee(uint64_t frame, const std::array<fl
     way.moves = false;
     const std::vector<ParticleRecord>& to = next.records_;
     const bool still = floatsSet_ || (leaps && next.followsPlane_);
-    way.hold.assign(records_.size(), 1);
+    way.hold.assign(records_.size(), ParticleAhead::Held);
     for (size_t i = 0; i < records_.size() && !still; ++i) {
         const ParticleRecord &a = records_[i], &b = to[i];
+        if (a.cut != b.cut && mix_.thrownFrom >= 0 && static_cast<int32_t>(i) >= mix_.thrownFrom && !unseen(b)) {
+            way.hold[i] = ParticleAhead::Comes;
+            way.moves = true;
+            continue;
+        }
         if (a.cut != b.cut || unseen(a) || unseen(b) || (mix_.uv == ParticleMixing::Uv::Own && !samePicture(a, b))) continue;
         if (passesEye(a, b, mix_)) continue;
-        way.hold[i] = 0;
+        way.hold[i] = ParticleAhead::Goes;
         way.moves = way.moves || differ(a, b, mix_, static_cast<int32_t>(i) != mix_.stillTurn);
     }
     return way;
 }
 
 void ParticleEffect::dropAhead() { ahead_.way.reset(); }
+
+ParticleRecord ParticleEffect::between(const ParticleAhead& way, size_t i, float part) const {
+    ParticleRecord r = mixedRecord(records_[i], way.next->records_[i], part, mix_, static_cast<int32_t>(i) != mix_.stillTurn);
+    if (mix_.cornerTurn > 0) corners(*way.next, i, part, r);
+    return r;
+}
 
 std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float screenW, float screenH, int32_t layerAlpha,
                                            const ParticleAhead* ahead, float part) {
@@ -7199,11 +7241,19 @@ std::vector<ParticleQuad> projectParticles(const ParticleEffect& effect, float s
         out.push_back(q);
     };
     const bool between = ahead && part > 0;
+    const auto dimmed = [](ParticleRecord r, float by) {
+        for (auto& v : r.v) v.alpha = mixedByte(0, v.alpha, by, false);
+        return r;
+    };
     for (size_t i : order) {
         const ParticleRecord& r = recs[i];
         if (r.draw == 0) continue;  // the layer's +0x32c (Happiness 0x4fcf70)
-        if (!between || ahead->hold[i]) put(r);
-        else put(mixedRecord(r, ahead->next->records()[i], part, effect.mixing(), static_cast<int32_t>(i) != effect.mixing().stillTurn));
+        if (!between || ahead->hold[i] == ParticleAhead::Held) put(r);
+        else if (ahead->hold[i] == ParticleAhead::Comes) put(dimmed(r, 1 - part));
+        else put(effect.between(*ahead, i, part));
+    }
+    for (size_t i = 0; between && i < recs.size(); ++i) {
+        if (ahead->hold[i] == ParticleAhead::Comes) put(dimmed(ahead->next->records()[i], part));
     }
     return out;
 }

@@ -1680,6 +1680,70 @@ void testParticlesSmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion with a menu up over a story in which only particles move: they keep to the frames there, and no frame
+// is drawn once more, unseen, for them. A menu that opens between two frames does not take the picture back.
+void testParticlesMenu(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-particles-menu-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* line : {"particle3 0 sakura white 40 5000 -1 1 60 90 200 1", "wait 10"}) lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "One"});
+    lines.push_back({T::Input, ""});
+    const std::string menu = "#DEFINE\nCPLANE card\n#OBJECT POS SIZE COLOR PRI DISP\ncard 40,40 200,120 0xffffe040 45000 1\n#START\nnext A\n#A\nwait 5\n#END\n";
+    std::ofstream(dir / "scene.int", std::ios::binary)
+        << kifFile({{"start.cst", cstFile(lines)}, {"config.fes", fesFile(menu)}, {"white.hg3", whitePicture(32)}});
+    constexpr int kW = 320, kH = 180;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    Session::Options o;
+    o.fallbackFont = font;
+    GameSession s(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+    s.setSmoothMotion(true);
+    Session::Time now = std::chrono::steady_clock::now();
+    s.setClock([&] { return now; });
+    double last = 0;
+    int back = 0;
+    const auto refresh = [&] {
+        now += std::chrono::nanoseconds(1000000000 / 240);
+        s.frame(kW, kH, fbo);
+        back += s.shownFrame() < last;
+        last = s.shownFrame();
+    };
+    const auto past = [&] { return s.shownFrame() - static_cast<double>(s.frameNumber()); };
+    int between = 0;
+    while (s.frameNumber() < 60) refresh(), between += past() > 0;
+    CHECK(between > 100);
+    while (past() < 0.2 || past() > 0.6) refresh();
+    const uint64_t n = s.frameNumber();
+    s.game().openSystemScreen("config");
+    CHECK(s.game().systemScreen() != nullptr);
+    refresh();
+    CHECK_EQ(s.frameNumber(), n);
+    CHECK(past() > 0);
+    while (s.frameNumber() == n) refresh();
+    const uint64_t unseen = s.settledFrames();
+    between = 0;
+    while (s.frameNumber() < n + 60) refresh(), between += past() > 0;
+    CHECK(s.game().systemScreen() != nullptr);
+    CHECK_EQ(between, 0);
+    CHECK_EQ(s.settledFrames(), unseen);
+    CHECK_EQ(back, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // Smooth motion of an E-mote character's pose, on a made-up one: a loop, blinks, springs, changes at once and
 // eased, a crossfade. Whole frames are those without smooth motion, whatever was shown between them; the
 // pictures between are the same however they came about; and the character turns evenly.
@@ -2291,6 +2355,7 @@ int main() {
         testCardSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCharacterSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testParticlesMenu(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testAfterBends(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();

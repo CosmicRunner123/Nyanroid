@@ -1725,8 +1725,9 @@ void testParticlesAhead() {
                     const auto end = projectParticles(x, 1280, 720, 256, &way, 1);
                     const auto far = projectParticles(*way.next, 1280, 720, 256);
                     if (!way.moves) whole += !same(frame, projectParticles(x, 1280, 720, 256, &way, 0.5f));
-                    size_t loose = 0;
+                    size_t loose = 0, comes = 0;
                     for (size_t i = 0; i < from.size(); ++i) {
+                        comes += way.hold[i] == ParticleAhead::Comes;
                         held += way.hold[i], between += !way.hold[i], loose += !way.hold[i];
                         if (way.hold[i]) continue;
                         outside += from[i].draw == 0 || to[i].draw == 0 || from[i].cut != to[i].cut;
@@ -1746,7 +1747,7 @@ void testParticlesAhead() {
                     for (size_t i = 0; i < from.size(); ++i) {
                         if (!way.hold[i]) steps[k][i] = {to[i].pos[0] - from[i].pos[0], to[i].pos[1] - from[i].pos[1], to[i].pos[2] - from[i].pos[2]};
                     }
-                    CHECK_EQ(end.size(), frame.size());
+                    CHECK_EQ(end.size(), frame.size() + comes);  // (what comes up is drawn beside what goes)
                     // All the way there is the next update's own quad (its corners; the turns that go the short way
                     // end at the same one).
                     size_t there = 0;
@@ -1822,6 +1823,109 @@ void testParticlesAhead() {
         CHECK_EQ(streaks, 0);
         CHECK_EQ(moves > 0, std::string_view(c.name).find("filmnoise") == std::string_view::npos);  // (it only flickers)
     }
+}
+
+// Smooth motion of an effect that throws off a piece with each update: what is on the screen, by its size and alpha,
+// is no less between two updates than at them, and the new piece is seen only where it is thrown.
+void testParticlesThrown() {
+    using namespace nyan::cs2;
+    const auto light = [](const std::vector<ParticleQuad>& quads) {
+        double sum = 0;
+        for (const auto& q : quads) {
+            const double wide = std::hypot(q.c[1][0] - q.c[0][0], q.c[1][1] - q.c[0][1]), high = std::hypot(q.c[2][0] - q.c[0][0], q.c[2][1] - q.c[0][1]);
+            sum += wide * high * q.alpha[0];
+        }
+        return sum;
+    };
+    for (const char* name : {"rising4", "rising3"}) {
+        for (uint32_t seed = 1; seed <= 5; ++seed) {
+            ParticleParams p;
+            p.count = 8 + static_cast<int32_t>(seed) * 9, p.texW = 64, p.texH = 64, p.planePos = {640, 360};
+            p.f = {640, 360, 0, 80, 200, 40, 640, 200, 0};
+            const auto e = ParticleEffect::create(name, p, seed);
+            const std::array<float, 2> plane{640, 360};
+            int dim = 0, strays = 0, comes = 0;
+            for (uint64_t f = 0; f < 160; ++f) {
+                ParticleEffect::GlobalsAhead globals;
+                const ParticleAhead& way = e->foresee(f, plane, false, globals);
+                if (f > 60) {
+                    const double a = light(projectParticles(*e, 1280, 720, 256)), b = light(projectParticles(*way.next, 1280, 720, 256));
+                    for (const float t : {0.1f, 0.5f, 0.9f}) {
+                        const double m = light(projectParticles(*e, 1280, 720, 256, &way, t));
+                        dim += std::fabs(m - (a + (b - a) * static_cast<double>(t))) > 0.03 * a;
+                    }
+                }
+                // The old piece where it was, the new one where it comes up, each by its part of the alpha.
+                const auto half = projectParticles(*e, 1280, 720, 256, &way, 0.5f), next = projectParticles(*way.next, 1280, 720, 256);
+                for (size_t q = e->records().size(); q < half.size(); ++q, ++comes) {
+                    strays += std::none_of(next.begin(), next.end(), [&](const ParticleQuad& n) {
+                        return std::equal(n.c, n.c + 4, half[q].c) && std::abs(n.alpha[0] - 2 * half[q].alpha[0]) <= 1;
+                    });
+                }
+                e->advance(1);
+            }
+            CHECK_EQ(dim, 0);
+            CHECK_EQ(strays, 0);
+            CHECK_EQ(comes > 120, true);
+        }
+    }
+    // rising3's head sets out from where its floats are by then: set while it waited, it jumps there.
+    ParticleParams p;
+    p.count = 20, p.texW = 64, p.texH = 64, p.planePos = {640, 360};
+    p.f = {640, 360, 0, 80, 30, 40, 640, 100, 0};
+    for (const bool set : {false, true}) {
+        const auto e = ParticleEffect::create("rising3", p, 1);
+        int jumps = 0, streaks = 0;
+        for (uint64_t f = 0; f < 90; ++f) {
+            if (set && f == 10) {
+                auto g = p.f;
+                g[0] = g[6] = 300;
+                e->setFloats(g);
+            }
+            ParticleEffect::GlobalsAhead globals;
+            const ParticleAhead& way = e->foresee(f, {640, 360}, false, globals);
+            const auto &a = e->records()[0], &b = way.next->records()[0];
+            jumps += a.cut != b.cut;
+            streaks += !way.hold[0] && std::fabs(a.pos[0] - b.pos[0]) > 20;
+            e->advance(1);
+        }
+        CHECK_EQ(jumps, set ? 1 : 0);
+        CHECK_EQ(streaks, 0);
+    }
+}
+
+// Smooth motion of swordspark's sparks, whose corners it turns itself: they keep their size on the way.
+void testParticlesTumble() {
+    using namespace nyan::cs2;
+    ParticleParams p;
+    p.count = 60, p.texW = 64, p.texH = 32, p.planePos = {640, 360};
+    p.f = {640, 360, 400, 6, 1, 1, 10, 80, 110};
+    const auto side = [](const ParticleRecord& r, size_t a, size_t b) { return std::hypot(r.v[a].x - r.v[b].x, r.v[a].y - r.v[b].y, r.v[a].z - r.v[b].z); };
+    int bent = 0, turned = 0, off = 0;
+    for (uint32_t seed = 1; seed <= 4; ++seed) {
+        const auto e = ParticleEffect::create("swordspark", p, seed);
+        e->advance(1);
+        for (uint64_t f = 0; f < 100; ++f) {
+            ParticleEffect::GlobalsAhead globals;
+            const ParticleAhead& way = e->foresee(f, {640, 360}, false, globals);
+            for (size_t i = 0; i < e->records().size(); ++i) {
+                if (way.hold[i]) continue;
+                const ParticleRecord &a = e->records()[i], &b = way.next->records()[i];
+                for (const float t : {0.25f, 0.5f, 0.75f}) {
+                    const ParticleRecord m = e->between(way, i, t);
+                    for (const auto& [x, y] : {std::pair<size_t, size_t>{0, 1}, {0, 2}, {0, 3}, {1, 2}})
+                        bent += std::fabs(side(m, x, y) - side(a, x, y)) > 0.002f * side(a, x, y);
+                }
+                const ParticleRecord end = e->between(way, i, 1);
+                for (size_t k = 0; k < 4; ++k) off += std::hypot(end.v[k].x - b.v[k].x, end.v[k].y - b.v[k].y, end.v[k].z - b.v[k].z) > 0.01f;
+                ++turned;
+            }
+            e->advance(1);
+        }
+    }
+    CHECK_EQ(bent, 0);
+    CHECK_EQ(off, 0);
+    CHECK_EQ(turned > 4000, true);
 }
 
 void testDarkTri() {
@@ -8469,6 +8573,8 @@ int main() {
     testKcsNativeCalls();
     testParticleOrder();
     testParticlesAhead();
+    testParticlesThrown();
+    testParticlesTumble();
     testVCodeSeed();
     testBlowfish();
     testKifNameCipher();
