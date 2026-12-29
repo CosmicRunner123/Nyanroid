@@ -89,6 +89,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.textWidth = 0x578;
             rules.emptyMargin = 4;
             rules.markHeight = 0x2f, rules.markMargin = 0x12;
+            rules.brokenPicture = 0xf82b;  // 0x1402282d7: 0xf82a, and one more unless the screen is 1280 wide
             rules.brokenInMiddle = true;
             rules.usesExtraShade = true;
             rules.staysAfterSaving = true;

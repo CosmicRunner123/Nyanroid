@@ -1049,6 +1049,9 @@ void savesByGame() {
         const bool cartagra = game == LucaGame::Cartagra;
         CHECK(saveLoadRulesFor(game).placesBeforeMouse == cartagra);
         CHECK(saveDataManRulesFor(game).noQuickSaveInEndings == cartagra);
+        // The mark of a broken save: the others' two numbers follow from the screen's width, CARTAGRA.exe's archive has its own
+        // (0x1402282d7).
+        CHECK(saveLoadRulesFor(game).brokenPicture == (cartagra ? 0xf82b : 0));
     }
 }
 
