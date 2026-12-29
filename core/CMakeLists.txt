@@ -186,6 +186,7 @@ add_library(nyan_core STATIC
   src/luca/bgmovie.cpp
   src/luca/random.cpp
   src/luca/script_file.cpp
+  src/luca/script_reach.cpp
   src/luca/script_ops.cpp
   src/luca/script_ops_litbus.cpp
   src/luca/battle_rules.cpp

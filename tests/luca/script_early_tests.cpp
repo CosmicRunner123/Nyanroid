@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "nyan/luca/script_expression.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_ops.hpp"
+#include "nyan/luca/script_reach.hpp"
 #include "nyan/luca/script_vars.hpp"
 #include "nyan/luca/script_vm.hpp"
 #include "nyan/luca/style.hpp"
@@ -431,6 +433,53 @@ void onlyLooking() {
 
 }  // namespace
 
+// What a macro leaves behind a condition of numbers alone is no part of the story; a call from elsewhere makes it one.
+void constantConditions() {
+    Maker m;
+    m.op(Op::IFN).text("(4==6)").i32(0);
+    const int never = m.here();
+    m.op(Op::EQUN).i16(1).i16(1);
+    m.op(Op::GOTO).i32(0);
+    const int always = m.here();
+    m.op(Op::IFN).text("(#1==1)").i32(0);
+    const int sometimes = m.here();
+    m.op(Op::EQUN).i16(2).i16(1);
+    m.op(Op::IFY).text("1").i32(0);
+    const int passedOver = m.here();
+    m.op(Op::EQUN).i16(3).i16(1);
+    const int last = m.here();
+    m.op(Op::RETURN).i16(-1);
+    m.op(Op::JUMP).text("MADE").i32(never);
+    const int behindEnd = m.here();
+    m.op(Op::END);
+    Bytes data = m.done();
+    const auto label = [&](int at, int to) {  // the label is the last of the command
+        const size_t end = static_cast<size_t>(at) + data[static_cast<size_t>(at)];
+        for (size_t i = 0; i < 4; ++i) data[end - 4 + i] = static_cast<uint8_t>(to >> (8 * i));
+    };
+    const ScriptFile first(1, "other", data);
+    label(0, always);
+    label(always, last);
+    for (int at = never; at < last; at = first.at(at).next) {
+        if (kDialect.op(first.at(at).command) == Op::GOTO) label(at, last);
+        if (kDialect.op(first.at(at).command) == Op::IFY) label(at, last);
+    }
+    const ScriptFile script(1, "other", data);
+    CHECK_EQ(constantCondition(script.at(0), kDialect).value_or(-1), 0);
+    CHECK(!constantCondition(script.at(always), kDialect));
+    const std::set<int32_t> away = behindConstants(script, kDialect, {});
+    CHECK(away.count(never) == 1);
+    CHECK(away.count(passedOver) == 1);
+    CHECK(away.count(always) == 0);
+    CHECK(away.count(sometimes) == 0);
+    CHECK(away.count(last) == 0);
+    CHECK(away.count(behindEnd) == 0);  // no condition keeps it away: nothing leads to it at all
+    CHECK(behindConstants(script, kDialect, {never}).count(never) == 0);
+    std::map<std::string, std::set<int32_t>> called;
+    addCalledPlaces(script, kDialect, called);
+    CHECK(called["made"].count(never) == 1);
+}
+
 void scriptEarlyTests() {
     commandList();
     expressions();
@@ -442,6 +491,7 @@ void scriptEarlyTests() {
     noGames();
     strings();
     onlyLooking();
+    constantConditions();
 }
 
 }  // namespace luca_tests
