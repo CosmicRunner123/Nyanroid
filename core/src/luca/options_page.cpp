@@ -53,6 +53,9 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
         case LucaGame::Kanon:
             rules.knobTakesTap = false;
             break;
+        case LucaGame::Air:
+            rules.stillMouseIsQuiet = true;
+            break;
         case LucaGame::SummerPocketsRB:
             // guess: the knob as in the three exes that aren't Kanon.exe; not checked in SummerPocketsRB.exe
             rules.opensWithoutRows = true;  // Data: slot 3 (0x140081a90) is as long as CARTAGRA.exe's, 695 bytes; Kanon.exe's has 996
@@ -561,8 +564,8 @@ void OptionsPage::followMouse() {
     const auto select = [&](int index) {
         if (selected == index) return;
         selected = index;
-        // CARTAGRA.exe also looks for a row under the mouse in the frame before, but at the place where the mouse is now:
-        // there always is one here.
+        // Both exes also look for a row under the mouse in the frame before, but at the place where the mouse is now: there
+        // always is one here.
         if (rules.stillMouseIsQuiet && (offMouseRow_ < 0 || offMouseRow_ == index) && (!mouse.moved || mouse.ignorePosition) &&
             overRows(mouse.previous.x, mouse.previous.y))
             return;

@@ -4,6 +4,7 @@
 
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/options_page.hpp"
+#include "nyan/luca/sound_player.hpp"
 
 #include "check.hpp"
 
@@ -188,6 +189,47 @@ void mouseTests() {
     CHECK_EQ(lunaria->selected, 1);
 }
 
+struct NoSounds final : SoundFiles, SoundOutput {
+    std::optional<SoundFile> find(const std::vector<SoundArchive>&, int) override { return std::nullopt; }
+    bool load(const SoundFile&, int) override { return true; }
+    int start(const SoundFile&, int, bool) override { return 0; }
+    bool running(int) override { return false; }
+    bool ended(int) override { return true; }
+    OggTags tags(int) override { return {}; }
+    void setLevel(int, float, float) override {}
+    void stop(int) override {}
+};
+
+// AIR.exe 0x14003f990, CARTAGRA.exe 0x1400494e0: rows that move under a mouse at rest are selected without a sound, unless the
+// list has turned a page (0x140238040, 0x14029a670). Kanon.exe 0x14003f4f0 and LUNARiA.exe 0x140040890 don't ask.
+void stillMouseTests() {
+    for (const LucaGame game : {LucaGame::Kanon, LucaGame::Lunaria, LucaGame::Air, LucaGame::Cartagra}) {
+        const bool quiet = game == LucaGame::Air || game == LucaGame::Cartagra;
+        NoSounds files;
+        SoundPlayer player{files, files, {}};
+        int sounds = 0;
+        player.missing = [&](int) { ++sounds; };
+        Page p(12, game);
+        p.services.sound = &player;
+        const auto mouse = [&](float y, bool moved) {
+            p.input.mouse.previous = {p.input.mouse.x, p.input.mouse.y};
+            p.input.mouse.moved = moved;
+            p.mouse(300.0f, y);
+        };
+        p.frame();
+        mouse(57.0f + 84.0f + 10.0f, true);
+        CHECK_EQ(p->selected, 1);
+        CHECK_EQ(sounds, 1);
+        p->scroll.put(84.0f);
+        mouse(57.0f + 84.0f + 10.0f, false);
+        CHECK_EQ(p->selected, 2);
+        CHECK_EQ(sounds, quiet ? 1 : 2);
+        mouse(57.0f + 84.0f * 2 + 10.0f, true);
+        CHECK_EQ(p->selected, 3);
+        CHECK_EQ(sounds, quiet ? 2 : 3);
+    }
+}
+
 void scrollTests() {
     // Twelve rows end at 57 + 11 * 84 + 80 = 1061: 369 below the window's end at 692.
     Page p(12);
@@ -296,6 +338,7 @@ void optionsPageTests() {
     layoutTests();
     keyTests();
     mouseTests();
+    stillMouseTests();
     scrollTests();
     defaultsTests();
     hintTests();
