@@ -50,7 +50,7 @@ void LitbusMission::onStart() {
     drawn_ = false;
 }
 
-int LitbusMission::middleOf(const Image& image) const { return (windowTop() - image.canvasHeight()) / 2 + 20; }
+int LitbusMission::middleOf(const Image& image) const { return (windowTop() - image.placedHeight()) / 2 + 20; }
 
 void LitbusMission::main() {
     Image& bar = open(list_, 0x6267 + (number_ >= 3 ? 1 : 0));
@@ -60,7 +60,7 @@ void LitbusMission::main() {
     text.setPlace(engine_.width, middleOf(text));
     slideX(text, kMiddle, 30);
     bar.setPlace(0, middleOf(bar));
-    bar.setSize(engine_.width, bar.canvasHeight());
+    bar.setSize(engine_.width, bar.placedHeight());  // 0x551fa6
     drawn_ = true;
     if (number_ > 0) playSound(0x312dd + number_);
     bool broken = false;

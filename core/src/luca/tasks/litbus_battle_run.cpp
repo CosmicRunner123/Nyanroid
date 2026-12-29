@@ -523,7 +523,7 @@ bool LitbusBattle::victoryRuns() {
             const float x = petal.place[0].x.value() + (i < 12 ? 8.333333f : i < 14 ? 12.121212f : 19.047619f);
             petal.place[0].x.put(x);
             if (x < static_cast<float>(engine_.width)) continue;
-            petal.place[0].x.put(static_cast<float>(-petals_->canvasWidth()));
+            petal.place[0].x.put(static_cast<float>(-petals_->placedWidth()));
             petal.place[0].y.put(banner_->place[0].y.value() + static_cast<float>(below(static_cast<int>(banner_->height))));
         }
     }
@@ -547,7 +547,7 @@ bool LitbusBattle::victoryRuns() {
         victoryStar_->setPlace(1122, 302);
         showAs(*victoryFlash_, 0, 0, 0);
         victoryFlash_->setPlace(1122, 302);
-        victoryFlash_->setCentre(static_cast<float>(victoryFlash_->canvasWidth() / 2), static_cast<float>(victoryFlash_->canvasHeight() / 2));
+        victoryFlash_->setCentre(128.0f, 128.0f);  // [0x7bfc30], 0x576aa0
     }
     if (victoryStep_ == 3) {
         const int64_t since = milliseconds() - flashSince_;

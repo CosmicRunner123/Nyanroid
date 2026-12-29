@@ -97,7 +97,7 @@ void EvScroll::prepareDrawEarly() {
     Image& p = *picture_;
     Zoom& s = p.scale2;
     if (read(zoom_) < 0.0f) {
-        const ZoomedOut out = zoomedOutEarly(width, height, p.canvasWidth(), p.canvasHeight(), read(x_), read(zoom_), read(y_),
+        const ZoomedOut out = zoomedOutEarly(width, height, p.placedWidth(), p.placedHeight(), read(x_), read(zoom_), read(y_),
                                              startX_, startY_, shiftX_, shiftY_);
         p.cameraY = 0.0f;
         put(p.place[0].y, 0.0f);
@@ -223,8 +223,8 @@ bool EvScroll::scrollEarly(float dx, float dy) {
             const float most = static_cast<float>(canvas) * (read(zoom_) + 1.0f) - static_cast<float>(screen);
             if (most < read(at)) put(at, most);
         };
-        along(zoomedX_, dx, p.canvasWidth(), width);
-        along(zoomedY_, dy, p.canvasHeight(), height);
+        along(zoomedX_, dx, p.placedWidth(), width);
+        along(zoomedY_, dy, p.placedHeight(), height);
     }
     return sideways || upright;
 }

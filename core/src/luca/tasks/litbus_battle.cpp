@@ -506,8 +506,8 @@ int LitbusBattle::speed() const { return english() ? 8 : 16; }
 
 // The line of ground the attacker stands on: 0 the left one's, 1 the right one's, -1 none.
 void LitbusBattle::groundFor(int who) {
-    const int row = ground_->canvasHeight() / 3;
-    ground_->setSource(0.0f, static_cast<float>(row * (who == 0 ? 1 : who == 1 ? 2 : 0)), static_cast<float>(ground_->canvasWidth()), static_cast<float>(row));
+    const int row = ground_->placedHeight() / 3;
+    ground_->setSource(0.0f, static_cast<float>(row * (who == 0 ? 1 : who == 1 ? 2 : 0)), static_cast<float>(ground_->placedWidth()), static_cast<float>(row));
 }
 
 void LitbusBattle::put(Image& image, int id) {
@@ -1082,7 +1082,7 @@ void LitbusBattle::countBegins(Context& c) {
     countLeft_ = c.value();
     countSince_ = milliseconds();
     showAs(*countArrow_, 0, 0, 0);
-    const int half = countArrow_->canvasHeight() / 2;
+    const int half = countArrow_->placedHeight() / 2;  // 0x56edbb; its width is the canvas', 0x56edd8
     countArrow_->setSource(0.0f, countSign_ > 0 ? 0.0f : static_cast<float>(half), static_cast<float>(countArrow_->canvasWidth()), static_cast<float>(half));
     countArrow_->setSize(16, 16);
     const Image& plate = *plates_[countSide_ == 0 ? 0 : 1];
@@ -1104,7 +1104,7 @@ void LitbusBattle::victoryBegins() {
     banner_->setPlace(0, 378);
     showAs(*banner_, 0, 0, 0);
     take(*petals_, 0x75e1);
-    const int across = petals_->canvasWidth(), row = petals_->canvasHeight() / 3;
+    const int across = petals_->placedWidth(), row = petals_->placedHeight() / 3;  // 0x56f0c2, 0x56f0d1
     for (size_t i = 0; i < petal_.size(); ++i) {
         ImageRef& petal = *petal_[i];
         const int kind = i < 12 ? 0 : i < 14 ? 1 : 2;
@@ -1127,7 +1127,7 @@ void LitbusBattle::victoryBegins() {
     victoryWord_->place[2].x.put(-800.0f);
     const auto centred = [&](Image& image, int id) {
         take(image, id);
-        image.setCentre(static_cast<float>(image.canvasWidth() / 2), static_cast<float>(image.canvasHeight() / 2));
+        image.setCentre(static_cast<float>(image.placedWidth() / 2), static_cast<float>(image.placedHeight() / 2));
     };
     centred(*victoryStar_, 0x75e2);
     centred(*victoryFlash_, 0x75e3);
