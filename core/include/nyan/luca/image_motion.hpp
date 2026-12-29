@@ -46,8 +46,6 @@ struct MotionRules {
     // While the script waits, any skipping ends a quake, as it does a shake of a fixed length; else only skipping that goes
     // on by itself.
     bool quakeEndsLikeShake = false;
-    // SCALE with frames on a layer starts at once; else with the next DRAW (an option, off in CARTAGRA.exe).
-    bool layerScalesAtOnce = true;
     // Fader: a value set at once, a new rise or fall, or a fall that has waited for the end of a rise, can be cut short
     // again, whatever was set before (CARTAGRA.exe 0x1400308c0, 0x140174520).
     bool newFadesDropKeep = false;

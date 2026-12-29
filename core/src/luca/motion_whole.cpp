@@ -45,7 +45,6 @@ MotionRules MotionRules::littleBusters() {
     rules.steps = Steps::Whole;
     rules.curves = Curves::Sine;
     rules.rectOwnCurves = false;
-    rules.layerScalesAtOnce = false;
     return rules;
 }
 

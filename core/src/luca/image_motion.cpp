@@ -68,7 +68,6 @@ MotionRules MotionRules::cartagra() {
     rules.sceneHoldsAll = true;
     rules.quakeFadesInside = true;
     rules.quakeEndsLikeShake = true;
-    rules.layerScalesAtOnce = false;
     rules.newFadesDropKeep = true;
     return rules;
 }
