@@ -462,7 +462,11 @@ bool LitbusPractice::onContinue() {
 // ---- the menu
 
 void LitbusPractice::menuOpens() {
-    for (const int offset : {0xc80, 0xc7c, 0xd10, 0xca0}) scene_->at(offset).shown = false;
+    // 0x596ee4: hidden at once. The pictures make their step before the practice draws and shows them again: their films miss one.
+    for (const int offset : {0xc80, 0xc7c, 0xd10, 0xca0}) {
+        scene_->at(offset).shown = false;
+        follow(offset);
+    }
     speechLeft_ = 0;
     shade_.put(0xa0);
     shade_.rise(12);
