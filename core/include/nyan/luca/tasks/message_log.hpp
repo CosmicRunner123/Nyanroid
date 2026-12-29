@@ -89,8 +89,6 @@ struct MessageLogRules {
     // margin free above its lines, too (+0xd2c), or what the game's style says.
     uint32_t boxColour = 0xffd29600, titleColour = 0xff000000;
     bool marginAbove = true;
-    // The text is told to show 16 lines (+0x386c). Without effect on the box, whose height is set.
-    bool showsSixteenLines = false;
     bool languageWaitsForFlash = true;  // slot 1: no other language while the chosen entry flickers
     // START ends skipping and going on alone first, not last, and not if one of the game's own choices has the input.
     bool endsRunModesFirst = false;

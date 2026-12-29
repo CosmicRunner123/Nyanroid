@@ -90,7 +90,6 @@ void rulesOfKanon(MessageLogRules& r) {
 // AIR.exe 0x140034030 and 0x14034e590: Kanon.exe's but for the places and one more picture group.
 void rulesOfAir(MessageLogRules& r) {
     r.boxColour = 0xffd28c28;   // 0x140033690
-    r.showsSixteenLines = true;
     r.paperName = 0x140497f40;
     r.barName = 0x140497f28;
     r.speakerName = 0x140497f58;
@@ -165,7 +164,6 @@ void rulesOfCartagra(MessageLogRules& r) {
     r.speakerName = 0x1405077b8;
     r.boxColour = 0xffffc850, r.titleColour = 0xffffffff;
     r.marginAbove = false;
-    r.showsSixteenLines = true;
     r.endsRunModesFirst = true;
     r.holdsFrames = false;  // 0x1403baac0 clears it
     r.glidesByTime = true;
@@ -1381,7 +1379,9 @@ void MessageLog::setUpPage() {
         (*pair)[1].setPlace2(back, up);
     }
 
-    setUpLines(pageRules_.showsSixteenLines ? at386c_ : 0);
+    // The text is told to show 16 lines, which has no effect on the box, whose height is set. Kanon.exe 0x14034f546, AIR.exe
+    // 0x14034eb3d, LUNARiA.exe 0x14034da09, CARTAGRA.exe 0x1403bb1bc.
+    setUpLines(at386c_);
     const int textHeight = (((height - topHeight_) - topMargin_) - guide_.bottomMargin) - style.guide.bottomMargin;
     text_.height = textHeight;
     text_.bar.height = textHeight + style.guide.bottomMargin + 5;
