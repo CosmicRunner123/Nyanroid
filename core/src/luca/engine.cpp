@@ -350,7 +350,13 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     s.soundFiles = std::make_unique<LoaderSounds>(*files, *loader);
     s.sound = std::make_unique<SoundPlayer>(*s.soundFiles, host->soundOutput(), soundRulesFor(game));
     sound = s.sound.get();
-    sound->missing = [this, told = std::set<int>{}](int id) mutable {
+    const auto soundsKnow = [&s](int id) {
+        return s.soundFiles->find({SoundArchive::Music, SoundArchive::Effect, SoundArchive::Voice, SoundArchive::System}, id).has_value();
+    };
+    sound->missing = [this, soundsKnow, told = std::set<int>{}](int id) mutable {
+        // A channel may be asked for another archive's sound and stays silent, as in the exe: AIR.exe's title, whose sound is
+        // an effect, asks the music first (0x1403238a0). That is no fault of the files.
+        if (soundsKnow(id)) return;
         if (told.insert(id).second) log("Luca System: there is no sound " + std::to_string(id));
     };
     s.rumble = std::make_unique<PadRumble>(rumbleRulesFor(game), [this](float strength) { host->vibrate(strength); });
