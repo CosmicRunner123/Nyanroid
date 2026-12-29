@@ -71,6 +71,9 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
             rules.turnUp = manual.arrowUp;
             rules.turnNormal = manual.arrowPlain;
             rules.turnOver = manual.arrowOver;
+            rules.marksHeight = manual.markHeight;
+            rules.marksGap = manual.markGap;
+            rules.marksWidest = manual.markWidest;
             break;
         }
         default: break;

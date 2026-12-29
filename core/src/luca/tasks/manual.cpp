@@ -77,6 +77,11 @@ ManualRules manualRulesFor(LucaGame game) {
             rules.arrowUp = 30;
             rules.arrowPlain = {{{0, 0, 60, 60}, {60, 0, 60, 60}}};
             rules.arrowOver = {{{120, 0, 60, 60}, {180, 0, 60, 60}}};
+            // guess: Kanon.exe's row of marks half as large again, as the two readable exes for 1920 pixels have it (37, 18, 234).
+            rules.markHeight = 0x25;
+            rules.markGap = 0x12;
+            rules.markWidest = 0xea;
+            rules.marksDown = 12;
             break;
         default:
             break;  // Kanon.exe

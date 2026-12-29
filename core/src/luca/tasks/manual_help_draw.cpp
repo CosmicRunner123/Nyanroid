@@ -54,7 +54,10 @@ ManualHelpDrawRules manualHelpDrawRulesFor(LucaGame game) {
             rules.marksNumberShown = 0xffffffff;
             rules.marksNumber = 0xffd7c323;
             rules.marksThumbTwice = true;
+            // guess: the pink of its other pages instead of LUNARiA.exe's blue
+            if (game == LucaGame::Loopers) rules.marksThumb = rules.marksNumber = 0xff9600e6;
             break;
+        case LucaGame::SummerPocketsRB: rules.marksDown = 12; [[fallthrough]];  // guess: as in its manual
         default:
             // Kanon.exe, AIR.exe. SummerPocketsRB.exe has Kanon.exe's own nextItem (the same lambda, 107 bytes) and an empty
             // function after a list. guess: the marks, as Kanon.exe's; not checked in SummerPocketsRB.exe.
