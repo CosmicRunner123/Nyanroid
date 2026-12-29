@@ -21,10 +21,6 @@ struct SystemDataRules {
     // What the player's two names become when the file has none, as on the very first start: the game's default for string
     // variable 3 (both of them; CARTAGRA.exe 0x1417c1988), or nothing.
     bool defaultNames = false;
-    // Whether the file is also written when a gallery page closes (slot 12 of its task, 0x1400c0e00) and when a script comes
-    // to its end while engine variable 26044 is not 0 (0x14025cb60). All write it after a save, on the way back to the
-    // title and from the title menu.
-    bool writtenByGalleryAndScriptEnd = false;
     // What the names are before a file is read (Kanon.exe 0x14015a540, CARTAGRA.exe 0x1401b7290): string variables 2 and 3, each by
     // language, as UTF-16 in the exe; 0 = empty. The exes' definitions (Kanon.exe 0x1402f5110, CARTAGRA.exe 0x140357c50, LUNARiA.exe
     // 0x1402e0e70, AIR.exe 0x1402f3f30) say which: only LUNARiA.exe has its third language's in the third place, the others write them
@@ -35,18 +31,18 @@ struct SystemDataRules {
     // in one language, and really taken.
     bool earlyForm = false;
 
-    static SystemDataRules littleBusters() { return {false, false, {{{0x79ac40, 0, 0}, {0x79ac48, 0, 0}}}, true}; }  // 0x513c40
-    static SystemDataRules kanon() { return {false, false, {{{0x1404981d8, 0, 0}, {0x1404981d4, 0, 0}}}}; }
+    static SystemDataRules littleBusters() { return {false, {{{0x79ac40, 0, 0}, {0x79ac48, 0, 0}}}, true}; }  // 0x513c40
+    static SystemDataRules kanon() { return {false, {{{0x1404981d8, 0, 0}, {0x1404981d4, 0, 0}}}}; }
     static SystemDataRules cartagra() {
-        return {true, true, {{{0x1405082ec, 0x1405082d8, 0}, {0x140508304, 0x1405082f8, 0}}}};
+        return {true, {{{0x1405082ec, 0x1405082d8, 0}, {0x140508304, 0x1405082f8, 0}}}};
     }
     // 0x140157360; writers of the file: callers of 0x1401dfb10
     static SystemDataRules lunaria() {
-        return {false, false, {{{0x140493af0, 0x140493b08, 0x140493af0}, {0x140493b1c, 0x140493b38, 0x140493b1c}}}};
+        return {false, {{{0x140493af0, 0x140493b08, 0x140493af0}, {0x140493b1c, 0x140493b38, 0x140493b1c}}}};
     }
     // 0x14015cd80. Its title menu writes the file in one more place, at the end of its cStartEffect (0x14031f880).
     static SystemDataRules air() {
-        return {false, false, {{{0x1404905e8, 0x1404905d8, 0}, {0x1404905e4, 0x1404905c8, 0}}}};
+        return {false, {{{0x1404905e8, 0x1404905d8, 0}, {0x1404905e4, 0x1404905c8, 0}}}};
     }
     // Data: the names in its file are empty, though the exe counted the room for its defaults. guess: when it is written, as
     // Kanon.exe (not checked in SummerPocketsRB.exe). TODO: the names of these two are empty here, their code can't be read.
