@@ -215,6 +215,23 @@ struct StageRendererTest {
         };
         return !attached(r.composed_->fbo) && attached(r.scene_.fbo);
     }
+    // Pictures for particles, "@soft..." a round cloud and "@hard..." a chequered one, 64 pixels wide, and "@full" /
+    // "@holes", opaque and with every fourth column clear.
+    static void clouds(StageRenderer& r) {
+        r.opt_.externalTexture = [](const std::string& name, int& w, int& h, Bytes& out) {
+            w = h = 64;
+            for (int i = 0; i < w * h; ++i) {
+                const int x = i % w, y = i / w;
+                const float d = std::hypot(static_cast<float>(x) - 31.5f, static_cast<float>(y) - 31.5f) / 31.0f;
+                const float soft = d >= 1 ? 0.0f : 0.5f + 0.5f * std::cos(d * 3.14159265f);
+                const bool cloud = name.starts_with("@soft"), hard = name.starts_with("@hard");
+                const int a = cloud ? static_cast<int>(std::lround(200 * soft)) : hard ? ((x / 4 + y / 4) % 2 ? 255 : 0) : name.starts_with("@holes") && x % 4 == 0 ? 0 : 255;
+                const std::array<int, 4> px = cloud || hard ? std::array<int, 4>{230, 120, 60, a} : std::array<int, 4>{x * 4, y * 4, 128, a};
+                for (int v : px) out.push_back(static_cast<uint8_t>(v));
+            }
+            return true;
+        };
+    }
     static void textureBudget(StageRenderer& r, size_t bytes) { r.opt_.textureBudgetBytes = bytes; }
     // No picture loads.
     static void noPictures(StageRenderer& r) {
@@ -2168,6 +2185,178 @@ void testSceneSavings(const nyan::Bytes& font) {
     glDeleteTextures(1, &tex);
 }
 
+// A particle layer's effect with records of one's own.
+struct MadeParticles : nyan::cs2::ParticleEffect {
+    MadeParticles(int32_t blend, uint32_t seed) : ParticleEffect({}, 1), dice(seed) { blend_ = blend; }
+    std::unique_ptr<ParticleEffect> copy() const override { return std::unique_ptr<ParticleEffect>(new MadeParticles(*this)); }
+    void take(const ParticleEffect& e) override { *this = static_cast<const MadeParticles&>(e); }
+    void step(int32_t) override {
+        for (auto& r : records_) r.pos[0] += 3, r.pos[1] -= 2;
+    }
+    // One more quad: its middle, half its width and its turn, on the screen.
+    void add(float x, float y, float half, uint8_t alpha, float turn = 0) {
+        nyan::cs2::ParticleRecord r;
+        for (size_t k = 0; k < 4; ++k) {
+            r.v[k].x = k % 2 ? half : -half, r.v[k].y = k / 2 ? half : -half;
+            r.v[k].u = static_cast<float>(k % 2), r.v[k].v = static_cast<float>(k / 2);
+            r.v[k].alpha = alpha;
+        }
+        r.pos = {x, y, 0};
+        r.rot = {0, 0, turn};
+        records_.push_back(r);
+    }
+    void clear() { records_.clear(); }
+    void cutHalf() {
+        for (auto& r : records_) r.v[1].u = r.v[3].u = 0.5f;
+    }
+    // The corners of each in shades of their own.
+    void shade() {
+        for (auto& r : records_) {
+            for (size_t k = 0; k < 4; ++k) r.v[k].alpha = static_cast<uint8_t>(r.v[k].alpha * (4 - k) / 4);
+        }
+    }
+    void repeat() { samplerStates_ = {{1, 1}, {2, 1}}; }
+    nyan::cs2::MersenneTwister dice;
+};
+
+// What a recorded scene saves on particles changes no pixel: one drawn again only when it has changed, quads of one
+// colour by a shader of their own, those behind opaque parts of a later picture left out. On made-up layers, a
+// renderer with the savings against one without.
+void testParticleSavings(const nyan::Bytes& font) {
+    using namespace nyan::cs2;
+    using nyan::render::StageRenderer;
+    constexpr int kW = 480, kH = 270;
+    AssetIndex assets;
+    StageRenderer::Options o;
+    o.virtualWidth = kW, o.virtualHeight = kH;
+    StageRenderer plain(assets, font, o), saving(assets, font, o);
+    const std::array<StageRenderer*, 2> both{&plain, &saving};
+    for (StageRenderer* r : both) StageRendererTest::clouds(*r);
+    plain.setSavings(false), saving.setSavings(true);
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const auto drawn = [&](StageRenderer& r, const Stage& stage, Moment at) {
+        r.render(stage, at, kW, kH, fbo);
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    int wrong = 0;
+    const auto shows = [&](const Stage& stage, Moment at) {
+        std::array<nyan::Bytes, 2> px, kept;
+        for (size_t i = 0; i < 2; ++i) {
+            px[i] = drawn(*both[i], stage, at);
+            if (at.part <= 0) kept[i] = both[i]->captureThumbnail(kW, kH);
+        }
+        wrong += px[0] != px[1] || kept[0] != kept[1];
+        CHECK_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    };
+    const auto layer = [](Stage& s, int32_t slot, const char* picture, int32_t blend, float depth) {
+        ParticleLayer& p = s.particles[slot];
+        p.texture = picture;
+        p.depth = depth;
+        auto e = std::make_shared<MadeParticles>(blend, static_cast<uint32_t>(slot) + 1);
+        p.effect = e;
+        return e;
+    };
+    // `screens` of quads of 200 pixels, all within the screen.
+    const auto crowd = [](MadeParticles& e, float screens, uint8_t alpha) {
+        e.clear();
+        MersenneTwister dice(5);
+        const int n = static_cast<int>(std::lround(screens * kW * kH / (200.0f * 200.0f)));
+        for (int i = 0; i < n; ++i) e.add(100 + static_cast<float>(dice.next() % 280), 100 + static_cast<float>(dice.next() % 70), 100, alpha);
+    };
+    const auto picture = [](const char* name, int32_t plane, int32_t x, int32_t y, int32_t percent) {
+        StageImage img;
+        img.parts = {name};
+        img.plane = plane;
+        img.x = Tween::constant(x), img.y = Tween::constant(y);
+        img.scaleX = img.scaleY = Tween::constant(percent);
+        return img;
+    };
+    Stage stage;
+    stage.layer(Layer::Bg)[0] = picture("@full", 1, 0, 0, 800);
+    uint64_t frame = 10;
+    // Every blend, soft and sharp, few and many; with a sampler of the plugin's; half a picture; four colours.
+    for (int32_t blend = 0; blend < 6; ++blend) {
+        for (const char* name : {"@soft", "@hard"}) {
+            for (float screens : {2.0f, 20.0f}) crowd(*layer(stage, 1, name, blend, 20000), screens, 90), shows(stage, Moment{++frame});
+        }
+    }
+    auto dark = layer(stage, 1, "@soft", 0, 20000);
+    crowd(*dark, 20, 90), dark->repeat();
+    shows(stage, Moment{++frame});
+    dark = layer(stage, 1, "@soft", 0, 20000);
+    crowd(*dark, 20, 90), dark->cutHalf(), dark->shade();
+    shows(stage, Moment{++frame});
+    CHECK_EQ(wrong, 0);
+    // Several layers under a picture with clear parts, one between them, and one that hides them all.
+    crowd(*layer(stage, 2, "@soft2", 0, 20100), 9, 40);
+    auto light = layer(stage, 3, "@soft3", 1, 20200);
+    crowd(*light, 6, 30), light->add(60, 60, 12, 255, 0.4f);
+    stage.layer(Layer::Fg)[0] = picture("@holes", 30, 80, 40, 300);
+    for (float depth : {30000.0f, 20150.0f, 20050.0f}) stage.planes[30].depth = depth, shows(stage, Moment{++frame});
+    stage.layer(Layer::Fg)[0] = picture("@full", 30, 0, 0, 800);
+    stage.planes[30].depth = 30000;
+    shows(stage, Moment{++frame});
+    // Still: drawn once.
+    const uint64_t kept = saving.scenesKept();
+    shows(stage, Moment{++frame});
+    CHECK_EQ(saving.scenesKept(), kept + 1);
+    stage.layer(Layer::Fg).erase(0);
+    // Pictures on the way to the next frame.
+    for (int i = 0; i < 20; ++i) {
+        ++frame;
+        ParticleEffect::GlobalsAhead globals;
+        for (auto& [slot, p] : stage.particles) p.effect->foresee(frame, {0, 0}, false, globals);
+        for (float part : {0.0f, 0.33f, 0.66f}) shows(stage, Moment{frame, part});
+        for (auto& [slot, p] : stage.particles) p.effect->dropAhead(), p.effect->advance(1);
+    }
+    CHECK_EQ(wrong, 0);
+    // Anything over anything, a cache too small for the pictures among it.
+    MersenneTwister dice(11);
+    const auto roll = [&](uint32_t n) { return static_cast<int>(dice.next() % n); };
+    for (int i = 0; i < 400; ++i) {
+        if (i % 100 == 60) {
+            for (StageRenderer* r : both) StageRendererTest::textureBudget(*r, 2 * 64 * 64 * 4);
+        } else if (i % 100 == 0) {
+            for (StageRenderer* r : both) StageRendererTest::textureBudget(*r, size_t{1} << 26);
+        }
+        const int32_t slot = roll(4);
+        switch (roll(10)) {
+            case 0: case 1: case 2: {
+                auto e = layer(stage, slot, roll(6) ? (roll(2) ? "@soft" : "@soft2") : "@hard", roll(5) ? roll(2) : roll(6), static_cast<float>(20000 + 100 * roll(5)));
+                crowd(*e, static_cast<float>(roll(18)), static_cast<uint8_t>(20 + roll(80)));
+                if (!roll(4)) e->shade();
+                break;
+            }
+            case 3: stage.particles.erase(slot); break;
+            case 4: case 5: stage.layer(Layer::Fg)[0] = picture(roll(2) ? "@full" : "@holes", 30, roll(200), roll(100), 100 * (1 + roll(8))); break;
+            case 6: stage.planes[30].depth = static_cast<float>(20050 + 100 * roll(6)); break;
+            case 7: stage.layer(Layer::Fg).erase(0); break;
+            case 8: stage.planes[30].alpha = Tween::constant(roll(3) ? 255 : 128), stage.planes[30].width = roll(2) * 200, stage.planes[30].height = 90; break;
+            case 9: {
+                Transition& t = stage.transition;
+                const uint64_t id = t.id + 1;
+                t = {};
+                t.id = id, t.kind = roll(2) ? Transition::Kind::Fade : Transition::Kind::Cut, t.frames = 6, t.start = frame;
+                break;
+            }
+        }
+        shows(stage, Moment{frame});
+        if (roll(4)) ++frame;
+    }
+    CHECK_EQ(wrong, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+}
+
 // Smooth motion on the Diesel renderer (drawBetween), on made-up lists: a white bar slides under a
 // live capture of it, a capture of that capture, a mask and a copied target. Each shows the bar where
 // the picture between has it, and what draw() keeps (its picture, captures, targets) is untouched.
@@ -2358,6 +2547,7 @@ int main() {
         testParticlesMenu(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testAfterBends(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testParticleSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();
     }
     SDL_GL_DestroyContext(ctx);

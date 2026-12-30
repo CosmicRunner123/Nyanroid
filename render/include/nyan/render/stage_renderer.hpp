@@ -24,6 +24,7 @@
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/kx2.hpp"
+#include "nyan/cs2/particle.hpp"
 #include "nyan/cs2/stage.hpp"
 #include "nyan/cs2/window_theme.hpp"
 #include "nyan/render/gl.hpp"
@@ -414,7 +415,8 @@ private:
     // - whatever draws into scene_ or display_ besides drawScene and composite clears kept_.tex;
     // - drawing with targets of its own, reading GL state back or changing a texture's parameters calls
     //   direct() first. The scene is then drawn as it goes from there on, and never kept: videos,
-    //   particles, raster waves, mask pictures, a plane's own fade, the screens under the story.
+    //   particles whose plugin sets the sampler, raster waves, mask pictures, a plane's own fade, the screens
+    //   under the story.
     struct DrawOp {
         enum Kind : int32_t { Draw, Enable, Disable, ClearStencil, StencilFunc, StencilOp, ColorMask, Scissor, Blend };
         Kind kind = Draw;
@@ -425,6 +427,7 @@ private:
         std::array<float, 4> maskRect{};
         std::array<float, 3> rhw{};
         uint32_t grids = 0, first = 0, count = 0;  // vertices: from where in the list's, how many
+        int32_t particle = 0;  // a particle layer's: 1, or 2 when each quad has one colour
     };
     struct DrawList {
         std::vector<DrawOp> ops;
@@ -442,6 +445,9 @@ private:
     void real();    // draws what is recorded and goes on without a record
     void direct();  // the same, the batch being made included
     void startScene();
+    // Particles a later picture of the recorded scene hides whole are not drawn: that picture's opaque texels
+    // are put into the depth buffer before them. Up to which command that is so (0: nothing of the kind).
+    size_t hideParticles();
 
     void drawScene(const cs2::Stage& stage, cs2::Moment at);
     // An image drawn through a plane; off: its VRAM offset when shown through another plane's window.
@@ -470,7 +476,21 @@ private:
     void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at);
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
-    void drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at);
+    struct ParticleDraw {
+        GLuint tex = 0;  // 0: nothing to draw
+        uint8_t blend = 0;
+        const std::vector<cs2::ParticleEffect::SamplerState>* sampler = nullptr;
+        struct Quad {
+            Vec2 c[4];  // on the scene, as quadCorners takes them
+            uint32_t argb[4];
+            float u0, v0, u1, v1;
+        };
+        std::vector<Quad> quads;
+    };
+    ParticleDraw particleDraw(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at);
+    void drawParticles(const ParticleDraw& d);
+    void particleQuads(const ParticleDraw& d);
+    float screens(const ParticleDraw::Quad& q) const;  // what a quad covers of the scene (at most)
     // The plane's images composed flat with its mask images applied (premultiplied, its first row at
     // v 1), and its size.
     GLuint maskedSurface(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at,
@@ -605,7 +625,9 @@ private:
     FontAtlas* atlasFor(const std::string& key, int32_t weight = 0);  // weight 0: the config's
 
     GLuint quadProgram_ = 0, plainProgram_ = 0, transitionProgram_ = 0;
-    GLuint program_ = 0;  // which of the first two is on
+    GLuint flatProgram_ = 0, hideProgram_ = 0;
+    GLint uFlatTarget_ = -1, uHideTarget_ = -1, uHideRhw_ = -1, uHideSolid_ = -1;
+    GLuint program_ = 0;  // which of these is on
     GLint uPlainTarget_ = -1, uPlainRhw_ = -1;
     GLint uTarget_ = -1, uRhw_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
     GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1, uMaskBeside_ = -1;
@@ -632,6 +654,8 @@ private:
     // E-mote images in the batch: batch_ then holds their grids' points (cs2::EmoteModel::kPoints each),
     // drawn through the cells' indices in ebo_, which has them for gridRoom_ grids.
     size_t batchGrids_ = 0, gridRoom_ = 0;
+    int32_t batchParticle_ = 0;  // DrawOp::particle
+    float particleScreens_ = 0;  // what the recorded particles cover, in screens (at most)
     GLuint ebo_ = 0;
     GLuint batchTex_ = 0, batchTex2_ = 0;
     float batchMix_ = 0;
