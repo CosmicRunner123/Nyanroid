@@ -6243,6 +6243,32 @@ void testChoiceScreenSaveAndTexts() {
     fs::remove_all(dir);
 }
 
+// A screen started with `execfes` runs its start in the same update, also where it takes the place of one that
+// `endfes` has just ended (the new one may then lie at the very address of the old).
+void testExecfesInPlace() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-execfes-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"top.fes", fesFile("#DEFINE\nPLANE pl\n#START\nnext A\n#A\nendfes\nexecfes sub\nwait 1\nnext A\n#END\n")},
+        {"sub.fes", fesFile("#DEFINE\nPLANE pl\n#START\n$5 += 1\nnext A\n#A\nwait 1000\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = AssetIndex::load(folder);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "top", 0);
+        CHECK_EQ(fes != nullptr, true);
+        for (uint64_t f = 1; fes && f <= 40; ++f) {
+            fes->tick(f);
+            CHECK_EQ(vars.get(5), static_cast<int32_t>(f));
+        }
+    }
+    fs::remove_all(dir);
+}
+
 // At a choice the choice screen and the window script are two scripts side by side, ranked in the
 // engine's one input list (kcTaskInput): a confirm dialog the window starts, its low button at
 // `basebtnpri 50000`, is over the options' buttons (PRI 10000), so the press goes to the window and
@@ -8585,6 +8611,7 @@ int main() {
     testFesPictures();
     testFesPlaneDraw();
     testFesMayWipe();
+    testExecfesInPlace();
     testUndrawnObjects();
     testPeFileVersion();
     testHiddenPlaneThroughParent();

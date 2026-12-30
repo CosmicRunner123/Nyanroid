@@ -1072,12 +1072,12 @@ void FesInstance::tick(uint64_t frame) {
         for (const Object* o : resolve(waitSound_)) busy = busy || moving(*o, lastUpdate);
         if (objectSkip || !busy) state_ = State::Running;
     }
-    const FesInstance* before = child_.get();
+    const uint64_t before = launches_;
     if (state_ == State::Running) run();
     // A screen started now (`execfes`) runs its start straight away, in this same frame: the caller
     // has typically just hidden itself after fading to black, and the new screen covers the gap
     // (Hatsumira's settings tabs) instead of the game showing through for a frame.
-    if (child_ && child_.get() != before) child_->tick(frame);
+    if (child_ && launches_ != before) child_->tick(frame);
     // The objects' refresh after the statements (cs2.exe 0x5b8b70 -> 0x5ebfd0 / 0x5edc10): a
     // button's picture loads, and a frame that is there sets the rectangle it is hit in; the
     // update then hands the rectangle and the enable to the input side (syncEnables).
@@ -1399,6 +1399,7 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         // \0.. (Amakano 2's flow script passes 1 to config, whose start then plays no voice of its own;
         // the title's goes on).
         child_ = load(assets_, globals_, t[1], frame_, config_, host_);
+        ++launches_;
         if (child_) {
             child_->log = log;
             child_->parent_ = this;

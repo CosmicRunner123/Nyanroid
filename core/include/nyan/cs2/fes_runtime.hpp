@@ -978,6 +978,7 @@ private:
     Config* config_ = nullptr;
     Host* host_ = nullptr;
     std::unique_ptr<FesInstance> child_;  // `execfes`
+    uint64_t launches_ = 0;  // the `execfes` so far: a new child may lie where the last one did
     enum class Launched : uint8_t { None, Fes, Kcs } launched_ = Launched::None;
     bool kcsRunning_ = false;  // this script's `execkcs` program is running (the one `endkcs` ends)
     std::string kcsProgram_;   // the program this script last started
