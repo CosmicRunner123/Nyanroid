@@ -97,6 +97,7 @@ void main() {
     outColor.a *= screenMask();
     if (uOutPremul == 1) outColor.rgb *= outColor.a;
     if (uAlphaTest == 1 && outColor.a <= 64.0 / 255.0) discard;  // E-mote stencil masks (ALPHAREF 0x40)
+    if (uAlphaTest == 2 && outColor.a < 0.5 / 255.0) discard;  // a plane with a blend mode (ALPHAREF 1)
 }
 )";
 
@@ -927,7 +928,7 @@ void StageRenderer::flush() {
     op.mode = static_cast<int32_t>(batchMode_);
     op.tex = batchTex_;
     op.rhw = rhw_;
-    op.premul = premul_, op.multiply = multiply_, op.alphaTest = alphaTest_;
+    op.premul = premul_, op.multiply = multiply_, op.alphaTest = alphaTest_ ? 1 : skipClear_ ? 2 : 0;
     if (screenMask_) {
         op.mask = screenMask_;
         op.maskRect = {screenMaskRect_.x, screenMaskRect_.y, screenMaskRect_.w, screenMaskRect_.h};
@@ -2392,6 +2393,10 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
     if (mode) {
         flush();
         setBlendMode(mode);
+        // Every mode's states leave out what is fully clear (sengokux.exe 0x52058b.. and the six after
+        // it: ALPHATESTENABLE 1, ALPHAREF 1, GREATEREQUAL; the same in the older engines). It shows in
+        // the modes whose source factor is not the alpha: there a clear pixel would darken or add.
+        skipClear_ = mode >= 2;
     }
     // Afterimages: copies of the plane from the last frames, oldest first, under the plane, in the
     // plane's blend (message 0x51 sets every copy's, cs2.exe 0x4e7450). In modes 4 / 5 the plane
@@ -2446,6 +2451,7 @@ void StageRenderer::drawPlane(const cs2::Stage& stage, int32_t n, const std::vec
     if (mode) {
         flush();
         setBlendMode(0);
+        skipClear_ = false;
     }
 }
 
@@ -2647,10 +2653,11 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
     // The engine composes every plane's pictures into the plane's video memory and shows that at the
     // plane's opacity (see maskedSurface). Drawn one by one at it they come out the same but where
     // they overlap: there the lower one would show through (Sengoku Koihime X fades a plane in with a
-    // full-screen picture over the character).
+    // full-screen picture over the character). With a blend mode the same at any opacity: only the
+    // composed picture meets what is behind the plane.
     const float opacity = xf.alpha * static_cast<float>((xf.color >> 24) & 0xFF) / 255.0f;
     const auto shown = [&](const PlaneItem& it) { return it.img->visible && it.img->alpha.at(at) > 0; };
-    const bool together = opacity > 0 && opacity < 1 && std::count_if(items.begin(), items.end(), shown) > 1;
+    const bool together = opacity > 0 && (opacity < 1 || blendMode_ != 0) && std::count_if(items.begin(), items.end(), shown) > 1;
     const auto drawItem = [&](const PlaneItem& it, const PlaneXform& through) {
         auto sh = opt_.imageShift.find({it.layer, it.index});
         float sx = sh == opt_.imageShift.end() ? 0.0f : static_cast<float>(sh->second.first);
@@ -2680,6 +2687,7 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         const int32_t h = std::clamp(win ? (*win)[3] : opt_.virtualHeight, 1, 4096);
         const uint8_t blend = blendMode_;
         flush();
+        if (blend) setBlendMode(0);
         state(DrawOp::Compose, w, h);
         for (const auto& it : items) drawItem(it, PlaneXform{});
         flush();

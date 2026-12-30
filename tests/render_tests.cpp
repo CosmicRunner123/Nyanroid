@@ -168,13 +168,13 @@ struct StageRendererTest {
         const auto [first, second, unused] = basePixels(r, a, b, a);
         return {first, second};
     }
-    // The same of plane 1 as the stage has it, over black.
-    static std::array<uint32_t, 3> planePixels(StageRenderer& r, const cs2::Stage& stage, std::pair<int, int> a, std::pair<int, int> b, std::pair<int, int> c) {
+    // The same of plane 1 as the stage has it, over black (or a grey).
+    static std::array<uint32_t, 3> planePixels(StageRenderer& r, const cs2::Stage& stage, std::pair<int, int> a, std::pair<int, int> b, std::pair<int, int> c, float grey = 0.0f) {
         const int width = r.opt_.virtualWidth, height = r.opt_.virtualHeight;
         r.captureBase(cs2::Stage{}, 1, 0);
         glBindFramebuffer(GL_FRAMEBUFFER, r.base_.fbo);
         glViewport(0, 0, width, height);
-        glClearColor(0, 0, 0, 1);
+        glClearColor(grey, grey, grey, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         r.begin(width, height);
         r.drawPlane(stage, 1, r.planeItems(stage).at(1), cs2::Moment{});
@@ -517,6 +517,35 @@ void testMaskImage(nyan::render::StageRenderer& r) {
     CHECK(r.captureBase(stage, 1, 0));
     const auto [under, unused1, unused2] = StageRendererTest::basePixels(r, {25, 50}, {75, 50}, {150, 50});
     CHECK_EQ(under & 0xFFFFFFu, 0u);
+}
+
+// A plane with a blend mode meets what is behind it with its pictures composed, and only where they are.
+void testPlaneBlend(nyan::render::StageRenderer& r) {
+    using namespace nyan::cs2;
+    Stage stage;
+    Plane p;
+    p.width = 640, p.height = 360;
+    p.blendMode = 1;  // added
+    stage.planes[1] = p;
+    for (int i = 0; i < 2; ++i) {
+        StageImage img;
+        img.solid = true;
+        img.solidColor = i ? 0xFF00FF00u : 0xFFFF0000u;
+        img.solidWidth = i ? 50 : 100, img.solidHeight = 100;
+        img.plane = 1;
+        img.depth = static_cast<float>(i + 1);
+        stage.layer(Layer::Bg)[i] = img;
+    }
+    const auto added = StageRendererTest::planePixels(r, stage, {25, 50}, {75, 50}, {150, 50});
+    CHECK_EQ(added[0] & 0xFFFFFFu, 0x00FF00u);  // not red and green together
+    CHECK_EQ(added[1] & 0xFFFFFFu, 0xFF0000u);
+    CHECK_EQ(added[2] & 0xFFFFFFu, 0u);
+    // Multiplied over white: the pictures' colours, and the white stays where the plane has none.
+    stage.planes[1].blendMode = 3;
+    const auto multiplied = StageRendererTest::planePixels(r, stage, {25, 50}, {75, 50}, {150, 50}, 1.0f);
+    CHECK_EQ(multiplied[0] & 0xFFFFFFu, 0x00FF00u);
+    CHECK_EQ(multiplied[1] & 0xFFFFFFu, 0xFF0000u);
+    CHECK_EQ(multiplied[2] & 0xFFFFFFu, 0xFFFFFFu);
 }
 
 // A half-transparent plane shows its pictures composed first: what one hides does not show through it.
@@ -2388,6 +2417,7 @@ int main() {
         testRuby(renderer);
         testMaskChannel(renderer);
         testPlaneOpacity(renderer);
+        testPlaneBlend(renderer);
         testMaskImage(renderer);
         testImageSlotUnturned(renderer);
         testPlanePerspective(renderer);

@@ -615,6 +615,7 @@ private:
     Rect screenMaskRect_{};
     bool premul_ = false;  // the current batch's texture holds premultiplied colour
     bool multiply_ = false;  // the current batch blends as an E-mote multiply layer
+    bool skipClear_ = false;  // ... fully clear pixels (a plane with a blend mode)
     bool alphaTest_ = false;  // the current batch discards alpha <= 64/255 (E-mote stencil masks)
     std::vector<cs2::FesQuad> depthQuads_;
     bool depthDrawn_ = false;  // this frame's depthQuads_ went with the window's (drawWindowQuads)
