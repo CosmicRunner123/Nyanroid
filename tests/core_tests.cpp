@@ -6526,6 +6526,8 @@ void testWindowThemeMissingParts() {
         // A picture named through a variable with its extension: found as without, whole to a `strcmp`.
         {"named.fes", fesFile("#DEFINE\nPLANE pl\n#OBJECT SIZE2 PRI DISP\npl $str900:1 10 1\n"
                               "#START\nstrcmp 10 $str900 full.hg3\nstrcmp 11 $str900 full\npl getsize 12 13\nnext WAIT\n#WAIT\nnothing\n#END\n")},
+        {"placed.fes", fesFile("#DEFINE\nPLANE q\n#OBJECT SIZE2 POS2 PRI DISP\nq full:1 full:2 11 1\n"
+                               "#START\ndecode\nnext WAIT\n#WAIT\nnothing\n#MES_POS\nq pos \\0 \\1\n#END\n")},
         {"noted.fes", fesFile("#DEFINE\nPLANE pl\nPLANE q\n#OBJECT SIZE2 POS2 PRI DISP\npl full:1 full:2 10 1\nq full:1 full:2 11 1\n"
                               "#START\nq getpos 20 21\npl pos 7 7\ndecode\npl getpos 22 23\npl pos 9 9\nq pos 3 3\nnext WAIT\n#WAIT\n"
                               "pl getpos 24 25\n#END\n")},
@@ -6555,6 +6557,17 @@ void testWindowThemeMissingParts() {
             for (uint64_t f = 1; fes && f < 5; ++f) fes->tick(f);
             const int want[6] = {0, 0, 300, 520, 9, 9};
             for (int i = 0; i < 6; ++i) CHECK_EQ(vars.get(20 + i), want[i]);
+            // The host's place before START stands.
+            fes = FesInstance::load(assets, vars, "placed", 0, nullptr, nullptr);
+            CHECK_EQ(fes != nullptr, true);
+            if (fes) {
+                fes->invoke("MES_POS", {30, 40});
+                for (uint64_t f = 1; f < 5; ++f) fes->tick(f);
+                int32_t x = 0, y = 0;
+                CHECK_EQ(fes->objectPosition("q", 4, x, y), true);
+                CHECK_EQ(x, 30);
+                CHECK_EQ(y, 40);
+            }
         }
         // The theme asked for by name, the first one without; what a script gets keeps the name as written.
         for (const auto& [file, name] : std::map<std::string, std::string>{{"", "full.hg3"}, {"theme2.xml", "tiny.hg3"}, {"theme.xml", "full.hg3"}, {"none.xml", "full.hg3"}, {"wnd.fes", "full.hg3"}}) {

@@ -2675,6 +2675,9 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
         // REBELLIONS.exe 0x501610, Nekopara's cs2.exe 0x7289c0, Cyanotype's 0x635510, Happiness 2's
         // 0x635810, Amakano 2's 0x6c11c0 and YukikoiMelt.exe 0x685890). The scripts write `@+30 @`
         // for pictures placed by their own offset, whose position is 0.
+        // A place the host gives before START (the window's MES_POS / MES_SHIFT) stands over a noted
+        // POS2, as Nekopara's window plane shows; how the engine orders the two is not traced (fitted).
+        if (eventDepth_ > 0 && !startedUp()) o.notedId = -1;
         bool moving = false;
         for (const Motion& mo : o.motions) {
             moving |= (mo.kind == Motion::Kind::Arc || mo.kind == Motion::Kind::Move) && mo.active(frame_);
@@ -2696,7 +2699,8 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
             }
         }
     } else if (m == "pos2" && args.size() >= 2) {
-        o.notedFile = str(args[0]), o.notedId = arg(1);
+        // Pictures and texts only: a plane's kind is not among the command's (0x5e0b50).
+        if (o.type != "PLANE" && o.type != "CPLANE") o.notedFile = str(args[0]), o.notedId = arg(1);
     } else if (m == "load" && (o.type == "IMAGE" || o.type == "BUTTON" || o.type == "PANEL" || o.type == "SAVEPANEL" ||
                                 o.type == "IMGWND")) {
         // `load [file [id]]` (cs2.exe 0x76bae0): the file (none: emptied) and the index, 0 when not
@@ -4317,6 +4321,7 @@ void FesInstance::setPosition(const std::string& object, int32_t x, int32_t y) {
     if (Object* o = find(object)) {
         o->x = Tween::constant(x);
         o->y = Tween::constant(y);
+        o->notedId = -1;  // the host's place stands
     }
 }
 
