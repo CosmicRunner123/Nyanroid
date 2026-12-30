@@ -5522,6 +5522,58 @@ void testSoundDelayAndSave() {
     fs::remove_all(dir);
 }
 
+// How long the transitions of the whole screen run (every sscript, Cyanotype's `rdraw` 0x07adc2): `drawdef`'s 20
+// frames without a number of their own (the wipes `wipedef`'s), the length less 2, none at 2 or fewer; a word is 0.
+void testRenderTransitionFrames() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    struct Case {
+        const char* line;
+        uint32_t frames;  // 0: none starts
+        const char* before = "";
+    };
+    const std::vector<Case> cases = {
+        {"rdraw", 18}, {"rdraw 30", 28}, {"rdraw 3", 1}, {"rdraw 2", 0}, {"rdraw 0", 0}, {"rdraw name 30", 0},
+        {"rdraw", 38, "drawdef 40"}, {"rdraw 10", 8, "drawdef 40"}, {"rdraw", 0, "drawdef 2"}, {"rdraw", 18, "wipedef 40"},
+        {"rwmos", 18}, {"rwmos 60 50 1", 58}, {"rwmos 2", 0}, {"rfmos", 18}, {"wbreak", 18}, {"rpflip", 18},
+        {"rpflip 60 290 256 180", 58}, {"rcflip", 18}, {"rwipe mask", 18}, {"rwipe mask", 38, "wipedef 40"},
+        {"rwipe mask 60", 58}, {"rwipe mask 2", 0}, {"rwipe mask name", 0},
+    };
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-transitions-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::vector<std::pair<std::string, std::string>> scenes;
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const Case& c = cases[i];
+        scenes.push_back({"t" + std::to_string(i) + ".cst", cstFile({{T::Command, c.before[0] ? c.before : "wait 1"},
+                                                                    {T::Command, "eg 0 $ff0000ff 10 10 0 0"},
+                                                                    {T::Command, c.line},
+                                                                    {T::Command, "wait"},
+                                                                    {T::Input, ""}})});
+    }
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(scenes);
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        for (size_t i = 0; i < cases.size(); ++i) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("t" + std::to_string(i));
+            uint32_t frames = 0;
+            for (int k = 0; k < 100 && p.state() != ScenePlayer::State::Input; ++k) {
+                p.tick();
+                const Transition& t = p.stage().transition;
+                if (t.kind != Transition::Kind::Cut && t.render) frames = std::max(frames, t.frames);
+            }
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            if (frames != cases[i].frames) std::fprintf(stderr, "%s after '%s'\n", cases[i].line, cases[i].before);
+            CHECK_EQ(frames, cases[i].frames);
+        }
+    }
+    fs::remove_all(dir);
+}
+
 void testSceneFlow() {
     using namespace nyan::cs2;
     using T = CstLineType;
@@ -8503,6 +8555,7 @@ int main() {
     testCgKey();
     testSceneTranslation();
     testSceneTranslationJoins();
+    testRenderTransitionFrames();
     testSceneFlow();
     testDisplaySlots();
     testChoiceScreenRequests();

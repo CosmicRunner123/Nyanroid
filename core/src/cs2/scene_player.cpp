@@ -2142,6 +2142,10 @@ int32_t ScenePlayer::argNum(const std::vector<std::string>& args, size_t i, int3
     }
 }
 
+int32_t ScenePlayer::renderFrames(const std::vector<std::string>& args) {
+    return args.size() > 1 ? argNum(args, 1, 0) : drawDefFrames_;
+}
+
 void ScenePlayer::unhandled(const std::string& what) {
     if (unhandled_[what]++ == 0 && log) log("unhandled: " + what);
 }
@@ -2380,9 +2384,13 @@ void ScenePlayer::command(const std::string& text) {
         // Another render transition up (asked for this frame or running): this one does nothing
         // (every render keyword tests 0x0bce46 first, Cyanotype `rdraw` 0x07ad94; see renderTransitionUp).
         if (renderTransitionUp()) return;
-        uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 1, 0)));
-        nextTransition_.kind = frames ? Transition::Kind::Fade : Transition::Kind::Cut;
-        nextTransition_.frames = frames;
+        // `rdraw [frames]`: without a number `drawdef`'s (Cyanotype 0x07adc2: m[0x2b5dc], 20 from
+        // 0x0088f3 on); at 2 or fewer it does nothing (0x07ae26), else the fade runs frames - 2
+        // (0x07ae54). The same in every game's sscript.
+        const int32_t given = renderFrames(args);
+        if (given <= 2) return;
+        nextTransition_.kind = Transition::Kind::Fade;
+        nextTransition_.frames = static_cast<uint32_t>(given - 2);
         nextTransition_.render = true;
         return;
     }
@@ -2390,10 +2398,10 @@ void ScenePlayer::command(const std::string& text) {
         if (skipFlag_) return;  // as `rdraw`
         if (renderTransitionUp()) return;  // as `rdraw`
         // `rpflip <frames> [angle] [radius] [fold]` (Amakano's sscript 0x0830f0, transition 7):
-        // ignored unless frames > 2; it runs over frames - 2 when the next screen is drawn. The
-        // angles are degrees (sscript's builtin 62: x pi / 180), defaults 0, 0 and 90; two more
+        // ignored unless frames > 2 (`drawdef`'s without a number, Cyanotype 0x083b3d); it runs over
+        // frames - 2 when the next screen is drawn. The angles are degrees (sscript's builtin 62: x pi / 180), defaults 0, 0 and 90; two more
         // numbers (default 0 and 45000) only set where the effect sits among the layers.
-        int32_t frames = argNum(args, 1, 0);
+        const int32_t frames = renderFrames(args);
         if (frames <= 2) return;
         const float kRad = 3.14159274f / 180.0f;
         nextTransition_.kind = Transition::Kind::PageFlip;
@@ -2413,7 +2421,7 @@ void ScenePlayer::command(const std::string& text) {
         // / 180), band 200, colour $ff000000; from / to (0, 45000) only set where the effect sits
         // among the layers. Native 971 hands them to kcTaskRenderCFlip (Amakano 2 0x592ea0, message
         // 400) when the next screen is drawn. See StageRenderer::drawCellFlip.
-        const int32_t given = args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_;
+        const int32_t given = renderFrames(args);
         if (given <= 2) return;
         const float kRad = 3.14159274f / 180.0f;
         nextTransition_.kind = Transition::Kind::CellFlip;
@@ -2437,7 +2445,7 @@ void ScenePlayer::command(const std::string& text) {
         // (0, 45000) only set where the effect sits among the layers (from is never read). The
         // engine side is cs2.exe kcTaskRenderWBreak (message 0x209 0x5fe510, cells 0x5fda00, each
         // frame 0x5fe640); see StageRenderer::drawBreak.
-        const int32_t given = args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_;
+        const int32_t given = renderFrames(args);
         if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::Break;
         nextTransition_.render = true;
@@ -2451,13 +2459,17 @@ void ScenePlayer::command(const std::string& text) {
     if (cmd == "rwmos") {
         if (skipFlag_) return;  // as `rdraw`
         if (renderTransitionUp()) return;  // as `rdraw`
-        // `rwmos <frames> <size> <mode>` (the engine's kcTaskRenderWMosaic): over the first half the
+        // `rwmos [frames] [size] [mode]` (Cyanotype 0x081989, transition 4; the engine's
+        // kcTaskRenderWMosaic): frames default to drawdef's, nothing at 2 or fewer, the effect runs
+        // frames - 2 (0x081a3f); the block size defaults to 32 (0x08199b). Over the first half the
         // old screen breaks into blocks growing from 1 to <size> pixels, over the second half the new
         // one resolves from <size> back to 1. (<mode> 0 is the variant every game here uses.)
+        const int32_t given = renderFrames(args);
+        if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::Mosaic;
         nextTransition_.render = true;
-        nextTransition_.frames = static_cast<uint32_t>(std::max(0, argNum(args, 1, 30)));
-        nextTransition_.mosaic = std::max(1, argNum(args, 2, 10));
+        nextTransition_.frames = static_cast<uint32_t>(given - 2);
+        nextTransition_.mosaic = std::max(1, argNum(args, 2, 32));
         return;
     }
     if (cmd == "rfmos") {
@@ -2468,7 +2480,7 @@ void ScenePlayer::command(const std::string& text) {
         // default to drawdef's, nothing at 2 or fewer, the effect runs frames - 2; the block size
         // defaults to 32; from / to (0, 45000) set where it sits among the layers. The old screen
         // breaks into ever larger blocks while it fades out over the new one (StageRenderer).
-        const int32_t given = args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_;
+        const int32_t given = renderFrames(args);
         if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::FadeMosaic;
         nextTransition_.render = true;
@@ -2483,7 +2495,7 @@ void ScenePlayer::command(const std::string& text) {
         // same in every game's script): without frames, `wipedef`'s; the wipe runs frames - 2
         // (rwipe: none at 2 or fewer; the 2D wipes: none at 3 or fewer, as `draw`).
         if (args.size() >= 2) {
-            const int32_t given = args.size() >= 3 ? argNum(args, 2, wipeDefFrames_) : wipeDefFrames_;
+            const int32_t given = args.size() >= 3 ? argNum(args, 2, 0) : wipeDefFrames_;
             const int32_t frames = given - 2;
             if (cmd == "rwipe" ? given <= 2 : frames <= 1) return;
             nextTransition_.kind = Transition::Kind::Wipe;

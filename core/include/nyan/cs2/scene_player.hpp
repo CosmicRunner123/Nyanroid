@@ -920,6 +920,8 @@ private:
     void stepView();
     void applyViewStyle(const std::string& style);
     bool renderTransitionUp() const;
+    // The frames a render transition is given (its first number; a word is 0), or `drawdef`'s.
+    int32_t renderFrames(const std::vector<std::string>& args);
     uint64_t voiceMuted_ = 0;
     std::array<int32_t, 512> calcPrivate_{};  // the calculator's own `\n` variables (engineCalc)
     int32_t textMag_ = 10;
