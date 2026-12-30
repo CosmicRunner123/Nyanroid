@@ -34,7 +34,9 @@ add_library(nyan_core STATIC
   src/cs2/stage.cpp
   src/cs2/window_theme.cpp
   src/cs2/fes_script.cpp
+  src/cs2/fes_ahead.cpp
   src/cs2/fes_runtime.cpp
+  src/cs2/menus_ahead.cpp
   src/cs2/window_script.cpp
   src/cs2/game.cpp
   src/cs2/key_map.cpp

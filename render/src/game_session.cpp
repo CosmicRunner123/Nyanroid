@@ -1,6 +1,8 @@
 #include <cstdio>
 #include "nyan/render/game_session.hpp"
 
+#include "nyan/cs2/fes_ahead.hpp"
+
 #include <algorithm>
 
 #include "nyan/common/phase_times.hpp"
@@ -101,6 +103,7 @@ GameSession::GameSession(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer
 
 void GameSession::systemRequest(int32_t n) {
     settle();
+    game_->dropMenusAhead();
     auto log = [&](const std::string& m) {
         if (game_->player().log) game_->player().log(m);
     };
@@ -490,26 +493,54 @@ void GameSession::renderBetween(int width, int height, float f, GLuint target) {
 }
 
 bool GameSession::movesNow() const {
-    // While skipping, the story goes by in jumps; a movie and a menu that hides the story have nothing of it.
-    if (!smooth_ || game_->movie() || !game_->sceneRunning() || game_->menuHidesStory()) return false;
+    // While skipping, the story goes by in jumps; a movie has nothing of either.
+    if (!smooth_ || game_->movie()) return false;
     // (Skip begun since the last step: the picture that is up goes on to the next frame, not back to its own.)
     if (skipping() && !passed_) return false;
     auto& p = game_->player();
+    const bool menus = menusAhead().moves || fade(1) != fade(0);
+    // (A menu that hides the story: nothing of it is there to move.)
+    if (!game_->sceneRunning() || game_->menuHidesStory()) return menus;
     const bool hides = p.screenHidesStory();  // (the particles stay under such a screen)
     if (!hides) p.foreseeEmotes();
     const auto moving = [&] { return cs2::moves(hides ? p.stage().withoutPictures() : p.stage(), p.frame()); };
     // Under a menu the frames may be wanted whole (wholeNeeded), so that pictures between have each frame drawn once
-    // more, unseen. Particles hardly ever stand still: alone they are not worth that there and keep to the frames, as
-    // the menu itself does. (Those foreseen from this frame before it opened go on, not back to the frame's own.)
-    if (game_->systemScreen() && !moving()) return false;
+    // more, unseen. Particles hardly ever stand still: alone they are not worth that there and keep to the frames. (Those foreseen from this frame before it opened go on, not back to the frame's own.)
+    if (!menus && game_->systemScreen() && !moving()) return false;
     p.foreseeParticles();
-    return moving();
+    return menus || moving();
+}
+
+const cs2::MenusAhead& GameSession::menusAhead() const {
+    auto& p = game_->player();
+    cs2::Game::MenuView view;
+    view.windowShown = !windowHidden_ && !game_->logOpen() && !renderer_->windowHidden();
+    view.windowHidden = windowHidden_;
+    view.linesRun = advancePending_ || choicePending_ >= 0 || skipping() || jumpPhase_ == JumpPhase::Run || jumpTurnsNext() ||
+                    (auto_ && (p.state() == cs2::ScenePlayer::State::Input || p.state() == cs2::ScenePlayer::State::WaitKey) && game_->autoDue());
+    view.textWipeEnds = renderer_->wipeDoneBy(p.stage().window.wipeStart, p.frame());
+    view.inputWaits = !heldButtons_.empty();
+    return game_->foreseeMenus(view);
+}
+
+// The black over it all, `part` of the way to the next frame. The step a fade ends at does more than go on with it
+// (it opens the menu, runs the load): the frame's own then.
+float GameSession::fade(float part) const {
+    const auto all = [&](float t) { return std::max({game_->screenFade(t), jumpFade(t), game_->menuFade(t)}); };
+    const float now = all(0);
+    if (part <= 0 || game_->fadeTurnsNext() || jumpTurnsNext()) return now;
+    return now + (all(1) - now) * part;
+}
+
+bool GameSession::jumpTurnsNext() const {
+    return jumpPhase_ != JumpPhase::None && jumpPhase_ != JumpPhase::Run && jumpFrame_ + 1 >= kJumpFadeFrames;
 }
 
 void GameSession::setSmoothMotion(bool on) {
     if (!on) {
         settle();
         game_->player().dropForeseen();
+        game_->dropMenusAhead();
     }
     smooth_ = on;
     between_ = 0;
@@ -520,6 +551,7 @@ void GameSession::setSmoothMotion(bool on) {
 // before the next tick: poses, particles and animations are no copies and move on with it.
 void GameSession::settle() {
     if (!owed_ || game_->movie()) return;
+    renderer_->setKeepsFrame(true);
     draw(viewW_, viewH_, 0, 0, true);
     ++settled_;
     owed_ = false;
@@ -531,9 +563,10 @@ void GameSession::settle() {
 // date up over the story is no reason by itself, only one that may wipe).
 bool GameSession::wholeNeeded() const {
     const auto& p = game_->player();
-    return p.mayCommitNext() || skipping() || forceSkip_ || jumpPhase_ != JumpPhase::None || !game_->sceneRunning() ||
-           game_->movie() || game_->systemScreen() || game_->menuFading() || game_->loading() || game_->selectScreen() ||
-           game_->choiceScreenOpen() || game_->touchMode() || (renderer_->hadOverlay() && game_->mayWipeNext());
+    const cs2::MenusAhead* menus = game_->menusAhead();  // (none: something was done to a script since)
+    if (!menus || menus->wholeNeeded || (renderer_->hadOverlay() && menus->mayWipe)) return true;
+    return (game_->sceneRunning() && p.mayCommitNext()) || skipping() || forceSkip_ || jumpPhase_ != JumpPhase::None || game_->movie() ||
+           game_->menuFading() || game_->loading() || game_->choiceScreenDue() || game_->touchMode();
 }
 
 void GameSession::draw(int width, int height, GLuint target, float part, bool settling) {
@@ -549,6 +582,7 @@ void GameSession::draw(int width, int height, GLuint target, float part, bool se
         between_ = part;
         passed_ = part > 0;
         const uint64_t id = game_->player().stage().transition.id;
+        renderer_->setKeepsFrame(!smooth_ || drawn_ != id);
         if (part <= 0) drawn_ = id;
         owed_ = drawn_ != id;
         viewW_ = width, viewH_ = height;
@@ -559,6 +593,15 @@ void GameSession::draw(int width, int height, GLuint target, float part, bool se
         return;
     }
     auto& p = game_->player();
+    // The scripts' quads: the frame's, or `part` of the way to the next where that is foreseen.
+    const cs2::MenusAhead* menus = part > 0 ? game_->menusAhead() : nullptr;
+    const auto quads = [&](const cs2::FesInstance& f, bool whole = false) {
+        if (menus && !whole) {
+            if (auto it = menus->ways.find(&f); it != menus->ways.end()) return it->second.at(part);
+        }
+        return f.draw(p.frame());
+    };
+    renderer_->setWindowGoesOn(menus && menus->window);
     std::vector<cs2::FesQuad> overlay;
     // `baseimg`: the picture the scripts' screen keeps under them (title to config and back).
     // Fitted: drawn only while no story runs, and dropped as the story starts and ends
@@ -568,17 +611,17 @@ void GameSession::draw(int width, int height, GLuint target, float part, bool se
     if (game_->sceneRunning()) {
         for (const auto& r : game_->residents()) {  // the resident scripts (adv.xml regident)
             if (!r) continue;
-            auto q = r->draw(p.frame());
+            auto q = quads(*r);
             overlay.insert(overlay.end(), q.begin(), q.end());
         }
         for (const auto& d : p.displayScripts()) {  // `fesds` slots (date and place cards)
             if (!d) continue;
-            auto q = d->draw(p.frame());
+            auto q = quads(*d);
             overlay.insert(overlay.end(), q.begin(), q.end());
         }
     }
     if (p.overlay()) {
-        auto q = p.overlay()->draw(p.frame());
+        auto q = quads(*p.overlay());
         overlay.insert(overlay.end(), q.begin(), q.end());
     }
     std::vector<cs2::FesQuad> under;
@@ -588,7 +631,8 @@ void GameSession::draw(int width, int height, GLuint target, float part, bool se
     if (auto* flow = game_->flow()) {
         // Title and menu screens: over the story, but for those that stay up under it while it runs
         // (StageRenderer::setUnderQuads; a wipe of their own covers the whole screen).
-        for (auto& q : flow->draw(p.frame())) {
+        // (As a story starts over them the renderer keeps them as they are in the frame.)
+        for (auto& q : quads(*flow, game_->sceneRunning() && !renderer_->hadUnder())) {
             const bool low = game_->sceneRunning() && q.layer < StageRenderer::kUnderStory && !q.texture.starts_with("@wipe:");
             (low ? under : overlay).push_back(std::move(q));
         }
@@ -601,9 +645,9 @@ void GameSession::draw(int width, int height, GLuint target, float part, bool se
     // grisaia.exe 0x52f600): the select scripts' planes (50000-55000) under the window scripts'
     // (57000-60000), a confirm dialog the window starts (Happiness 2: 61000, 62000) over both.
     std::vector<cs2::FesQuad> choice;
-    if (auto* sel = game_->selectScreen(); sel && !game_->menuHidesStory()) choice = sel->draw(p.frame());
-    if (auto* sys = game_->systemScreen()) top = sys->draw(p.frame());
-    renderer_->setScreenFade(std::max({game_->screenFade(), jumpFade(), game_->menuFade()}));
+    if (auto* sel = game_->selectScreen(); sel && !game_->menuHidesStory()) choice = quads(*sel);
+    if (auto* sys = game_->systemScreen()) top = quads(*sys);
+    renderer_->setScreenFade(fade(part));
     renderer_->setStoryHidden(game_->menuHidesStory());
     // Under a `fes` / `fesjs` screen the story's planes, images and E-mote banks are off (the screen
     // itself and its own wipes are not, so setStoryHidden would not do).
@@ -613,16 +657,24 @@ void GameSession::draw(int width, int height, GLuint target, float part, bool se
     auto& ws = game_->windowScript();
     if (ws.active() && game_->sceneRunning()) {
         float a = std::clamp(p.stage().window.alpha.value(p.frame()), 0, 255) / 255.0f;
-        auto window = windowHidden_ || game_->logOpen() ? std::vector<cs2::FesQuad>{} : ws.draw(p.frame(), a);
+        std::vector<cs2::FesQuad> window, side;
+        const bool shown = !windowHidden_ && !game_->logOpen();
+        // (A foreseen way has the window's opacity in it.)
+        if (shown) window = menus && menus->ways.count(ws.instance()) ? quads(*ws.instance()) : ws.draw(p.frame(), a);
         // The scripts beside the window (touch mode's paw; they show and hide themselves) are in the
         // same list, made with the window: after its planes on a tie, before the choice screen's.
-        if (!windowHidden_ && !game_->logOpen())
-            choice = StageRenderer::windowBand(ws.drawSide(p.frame()), choice, INT32_MIN, INT32_MAX);
+        if (shown) {
+            for (const auto& s : ws.side()) {
+                auto q = quads(*s);
+                side.insert(side.end(), q.begin(), q.end());
+            }
+            choice = StageRenderer::windowBand(side, choice, INT32_MIN, INT32_MAX);
+        }
         renderer_->setDepthQuads(std::move(choice));
         renderer_->setWindowOrder(ws.order());
         if (settling) renderer_->settle(stage, p.frame(), width, height, overlay, &window, &top);
         else renderer_->render(stage, {p.frame(), part}, width, height, target, overlay, &window, &top);
-        if (auto end = renderer_->novelTextEnd()) ws.setTextEnd(end->first, end->second);
+        if (auto end = renderer_->novelTextEnd(); end && ws.setTextEnd(end->first, end->second)) game_->dropMenusAhead();
     } else {
         renderer_->setDepthQuads(std::move(choice));
         if (settling) renderer_->settle(stage, p.frame(), width, height, overlay, nullptr, &top);
@@ -651,15 +703,11 @@ std::optional<Session::Dialog> GameSession::dialog() {
 
 void GameSession::answerDialog(bool ok, const std::string& valueUtf8) {
     settle();
+    game_->dropMenusAhead();
     if (auto* screen = activeScreen()) screen->answerDialog(ok, valueUtf8);
 }
 
-cs2::FesInstance* GameSession::activeScreen() {
-    if (auto* sys = game_->systemScreen()) return sys;
-    if (auto* sel = game_->selectScreen()) return sel;  // with the window and the story beside it
-    if (!game_->sceneRunning() && game_->flow()) return game_->flow();
-    return game_->player().overlay();
-}
+cs2::FesInstance* GameSession::activeScreen() { return game_->inputScreen(); }
 
 const Session::Cursor* GameSession::cursor() {
     const cs2::CursorImage* c = game_->cursor();
@@ -692,6 +740,9 @@ void GameSession::markInputTargets() {
 }
 
 void GameSession::applyPointer(float x, float y) {
+    // (What a script does as the pointer comes over it may start a wipe from the frame, or change what a thumbnail has.)
+    if (renderer_->hadOverlay()) settle();
+    game_->dropMenusAhead();
     // Moved from where the scripts' one pointer is (an `automove` may have put it elsewhere).
     float vx = mouseVX_, vy = mouseVY_;
     const bool known = game_->pointer(vx, vy);
@@ -732,7 +783,7 @@ void GameSession::mouseButton(int button, bool down, float x, float y) {
 }
 
 void GameSession::deliverButton(int button, bool down, float x, float y) {
-    applyPointer(x, y);
+    applyPointer(x, y);  // (drops what was foreseen of the scripts)
     bool right = button == KeyMap::RightButton;
     if (auto* mv = game_->movie()) {
         // A movie takes the clicks: its mode says which end it (2 left, 1 right).
@@ -849,6 +900,7 @@ void scrollScreen(cs2::FesInstance& screen, const KeyMap& km, int code, bool mou
 
 void GameSession::wheel(int steps) {
     settle();
+    game_->dropMenusAhead();
     int code = steps > 0 ? KeyMap::WheelUp : KeyMap::WheelDown;
     if (auto* screen = activeScreen(); screen && screen != game_->selectScreen()) {
         for (int i = 0; i < std::abs(steps); ++i) scrollScreen(*screen, game_->keyMap(), code, true);
@@ -863,6 +915,7 @@ void GameSession::wheel(int steps) {
 
 void GameSession::key(int vk, bool down) {
     settle();
+    game_->dropMenusAhead();
     const auto& km = game_->keyMap();
     const bool confirm = km.keySlot(KeyMap::Confirm, vk) != 0;
     const bool confirmPress = confirm && down && confirmKey_ != vk;
@@ -1124,8 +1177,8 @@ void GameSession::stepJump() {
     }
 }
 
-float GameSession::jumpFade() const {
-    float t = static_cast<float>(jumpFrame_) / static_cast<float>(kJumpFadeFrames);
+float GameSession::jumpFade(float part) const {
+    const float t = (static_cast<float>(jumpFrame_) + part) / static_cast<float>(kJumpFadeFrames);
     switch (jumpPhase_) {
     case JumpPhase::Out: return t;
     case JumpPhase::Run: return 1.0f;
@@ -1144,6 +1197,7 @@ void GameSession::captureThumbnail() {
 }
 
 void GameSession::cancelPress() {
+    game_->dropMenusAhead();
     mousePending_ = 0;
     for (auto& t : selectPress_) t = SelectPress::None;
     // A held press goes with the gesture; a release held after it is no click either.
@@ -1183,6 +1237,7 @@ void GameSession::windowActive(bool active) {
 
 void GameSession::suspend() {
     settle();
+    game_->dropMenusAhead();
     // Going to the background (Android) is the window losing the focus; a key held then may be let
     // go of unheard.
     windowActive(false);
@@ -1199,6 +1254,7 @@ void GameSession::suspend() {
 bool GameSession::returnToTitle() {
     if (!game_->sceneRunning()) return false;
     settle();
+    game_->dropMenusAhead();
     skipping_ = jumping_ = auto_ = false;
     jumpPhase_ = JumpPhase::None;
     captureThumbnail();
@@ -1228,6 +1284,7 @@ std::vector<std::string> GameSession::languages() const {
 
 void GameSession::setLanguage(int index) {
     settle();
+    game_->dropMenusAhead();
     game_->setLanguage(index);
     game_->saveGlobal();
 }

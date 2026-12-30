@@ -32,6 +32,7 @@
 #include "nyan/cs2/cursor_image.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/expr.hpp"
+#include "nyan/cs2/fes_ahead.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/fes_script.hpp"
 #include "nyan/cs2/game.hpp"
@@ -6269,6 +6270,142 @@ void testExecfesInPlace() {
     fs::remove_all(dir);
 }
 
+// Smooth motion of what the scripts draw (fes_ahead.hpp): each frame's way to the next, foreseen by a copy, ends where
+// the next one really is, its middle lies between, and what jumps, changes or is moved by statements waits. The script
+// that was copied, its variables and the random numbers are those of one that never was.
+void testFesAhead() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-fesahead-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string kMotions = "#SUBCOMMAND\noneshot move motMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n"
+                                 "oneshot fade motFade p[30] p[0] p[0] : [0] [1] [2]\n"
+                                 "continue mcmove mcMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n";
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"top.fes", fesFile(kMotions + "#DEFINE\nCPLANE slide\nCPLANE loop\nCPLANE fade\nCPLANE hand\nCPLANE tint\nCPLANE jump\nCPLANE rand\nPLANE pl\nCIMAGE on\n"
+                            "#OBJECT POS SIZE COLOR PRI DISP\nslide 10,10 50,50 0xffff0000 10 1\nloop 0,100 50,50 0xff00ff00 20 1\n"
+                            "fade 0,200 50,50 0x000000ff 30 1\nhand 0,300 50,50 0xffffffff 40 1\ntint 0,400 50,50 0xff101010 50 1\n"
+                            "jump 0,500 50,50 0xff202020 60 1\nrand 0,600 50,50 0xff303030 65 1\npl 500,0 100,100 0xff505050 70 1\n"
+                            "#OBJECT PL POS SIZE COLOR PRI DISP\non pl 5,5 20,20 0xff404040 1 1\n"
+                            "#START\nslide move 40 410 90\nloop mcmove 10 200 100\nfade fade 30 0 255\ntint move 60 300 400\n"
+                            "pl move 50 800 100\nexecfes sub\n\\1 = 0\nnext A\n"
+                            "#A\n\\1 += 1\nhand pos \\1*7 300\nif (\\1 == 15)\ntint color 0xff909090\nendif\n"
+                            "if (\\1 == 20)\njump pos 700 500\nendif\nif (\\1 == 25)\nrand 9 1 1000\nendif\nif (\\1 == 30)\nse stop\nendif\n"
+                            "$7 += \\1\nwait 1\nnext A\n#END\n")},
+        {"sub.fes", fesFile(kMotions + "#DEFINE\nCPLANE under\n#OBJECT POS SIZE COLOR PRI DISP\nunder 900,0 50,50 0xff0000ff 15 1\n"
+                            "#START\nunder move 35 300 50\n$8 = 3\nwait 1000\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = AssetIndex::load(folder);
+        struct Quiet final : FesInstance::Host {
+            void execKcs(const std::string&) override {}
+            void endKcs(const std::string&) override {}
+            int32_t kcsExitCode(const std::string&) override { return -1; }
+            void retTitle() override {}
+            void changeCursor(const std::string&) override {}
+            void baseImage(std::vector<FesQuad>) override {}
+        };
+        Quiet host;
+        VarStore vars, plainVars;
+        auto fes = FesInstance::load(assets, vars, "top", 0, nullptr, &host);
+        auto plain = FesInstance::load(assets, plainVars, "top", 0, nullptr, &host);
+        CHECK_EQ(fes != nullptr && plain != nullptr, true);
+        DryHost dry(host);
+        const auto close = [](float a, float b) { return std::fabs(a - b) <= 0.02f; };
+        const auto place = [](const FesQuad& q) { return std::array<float, 9>{q.x[0], q.x[1], q.x[2], q.x[3], q.y[0], q.y[1], q.y[2], q.y[3], q.alpha}; };
+        const auto sameList = [&](const std::vector<FesQuad>& a, const std::vector<FesQuad>& b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (place(a[i]) != place(b[i]) || a[i].color != b[i].color || a[i].layer != b[i].layer) return false;
+            }
+            return true;
+        };
+        // Which quad it is: its plane's PRI, 71 for what is on the last plane.
+        const auto which = [](const FesQuad& q) { return q.color == 0xff404040 ? 71 : q.layer; };
+        const auto find = [&](const std::vector<FesQuad>& l, int n) {
+            for (const auto& q : l) {
+                if (which(q) == n) return &q;
+            }
+            return static_cast<const FesQuad*>(nullptr);
+        };
+        int stops = 0;
+        std::map<int, int> goes;  // frames the middle picture had it on its way
+        for (uint64_t f = 1; f <= 70; ++f) {
+            fixRandomSeed(static_cast<uint32_t>(f));
+            fes->tick(f);
+            const int32_t drawn = randomBetween(0, 1 << 20);
+            fixRandomSeed(static_cast<uint32_t>(f));
+            plain->tick(f);
+            CHECK_EQ(randomBetween(0, 1 << 20), drawn);
+            const auto now = fes->draw(f);
+            CHECK_EQ((sameList(now, plain->draw(f))), true);
+            for (int32_t v : {7, 8, 9}) CHECK_EQ(vars.get(v), plainVars.get(v));
+            CHECK_EQ(fes->local(1), plain->local(1));
+
+            // The next update foreseen, on a copy of the variables.
+            fixRandomSeed(77);
+            const int32_t next = randomBetween(0, 1 << 20);
+            fixRandomSeed(77);
+            const bool on = fes->goesOn(f);
+            FesWay way(*fes, f);
+            VarStore kept = vars;
+            bool stopped = false;
+            {
+                const auto copy = fes->lookAhead(dry);
+                try {
+                    copy->tick(f + 1);
+                } catch (const FesInstance::Unforeseen&) {
+                    stopped = true;
+                }
+                ParticleEffect::GlobalsAhead particles;
+                if (!stopped) way.meet(*copy, particles);
+            }
+            vars = kept;
+            CHECK_EQ(randomBetween(0, 1 << 20), next);  // no number drawn
+            CHECK_EQ((sameList(fes->draw(f), now)), true);
+            CHECK_EQ((sameList(way.at(0), now)), true);
+            stops += stopped;
+            CHECK_EQ(stopped, f == 24);  // the random number of the 25th update
+            CHECK_EQ(way.moves() && !on, false);
+
+            // (The plain one is a frame ahead for a look, then the same again next time round.)
+            const auto half = way.at(0.5f);
+            auto real = FesInstance::load(assets, kept, "top", 0, nullptr, &host);
+            for (uint64_t k = 1; k <= f + 1; ++k) real->tick(k);
+            const auto then = real->draw(f + 1);
+            for (const FesQuad& q : half) {
+                const FesQuad *a = find(now, which(q)), *b = find(then, which(q));
+                if (!a) {  // the first step of a fade in
+                    CHECK_EQ((b && q.alpha > 0 && q.alpha < b->alpha), true);
+                    continue;
+                }
+                if (place(q) == place(*a)) continue;
+                CHECK_EQ((b != nullptr), true);
+                if (!b) continue;
+                ++goes[which(q)];
+                const auto pa = place(*a), pb = place(*b), pq = place(q);
+                for (size_t k = 0; k < 8; ++k) CHECK_EQ((close(pq[k], (pa[k] + pb[k]) / 2)), true);
+                CHECK_EQ((std::fabs(pq[8] - (pa[8] + pb[8]) / 2) < 0.002f), true);
+            }
+        }
+        CHECK_EQ(stops, 1);
+        // Each on all its steps but the one a copy could not tell.
+        CHECK_EQ(goes[10], 39);  // the slide of 40
+        CHECK_EQ(goes[15], 34);  // the screen it started, 35
+        CHECK_EQ(goes[30], 28);  // the fade of 30 (its first step is looked at above)
+        CHECK_EQ(goes[70], 49);  // a plane of 50, and what is on it
+        CHECK_EQ(goes[71], 49);
+        CHECK_EQ(goes[50], 58);  // 60, not where its colour changes
+        CHECK_EQ(goes[20], 62);  // a loop of ten: not the way back
+        CHECK_EQ(goes[40], 0);   // set by a statement each frame: no motion of its own
+        CHECK_EQ(goes[60], 0);   // a jump
+        CHECK_EQ(goes[65], 0);
+    }
+    fs::remove_all(dir);
+}
+
 // At a choice the choice screen and the window script are two scripts side by side, ranked in the
 // engine's one input list (kcTaskInput): a confirm dialog the window starts, its low button at
 // `basebtnpri 50000`, is over the options' buttons (PRI 10000), so the press goes to the window and
@@ -8612,6 +8749,7 @@ int main() {
     testFesPlaneDraw();
     testFesMayWipe();
     testExecfesInPlace();
+    testFesAhead();
     testUndrawnObjects();
     testPeFileVersion();
     testHiddenPlaneThroughParent();

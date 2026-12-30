@@ -143,12 +143,24 @@ void WindowScript::update(const MessageWindow& w, bool waitingForInput, uint64_t
     }
 }
 
-void WindowScript::setTextEnd(int32_t x, int32_t y) {
-    if (!instance_ || (x == textEndX_ && y == textEndY_)) return;
+bool WindowScript::quietAt(const MessageWindow& w, bool waitingForInput, uint64_t frame, bool atPage) const {
+    const WindowLayout* L = theme_.find(w.style);
+    if ((L && !L->script.empty() ? L->script + "/" + L->images[0] : "") != style_) return false;
+    const bool up = w.visible || w.alpha.value(frame) > 0;
+    if ((!suppressed_ && up) != sideShown_ && !side_.empty()) return false;
+    if (!instance_) return true;
+    if (!instance_->startedUp() || stateDirty_ || modeDirty_ || availDirty_ || magDirty_ || redrawPending_ || displayPending_) return false;
+    if ((!suppressed_ && !touchHidden_ && !menuHidden_ && !dramaHidden_ && up) != shown_ || waitingForInput != waiting_) return false;
+    return !waiting_ || (atPage && instance_->hasLabel("MES_WAITPAGE")) == waitPage_;
+}
+
+bool WindowScript::setTextEnd(int32_t x, int32_t y) {
+    if (!instance_ || (x == textEndX_ && y == textEndY_)) return false;
     textEndX_ = x, textEndY_ = y;
     instance_->setTextEnd(x, y);
     const char* wait = waitPage_ ? "MES_WAITPAGE" : "MES_WAITINPUT";
     if (waiting_ && instance_->hasLabel(wait)) instance_->invoke(wait, {1});
+    return true;
 }
 
 std::vector<FesQuad> WindowScript::draw(uint64_t frame, float windowAlpha) const {

@@ -4088,7 +4088,13 @@ void StageRenderer::drawWindowFaces(const cs2::Stage& stage, uint64_t frame) {
     flush();
 }
 
-void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
+float StageRenderer::wipeHeadAt(uint64_t frame) const {
+    const uint64_t elapsed = frame > wipeDoneStart_ ? frame - wipeDoneStart_ : 0;
+    const float pos = wipeSpeed_ <= 0 ? 1e9f : static_cast<float>(wipeSize_ * elapsed * 2 / static_cast<uint64_t>(wipeSpeed_));
+    return pos * viewScale_ - wipeWidth_;
+}
+
+void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame, float part) {
     float W = static_cast<float>(opt_.virtualWidth), H = static_cast<float>(opt_.virtualHeight);
     auto toScreen = [&](Rect r) {
         return Rect{viewX_ + r.x * viewScale_, viewY_ + r.y * viewScale_, r.w * viewScale_, r.h * viewScale_};
@@ -4097,6 +4103,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
     novelEnd_.reset();
     // Fade-outs (`frameoff fade N`) keep drawing until the alpha tween reaches zero.
     float winAlpha = std::clamp(w.alpha.value(frame), 0, 255) / 255.0f;
+    if (part > 0 && w.alpha.moves(frame)) winAlpha += (std::clamp(w.alpha.value(frame + 1), 0, 255) / 255.0f - winAlpha) * part;
     // The style's own window, whether the novel flag is on or not: novel pages are drawn as the
     // style's text object lays them out (an NVSTRING page, whatever the style is called),
     // as the window script that gets the messages is the style's (see ScenePlayer::applyViewStyle).
@@ -4278,14 +4285,14 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         // `layout scrolltype 1` (grisaia.exe 0x54c2b0): the new text appears behind a wipe
                         // running along it line after line, size x frames x 2 / frame pixels in.
                         const int32_t speed = liveLayout_.frame >= 0 ? liveLayout_.frame : messageSpeed_;
-                        const uint64_t elapsed = frame > w.wipeStart ? frame - w.wipeStart : 0;
-                        const float pos = speed <= 0 ? 1e9f : static_cast<float>(static_cast<uint64_t>(sizes[2]) * elapsed * 2 / static_cast<uint64_t>(speed));
-                        const float total = placeWipe(glyphs, w.wipeFrom);
-                        wipeWidth_ = static_cast<float>(liveLayout_.wipeWidth) * viewScale_;
-                        wipeHead_ = pos * viewScale_ - wipeWidth_;
-                        wipeOn_ = true;
-                        wipeDone_ = wipeHead_ >= total;
+                        wipeSpeed_ = speed, wipeSize_ = static_cast<uint64_t>(sizes[2]);
                         wipeDoneStart_ = w.wipeStart;
+                        wipeTotal_ = placeWipe(glyphs, w.wipeFrom);
+                        wipeWidth_ = static_cast<float>(liveLayout_.wipeWidth) * viewScale_;
+                        wipeHead_ = wipeHeadAt(frame);
+                        wipeOn_ = true;
+                        wipeDone_ = wipeHead_ >= wipeTotal_;
+                        if (part > 0 && speed > 0) wipeHead_ += (wipeHeadAt(frame + 1) - wipeHead_) * part;
                         drawGlyphs(glyphs, {glyphs.size()}, winAlpha, true, textColor_, textEdge_);
                         wipeOn_ = false;
                     } else {
@@ -4765,7 +4772,9 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
     float head = 0;
     if (wipe) {
         const auto s = static_cast<uint64_t>(std::max(1.0f, size));
-        head = static_cast<float>(s * static_cast<uint64_t>(q.revealElapsed) * 2 / static_cast<uint64_t>(q.revealSpeed)) - ww;
+        const auto headAt = [&](int64_t elapsed) { return static_cast<float>(s * static_cast<uint64_t>(elapsed) * 2 / static_cast<uint64_t>(q.revealSpeed)) - ww; };
+        head = headAt(q.revealElapsed);
+        if (q.part > 0) head += (headAt(q.revealElapsed + 1) - head) * q.part;
     }
     auto ramp = [&](float off) {
         const float k = off - head;
@@ -5078,7 +5087,7 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, cs2
         wipeStart_ = start;
         wipeFromSnapshot_ = haveLastFrame_ && lastFrameAt_ + 1 >= start;
     }
-    const float t = std::clamp(static_cast<float>(at.frame - start) / static_cast<float>(std::max(1ULL, frames)), 0.0f, 1.0f);
+    const float t = std::clamp((static_cast<float>(at.frame - start) + w->part) / static_cast<float>(std::max(1ULL, frames)), 0.0f, 1.0f);
     const Texture* m = mask.empty() ? nullptr : texture(mask);
     flush();
     glViewport(static_cast<GLint>(viewX_), static_cast<GLint>(viewY_), static_cast<GLsizei>(vw), static_cast<GLsizei>(vh));
@@ -5129,7 +5138,8 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
         }
     } drop{*this};
     windowQuads_ = window;
-    lastOverlay_ = overlay;
+    hadOverlay_ = !overlay.empty();
+    if (at.part <= 0 && keepsFrame_) lastOverlay_ = overlay;
     // As a story starts over a menu that stays up, the menu is what was on screen, so it is what the
     // story's first transition starts from. Its first frame drawn may be past that transition's
     // start (a late frame runs several updates), which would fade from the last story's picture.
@@ -5179,7 +5189,7 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     depthDrawn_ = false;
     if (!storyHidden_) {
         drawQuads(overlay);
-        drawUi(stage, frame);
+        drawUi(stage, frame, windowGoesOn_ ? at.part : 0.0f);
         drawScreenWipe(overlay, at, vw, vh);
     }
     if (!depthDrawn_) drawQuads(depthQuads_);  // no window script drawn: over all of it, as before
@@ -5189,7 +5199,7 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     glDisable(GL_SCISSOR_TEST);
     // While an FE script shows (and no wipe runs), keep the finished game area: a `rwipe` starts
     // from it.
-    if (!overlay.empty() && wipeStart_ == UINT64_MAX && at.part <= 0) {
+    if (!overlay.empty() && wipeStart_ == UINT64_MAX && at.part <= 0 && keepsFrame_) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, lastFrame_.fbo);
         glBlitFramebuffer(static_cast<GLint>(viewX_), static_cast<GLint>(viewY_), static_cast<GLint>(viewX_ + vw),

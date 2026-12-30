@@ -89,7 +89,8 @@ public:
     // `window`: the message window's own script output (art, buttons); replaces the reconstructed window art.
     // `at`: the frame, or with smooth motion a moment on the way to the next: then the story's pictures are
     // where they are at that moment, E-mote characters posed for it (cs2::EmotePlayer::ahead), the particles on
-    // their way too (cs2::ParticleEffect::ahead), and all else (quads, window, text) is the frame's.
+    // their way too (cs2::ParticleEffect::ahead), a wipe of an FE screen's as its quad says (FesQuad::part), the
+    // window as setWindowGoesOn says, and all else (quads, text) as given.
     // Such a picture is only shown: what the renderer keeps of the frames for later (a transition's start,
     // thumbnails, a screen's wipe) is the frames' own, and settle() has to draw a frame shown by nothing
     // else before the game goes on to where that may be wanted.
@@ -99,7 +100,8 @@ public:
     void settle(const cs2::Stage& stage, uint64_t frame, int width, int height, const std::vector<cs2::FesQuad>& overlay,
                 const std::vector<cs2::FesQuad>* window, const std::vector<cs2::FesQuad>* top);
     // Whether an FE screen was over the stage in the last picture (each frame is kept then: lastFrame_).
-    bool hadOverlay() const { return !lastOverlay_.empty(); }
+    bool hadOverlay() const { return hadOverlay_ || !lastOverlay_.empty(); }
+    bool hadUnder() const { return hadUnder_; }  // the same for the quads under it
     // The commit (Transition::id) the last picture was of.
     uint64_t shownTransition() const { return lastTransitionId_; }
     // NVL pages: where the page's text ends (last line's top), relative to the text box; set by render().
@@ -207,6 +209,15 @@ public:
     // The last frame's wipe reveal has passed the end of the window's text.
     // The wipe of the message set at frame `start` has passed the end of its text.
     bool wipeDone(uint64_t start) const { return wipeDone_ && wipeDoneStart_ == start; }
+    // Whether it may be through in the picture of `frame` (in doubt yes).
+    bool wipeDoneBy(uint64_t start, uint64_t frame) const { return wipeDoneStart_ != start || wipeHeadAt(frame) >= wipeTotal_; }
+    // Smooth motion: the message window goes on in the pictures between two frames too: its opacity, a text coming in
+    // behind a wipe. Off, both keep to the frame (its script does something at the next that was not foreseen).
+    void setWindowGoesOn(bool on) { windowGoesOn_ = on; }
+    bool windowHidden() const { return windowHidden_; }
+    // Whether the next pictures of a whole frame are kept for later (a screen's wipe, thumbnails): not one drawn once
+    // more after an input, which the game, with one picture a frame, would show only with its next frame.
+    void setKeepsFrame(bool on) { keepsFrame_ = on; }
     // An FE text box as drawTextBox lays it out: the lines' lengths added up (virtual pixels), the
     // length a wipe reveal runs along.
     std::optional<float> textWipeLength(const cs2::FesQuad& q);
@@ -523,11 +534,12 @@ private:
     void drawBreak(const cs2::Transition& tr, uint64_t elapsed, float part);
     void drawNovelPage(const cs2::MessageWindow& w, const cs2::WindowLayout& L, const Rect& area, const float sizes[5],
                        float lineHeight, float alpha);
-    void drawUi(const cs2::Stage& stage, uint64_t frame);
+    void drawUi(const cs2::Stage& stage, uint64_t frame, float part = 0);  // `part`: setWindowGoesOn
     // The window script's quads whose priority is over `above` and up to `upTo`.
     void drawWindowQuads(int32_t above, int32_t upTo);
     void drawQuads(const std::vector<cs2::FesQuad>& quads);
     std::vector<cs2::FesQuad> lastOverlay_;  // the screen drawn over the stage last frame (thumbnails)
+    bool hadOverlay_ = false, windowGoesOn_ = false, keepsFrame_ = true;
     void drawTextBox(const cs2::FesQuad& q);
     void drawStringObject(const cs2::FesQuad& q);
     // drawTextBox's layout (in the box font, cur_): code points, their sizes and cell widths, lines.
@@ -581,6 +593,10 @@ private:
     bool wipeOn_ = false;
     float wipeHead_ = 0, wipeWidth_ = 1;
     bool wipeDone_ = false;
+    float wipeHeadAt(uint64_t frame) const;  // its trailing edge then
+    float wipeTotal_ = 0;
+    uint64_t wipeSize_ = 1;
+    int32_t wipeSpeed_ = 0;
     uint64_t wipeDoneStart_ = UINT64_MAX;  // the message (its wipeStart) wipeDone_ is about
     int32_t messageSpeed_ = 4;
     float wipeAlpha(float offset) const;

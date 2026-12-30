@@ -31,6 +31,7 @@ constexpr uint32_t kMaxStatementsPerTick = 20000;
 constexpr uint64_t kClickFrames = 10;  // how long an unread click identifier is kept
 // Input entries in the order they were added, across every script (see FesInstance::entryRank).
 std::atomic<uint64_t> gEntrySeq{0};
+std::atomic<uint64_t> gScripts{0};  // the scripts started so far (FesInstance's serial_)
 
 bool isContainerType(const std::string& t) {
     return t == "PLANE" || t == "CPLANE" || t == "STRING" || t == "NVSTRING" || t == "LOGSTRING";
@@ -438,7 +439,9 @@ std::unique_ptr<FesInstance> FesInstance::create(const AssetIndex& assets, VarSt
 }
 
 FesInstance::FesInstance(const AssetIndex& assets, VarStore& globals, std::string name, FesScript script)
-    : assets_(assets), globals_(globals), expr_(globals, '$'), name_(std::move(name)), script_(std::move(script)) {
+    : assets_(assets), read_(std::make_shared<Read>()), anmScripts_(read_->anmScripts), globals_(globals), expr_(globals, '$'),
+      name_(std::move(name)), source_(std::make_shared<const FesScript>(std::move(script))), script_(*source_),
+      parts_(read_->parts), frames_(read_->frames), hitMasks_(read_->hitMasks), serial_(++gScripts) {
     for (const auto& st : script_.code) {
         wipes_ = wipes_ || beginsWipe(st);
         // First two words: object (maybe indexed) and method.
@@ -458,46 +461,52 @@ FesInstance::FesInstance(const AssetIndex& assets, VarStore& globals, std::strin
     // argument is the target less the position, 0x61de60), and `pos 0 -400`, `move 10 0 +400` to
     // y 0: the letters land on their places.
     expr_.setPlusRootIsZero(true);
-    expr_.setIdentResolver([this](std::string_view id) -> std::optional<int32_t> {
-        std::string s(id);
-        if (s == "_CLICK_L_" || s == "_CLICK_R_") {
-            if (clickL_ || clickR_) clickRead_ = true;
-            return s == "_CLICK_L_" ? clickL_ : clickR_;
-        }
-        if (s == "_EXITCODE_") return exitCodeOfLaunched();
-        if (s == "_SAVEOBJ_") return host_ ? host_->saveObject() : 0;
-        // Frames since the script's first update (cs2.exe 0x756390: the base is that frame - 1).
-        if (s == "_FRAME_") return static_cast<int32_t>(frameCount());
-        if (s == "_SCRL_U_" || s == "_SCRL_D_" || s == "_PAGE_U_" || s == "_PAGE_D_") {
-            int k = s == "_SCRL_U_" ? 0 : s == "_SCRL_D_" ? 1 : s == "_PAGE_U_" ? 2 : 3;
-            if (scrollFlags_[k]) clickRead_ = true;
-            return scrollFlags_[k];
-        }
-        if (s == "_MOUSE_X_" || s == "_MOUSE_Y_") {
-            // The engine's one pointer (where `automove` put it, too).
-            float px = mouseX_, py = mouseY_;
-            pointerAt(px, py);
-            return static_cast<int32_t>(s == "_MOUSE_X_" ? px : py);
-        }
-        if (auto m = script_.macros.find(s); m != script_.macros.end()) {
-            try {
-                return expr_.eval(m->second);
-            } catch (const Error&) {
-                return 0;
-            }
-        }
-        if (auto it = byName_.find(s); it != byName_.end()) return objects_[it->second].uid;
-        // Array element with a computed index: `btn_hit[\0]`, `help[@]`.
-        if (size_t open = s.find('['); open != std::string::npos && s.back() == ']') {
-            int32_t idx = num(s.substr(open + 1, s.size() - open - 2));
-            auto it = byName_.find(s.substr(0, open) + "[" + std::to_string(idx) + "]");
-            if (it != byName_.end()) return objects_[it->second].uid;
+    expr_.setIdentResolver([this](std::string_view id) { return ident(id); });
+}
+
+FesInstance::~FesInstance() = default;
+
+std::optional<int32_t> FesInstance::ident(std::string_view id) {
+    std::string s(id);
+    if (s == "_CLICK_L_" || s == "_CLICK_R_") {
+        if (clickL_ || clickR_) clickRead_ = true;
+        return s == "_CLICK_L_" ? clickL_ : clickR_;
+    }
+    if (s == "_EXITCODE_") return exitCodeOfLaunched();
+    if (s == "_SAVEOBJ_") return host_ ? host_->saveObject() : 0;
+    // Frames since the script's first update (cs2.exe 0x756390: the base is that frame - 1).
+    if (s == "_FRAME_") return static_cast<int32_t>(frameCount());
+    if (s == "_SCRL_U_" || s == "_SCRL_D_" || s == "_PAGE_U_" || s == "_PAGE_D_") {
+        int k = s == "_SCRL_U_" ? 0 : s == "_SCRL_D_" ? 1 : s == "_PAGE_U_" ? 2 : 3;
+        if (scrollFlags_[k]) clickRead_ = true;
+        return scrollFlags_[k];
+    }
+    if (s == "_MOUSE_X_" || s == "_MOUSE_Y_") {
+        // The engine's one pointer (where `automove` put it, too).
+        float px = mouseX_, py = mouseY_;
+        pointerAt(px, py);
+        return static_cast<int32_t>(s == "_MOUSE_X_" ? px : py);
+    }
+    if (auto m = script_.macros.find(s); m != script_.macros.end()) {
+        try {
+            return expr_.eval(m->second);
+        } catch (const Error&) {
             return 0;
         }
-        if (s.size() > 1 && s.front() == '_' && s.back() == '_') return 0;  // engine flags not modelled
-        return std::nullopt;
-    });
+    }
+    if (auto it = byName_.find(s); it != byName_.end()) return objects_[it->second].uid;
+    // Array element with a computed index: `btn_hit[\0]`, `help[@]`.
+    if (size_t open = s.find('['); open != std::string::npos && s.back() == ']') {
+        int32_t idx = num(s.substr(open + 1, s.size() - open - 2));
+        auto it = byName_.find(s.substr(0, open) + "[" + std::to_string(idx) + "]");
+        if (it != byName_.end()) return objects_[it->second].uid;
+        return 0;
+    }
+    if (s.size() > 1 && s.front() == '_' && s.back() == '_') return 0;  // engine flags not modelled
+    return std::nullopt;
 }
+
+uint64_t FesInstance::nextEntry() { return ahead_ ? ++aheadSeq_ : ++gEntrySeq; }
 
 void FesInstance::scriptError(const std::string& what) {
     // Scripts re-evaluate the same faulty line every frame (e.g. an identifier the game never
@@ -672,9 +681,9 @@ void FesInstance::createObjects() {
     // The input entries: each button's is added by its first update (see entryRank), in the
     // order the objects are made here; the low button's with them.
     for (auto& o : objects_) {
-        if (o.type == "BUTTON") o.entrySeq = ++gEntrySeq;
+        if (o.type == "BUTTON") o.entrySeq = nextEntry();
     }
-    lowButtonSeq_ = ++gEntrySeq;
+    lowButtonSeq_ = nextEntry();
     // An image or button without a PL has no plane of its own (the engine leaves the name empty) and
     // draws at the origin of video memory: a plane whose VRAM is 0,0 shows that area, so such objects
     // appear in it, above or below its images by priority (the title buttons of Love's Sweet Garnish
@@ -1183,12 +1192,40 @@ void FesInstance::run() {
     }
 }
 
+namespace {
+// The statements a copy may run a frame early (FesInstance::lookAhead): those that change nothing but the script, its
+// variables and what the copy keeps for itself. Any other stops it, a new one too until it is looked at.
+bool foreseeable(const std::vector<std::string>& t, bool object) {
+    static const std::set<std::string> kPlain{
+        "if", "else", "endif", "next", "call", "break", "exit", "wait", "reset_frame", "rwipe", "rdraw", "react", "resetactive",
+        "decode", "force_redraw", "restoremove", "lockactive", "config_open", "btnsimulate", "deletebgbutton", "enablebgbutton",
+        "basebtnpri", "sendbtn", "keyskip", "getsndconfex", "m2_getconf", "getconf", "config", "cgreg_t", "cgregnum", "cgregmax",
+        "cgregtbl", "cgreg", "debug", "getexvar", "newsave", "saveexist", "saveget_str", "replacespace", "wndmenu", "bitcount",
+        "strvar", "clearstrvar", "strcmp", "dbgstr", "bgm", "se",
+        "steam_isbroadcast"};  // (not known here: it does nothing)
+    // The other statements execute() knows: an object may have the name of one, which is run all the same.
+    static const std::set<std::string> kOthers{
+        "baseimg", "rettitle", "xchgcursor", "execfes", "endfes", "execkcs", "endkcs", "sysvoice", "sysvoiceex", "setsndconfex",
+        "setsndconfexnonotify", "m2_setconf", "setconf", "fontcom", "send", "cgreg_init", "gettime", "savedelete", "savecopy",
+        "saveexchg", "saveapend_str", "datasave", "rand", "fileexist", "automove", "cursormove", "input_text", "messagebox"};
+    // Objects' commands that read a file, the text as the renderer lays it out or a random number.
+    static const std::set<std::string> kReads{"load", "loadlist2", "tonetbl", "drawarea", "linecnt", "sndtbl"};
+    const std::string& k = t[0];
+    if (k[0] == '$' || k[0] == '\\' || k.starts_with("if(")) return true;
+    if (kOthers.count(k) || k.starts_with("dic_")) return false;
+    if (kPlain.count(k)) return !(k == "getconf" && t.size() == 3 && t[2] == "font");
+    if (object) return t.size() < 2 || !kReads.count(t[1]);
+    return !std::isalpha(static_cast<unsigned char>(k[0])) && k[0] != '_';
+}
+}  // namespace
+
 bool FesInstance::execute(const FesScript::Statement& st) {
     const auto& t = st.tokens;
     if (log && std::getenv("NYAN_FES_TRACE") && std::string(std::getenv("NYAN_FES_TRACE")) == "2") {
         log("fes " + name_ + " @" + std::to_string(pc_ - 1) + " [" + std::to_string(end_) + "] f" + std::to_string(frame_) + ": " + st.text);
     }
     if (t.empty()) return true;
+    if (ahead_ && !foreseeable(t, t[0] == "@" || !resolve(t[0]).empty())) throw Unforeseen{};
     const std::string& k = t[0];
     auto rest = [&](size_t from) {
         std::string r;
@@ -2167,6 +2204,7 @@ void FesInstance::method(Object& o, const std::string& m, const std::vector<std:
                 for (int32_t i = 0; i < n; ++i) {
                     if (o.tracks[static_cast<size_t>(i)].second && i != o.idIndex) open.push_back(i);
                 }
+                if (ahead_) throw Unforeseen{};  // (a random number)
                 if (!open.empty()) o.idIndex = open[static_cast<size_t>(randomBetween(0, static_cast<int32_t>(open.size()) - 1))];
                 return;
             }
@@ -2824,7 +2862,7 @@ void FesInstance::primitive(Object& o, const std::string& p, const std::vector<s
         // 0x7e), which the input side moves behind its equals (see entryRank). Fitted: the entry is
         // re-aged when the command runs, in the command's element order; the order of the re-sends
         // (each button's next update) was not traced.
-        if (o.type == "BUTTON") o.priIndex = 0, o.entrySeq = ++gEntrySeq;
+        if (o.type == "BUTTON") o.priIndex = 0, o.entrySeq = nextEntry();
         else if (isDrawableType(o.type)) o.priIndex = 0;  // an image's the same (see spriteUnder)
     } else if (p == "pScale") {
         o.scaleX = {o.scaleX.value(motionAt_), static_cast<int32_t>(percent(at(0), 100)), motionAt_, 0};
@@ -3124,6 +3162,7 @@ void FesInstance::syncParticle(Object& o) {
         p.running = false;
         p.effect.reset();
         const std::array<int32_t, 2> screen = host_ ? host_->screenSize() : std::array<int32_t, 2>{0, 0};
+        if (ahead_) throw Unforeseen{};  // (a layer made new)
         if (p.loaded && screen[0] > 0 && screen[1] > 0) {
             ParticleParams params;
             params.count = p.layerCount;
@@ -3207,7 +3246,7 @@ void FesInstance::stepParticles() {
     }
 }
 
-void FesInstance::particleQuads(const Object& o, std::vector<FesQuad>& out) const {
+void FesInstance::particleQuads(const Object& o, std::vector<FesQuad>& out, const ParticleAhead* way, float part) const {
     // The layer's draw callback (0x5e0620): nothing at opacity 0; each record projected about the
     // screen's centre (projectParticles), its corners' alpha times the opacity >> 8, with the
     // layer's blend. The FE does not attach the layer to the camera or a plane.
@@ -3215,7 +3254,7 @@ void FesInstance::particleQuads(const Object& o, std::vector<FesQuad>& out) cons
     if (p.layerAlpha == 0 || !p.effect || !host_) return;
     const std::array<int32_t, 2> screen = host_->screenSize();
     const auto quads = projectParticles(*p.effect, static_cast<float>(screen[0]), static_cast<float>(screen[1]),
-                                        std::clamp(p.layerAlpha, 0, 0x100));
+                                        std::clamp(p.layerAlpha, 0, 0x100), way, part);
     const int8_t blend = static_cast<int8_t>(std::clamp(p.effect->blend(), 0, 5));
     for (const auto& q : quads) {
         if ((q.alpha[0] | q.alpha[1] | q.alpha[2] | q.alpha[3]) == 0) continue;
@@ -3261,10 +3300,18 @@ bool FesInstance::replaced(const Object& o) const {
     return std::any_of(twins.begin(), twins.end(), [&](size_t i) { return objects_[i].sentAt > o.sentAt; });
 }
 
-std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
+std::vector<FesQuad> FesInstance::draw(uint64_t frame) const { return list(frame, Look::No); }
+
+std::vector<FesQuad> FesInstance::look(uint64_t frame, Look look) const { return list(frame, look); }
+
+// `look`: No, the frame's list. Else a list to look ahead with (fes_ahead.cpp): each quad says which piece it is, and
+// what is displayed at opacity 0 is in it too, so that a fade has both its ends. Next: a frame ahead by the motions
+// alone (it tells which pieces jump there; the ANM scripts stay where they are).
+std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
     std::vector<FesQuad> out;
+    const bool unseen = look != Look::No;
     // Debugging: NYAN_FES_DUMP=<frame> lists every object's state at that frame.
-    if (const char* dump = std::getenv("NYAN_FES_DUMP"); dump && log && std::strtoull(dump, nullptr, 10) == frame) {
+    if (const char* dump = std::getenv("NYAN_FES_DUMP"); dump && log && !unseen && std::strtoull(dump, nullptr, 10) == frame) {
         if (const char* vs = std::getenv("NYAN_FES_DUMP_VARS")) {
             std::string line = "fes " + name_ + " vars";
             for (const char* p = vs; *p;) {
@@ -3466,7 +3513,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
     // side. Frame offsets play no part.
     auto imgwnd = [&](const Object* img, const Affine& world, float calpha) {
         const float a = calpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f;
-        if (a <= 0) return;
+        if (a <= 0 && !unseen) return;
         const std::string file = str(img->file);
         const Affine t = world * transform(*img, frame);
         const float W = static_cast<float>(img->width), H = static_cast<float>(img->height);
@@ -3503,9 +3550,25 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             for (float y = h; y < H - h; y += h)
                 for (float x = w; x < W - w; x += w) piece(8, x, y, std::min(w, W - x - w), std::min(h, H - y - h), w, h);
     };
+    // Which piece each quad is, taken after the container's or the item's are in.
+    const auto place = [&](const Object* o) { return static_cast<int32_t>(o - objects_.data()); };
+    struct Marks {
+        std::vector<FesQuad>& out;
+        const uint64_t script;
+        const bool on;
+        int32_t container = -1;
+        size_t from = 0;
+        void mark(int32_t object, bool cut) {
+            if (!on) return;
+            for (int32_t n = 0; from < out.size(); ++from, ++n) out[from].piece = {script, container, object, n, cut};
+        }
+    } marks{out, serial_, unseen};
     for (const Object* c : containers) {
         if (drawOnly_ && c->name != *drawOnly_) continue;
         tag(c->pri);
+        marks.container = place(c), marks.from = out.size();
+        // (Next: what is attached to something that jumps does too. Through a scene's plane it is taken to.)
+        bool cut = look == Look::Next && (cutsAnywhere(*c, frame - 1) || (!c->disp && shownInScene(*c, frame)));
         // A container with a VIEWPORT shows only inside that object's rectangle (Happiness 2's
         // phone: the messages in the screen of the phone). Fitted: the rectangle taken on the screen.
         const size_t first = out.size();
@@ -3557,17 +3620,21 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                         auto it = byName_.find(c->viewport);
                         return it == byName_.end() ? nullptr : &objects_[it->second];
                     }(), frame};
+        if (look == Look::Next && clipAfter.vp) cut = cut || cutsAnywhere(*clipAfter.vp, frame - 1);
         if (c->type == "SCROLL") {
             if (c->disp) knob(c, Affine{}, 1.0f);
+            marks.mark(marks.container, cut);
             continue;
         }
         if (c->type == "PARTICLE") {
-            particleQuads(*c, out);
+            if (unseen) out.emplace_back().corners = true;  // (where the layer goes: FesWay)
+            else particleQuads(*c, out);
+            marks.mark(marks.container, cut);
             continue;
         }
         bool loose = !c->container();  // a screen-level image: drawn as its own only item
         float calpha = loose ? 1.0f : worldAlpha(*c, frame);
-        if (calpha <= 0) continue;
+        if (calpha <= 0 && !(unseen && c->disp)) continue;
         Affine world = loose ? Affine{} : worldTransform(*c, frame);
         if (!loose && c->type == "PLANE" && sizeClip_.count(c->name)) {
             clipAfter.sized = true;
@@ -3597,6 +3664,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 const FrameInfo* mf = frameInfo(mfile, mo.frame());
                 if (!mf || mf->w <= 0 || mf->h <= 0) continue;
                 const Affine mt = world * transform(mo, frame);
+                if (look == Look::Next) cut = cut || cuts(mo, frame - 1);
                 float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
                 const float xs[4] = {0, 1, 1, 0}, ys[4] = {0, 0, 1, 1};
                 for (int k = 0; k < 4; ++k) {
@@ -3697,6 +3765,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 }
             }
         }
+        marks.mark(marks.container, cut);
         std::vector<const Object*> items;
         if (loose) {
             if (c->disp && !replaced(*c)) items.push_back(c);
@@ -3730,12 +3799,18 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
         }
         std::stable_sort(items.begin(), items.end(), [](const Object* a, const Object* b) { return spriteUnder(*a, *b); });
         for (const Object* img : items) {
+            struct MarkItem {
+                Marks& marks;
+                int32_t object;
+                bool cut;
+                ~MarkItem() { marks.mark(object, cut); }
+            } markItem{marks, place(img), cut || (look == Look::Next && cuts(*img, frame - 1))};
             if (img->type == "IMGWND" && img->width > 0 && img->height > 0) {
                 imgwnd(img, world, calpha);
                 continue;
             }
             if (img->type == "SAVEPANEL") {
-                drawSavePanel(*img, world, calpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f, frame, out);
+                drawSavePanel(*img, world, calpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f, frame, out, unseen);
                 continue;
             }
             if (img->type == "SLIDER" || img->type == "SCROLL") {
@@ -3759,7 +3834,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
                 // A table's picture (a CHTABLE3's parts, each where the canvas puts it; also a picture
                 // named with commas, see frameInfo): its frame of the object's index, else its first.
                 const float alpha = calpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f;
-                if (alpha <= 0) continue;
+                if (alpha <= 0 && !unseen) continue;
                 const Affine t = world * transform(*img, frame);
                 for (const std::string& part : pictures(*img)) {
                     int32_t id = img->frame();
@@ -3787,7 +3862,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             if (img->anmPlaying && img->anmPlayer) {
                 // The script from `anm` on; a frame the image lacks keeps the last one it has (as
                 // the stage's animated images do).
-                img->anmPlayer->advance(frame);
+                if (look != Look::Next && calpha > 0) img->anmPlayer->advance(frame);
                 for (int32_t fid : img->anmPlayer->history()) {
                     if (frameInfo(file, fid)) {
                         id = fid;
@@ -3816,7 +3891,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             const FrameInfo* f = frameInfo(file, id);
             if (!f) continue;
             float alpha = calpha * std::clamp(opacity(*img, frame), 0, 255) / 255.0f;
-            if (alpha <= 0) continue;
+            if (alpha <= 0 && !unseen) continue;
             Affine t = world * transform(*img, frame);
             FesQuad q;
             q.texture = file + "#" + std::to_string(id);
@@ -3834,7 +3909,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
     if (child_) {
         // Priorities are one space across a script and the one it runs (Amakano's config.fes: its
         // plane 9000, the page's 10000, its confirmation dialog 20000 over both).
-        auto more = child_->draw(frame);
+        auto more = child_->list(frame, look);
         out.insert(out.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
         std::stable_sort(out.begin(), out.end(), [](const FesQuad& a, const FesQuad& b) { return a.layer < b.layer; });
     }
@@ -3848,6 +3923,7 @@ std::vector<FesQuad> FesInstance::draw(uint64_t frame) const {
             q.clipX = wipe_.x0, q.clipY = wipe_.y0;
             q.clipW = wipe_.x1 - wipe_.x0, q.clipH = wipe_.y1 - wipe_.y0;
         }
+        q.piece = {serial_, -1, -1, 0, false};
         out.push_back(std::move(q));
     }
     return out;
@@ -3861,8 +3937,8 @@ std::vector<FesQuad> FesInstance::drawContainer(const std::string& name, uint64_
 }
 
 void FesInstance::drawSavePanel(const Object& o, const Affine& world, float alpha, uint64_t frame,
-                                std::vector<FesQuad>& out) const {
-    if (alpha <= 0) return;
+                                std::vector<FesQuad>& out, bool unseen) const {
+    if (alpha <= 0 && !unseen) return;
     SaveStore* saves = host_ ? host_->saveStore() : nullptr;
     const SaveFile* save = saves ? saves->get(o.saveSlot) : nullptr;
     std::string file = str(o.file);

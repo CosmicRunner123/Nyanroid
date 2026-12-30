@@ -1555,6 +1555,110 @@ void testCardSmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion of what the scripts draw, through the session: a screen the scene starts, over a plane that moves, with
+// slides, fades, a loop, wipes of the screen, a text coming in behind one, a button, a screen it starts in turn and
+// random numbers. With clicks and moves of the pointer between the pictures, whole frames, the scripts' numbers and the
+// dice are those without smooth motion, however the frames were shown.
+void testMenuSmooth(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-menu-smooth-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string motions = "#SUBCOMMAND\noneshot move motMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n"
+                                "oneshot fade motFade p[30] p[0] p[0] : [0] [1] [2]\n"
+                                "continue mcmove mcMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n";
+    const std::string menu = motions +
+        "#DEFINE\nCPLANE back\nCPLANE bar\nCPLANE spark\nCPLANE veil\nPLANE pl\nSTRING say\nCIMAGE box\nBUTTON go\n"
+        "#OBJECT POS SIZE COLOR PRI DISP\nback 100,60 900,560 0xc0203050 10 1\nbar 100,60 40,560 0xffe0a020 20 1\n"
+        "spark 300,200 60,60 0xffffffff 30 1\nveil 0,0 1280,720 0x00c02040 60 1\n"
+        "#OBJECT POS SIZE PRI DISP\npl 700,100 300,300 40 1\nsay 200,400 600,80 50 1\n"
+        "#OBJECT PL POS SIZE COLOR PRI DISP\nbox pl 20,20 80,80 0xff30c030 1 1\n"
+        "#OBJECT PL POS SIZE PRI DISP ENABLE\ngo pl 0,0 300,300 5 1 1\n"
+        "#START\nbar move 70 900 60\nspark mcmove 25 600 300\nsay layout size 40\nsay layout scrolltype 1\nsay layout wipewidth 120\n"
+        "say layout frame 4\nsay str Smooth\nsay draw\nnext A\n"
+        "#A\nwait 40\npl move 30 750 200\nveil fade 20 0 160\nwait 33\nveil fade 9 160 0\nbar pos 100 60\nrwipe 15\nwait 20\n"
+        "bar move 50 900 60\nrand 9 1 1000\n$8 += 1\nexecfes over\nwait 30\nendfes\npl move 30 700 100\nwait 35\nnext A\n"
+        "#go.FOCUS\nbox color 0xffffff00\n$7 += 1\nrwipe 6\n#go.UNFOCUS\nbox color 0xff30c030\n"
+        "#go.PUSH_L\nbox move 12 200 200\nrand 6 1 1000\nrwipe 8\n#END\n";
+    const std::string over = motions + "#DEFINE\nCPLANE card\n#OBJECT POS SIZE COLOR PRI DISP\ncard 1280,500 300,150 0xff8020c0 55 1\n"
+                             "#START\ncard move 25 900 500\nwait 1000\n#END\n";
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* line : {"pl 2 $ff40c080 300 300", "pl 2 base 0 0", "pl 2 pos 100 100", "pl 2 mcmove 50 900 300", "wait 10", "fesjs menu"})
+        lines.push_back({T::Command, line});
+    lines.push_back({T::Message, "One"});
+    lines.push_back({T::Input, ""});
+    std::ofstream(dir / "scene.int", std::ios::binary)
+        << kifFile({{"start.cst", cstFile(lines)}, {"menu.fes", fesFile(menu)}, {"over.fes", fesFile(over)}});
+    constexpr int kW = 640, kH = 360;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const auto shown = [&](GameSession& s, float f) {
+        s.renderBetween(kW, kH, f, fbo);
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    // One without smooth motion; one with, that draws every frame whole and two pictures after it; and five that draw
+    // pictures between alone but for every fifth frame, each another.
+    std::vector<std::unique_ptr<GameSession>> all;
+    for (int k = 0; k < 7; ++k) {
+        Session::Options o;
+        o.fallbackFont = font;
+        all.push_back(std::make_unique<GameSession>(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o));
+        all.back()->setSmoothMotion(k > 0);
+    }
+    std::vector<std::array<int32_t, 5>> state(all.size());
+    int wrong = 0, apart = 0, moved = 0, inputs = 0;
+    nyan::Bytes frame;
+    for (int f = 0; f < 420; ++f) {
+        for (size_t k = 0; k < all.size(); ++k) {
+            GameSession& s = *all[k];
+            nyan::cs2::fixRandomSeed(static_cast<uint32_t>(f));
+            s.step();
+            const auto& v = s.game().vars();
+            state[k] = {v.get(6), v.get(7), v.get(8), v.get(9), nyan::cs2::randomBetween(0, 1 << 20)};
+            apart += state[k] != state[0];
+            if (k == 0) {
+                frame = shown(s, 0.5f);  // (off: the frame itself)
+            } else if (k == 1) {
+                wrong += shown(s, 0) != frame;
+                moved += shown(s, 0.5f) != frame;
+            } else if (static_cast<size_t>(f) % 5 == k - 2) {
+                wrong += shown(s, 0) != frame;
+            } else {
+                shown(s, 0.3f);
+            }
+            // Input after a picture, the same for all: over the button and away, a press and its release.
+            const float x = f % 2 ? 470.0f : 20.0f;
+            if (f % 23 == 11) s.pointerMove(x, 130);
+            if (f % 37 == 20) s.mouseButton(1, true, 470, 130);
+            if (f % 37 == 24) s.mouseButton(1, false, 470, 130);
+            inputs += f % 23 == 11 || f % 37 == 20;
+            if (k > 0) shown(s, 0.8f);
+        }
+    }
+    CHECK_EQ(wrong, 0);
+    CHECK_EQ(apart, 0);
+    CHECK(moved > 250);
+    CHECK(inputs > 100);
+    CHECK(state[0][0] > 0 && state[0][1] > 5 && state[0][2] > 1 && state[0][3] > 0);  // the button was entered and pressed, the screen went round
+    for (const auto& s : all) CHECK_EQ(s->missedStarts(), uint64_t{0});
+    CHECK_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // An HG-3 picture of one white square, `size` pixels to a side.
 std::string whitePicture(uint32_t size) {
     const auto put = [](std::string& out, uint32_t v) { for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>(v >> (8 * i))); };
@@ -2542,6 +2646,7 @@ int main() {
         testIgSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCardSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testMenuSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCharacterSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesMenu(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
