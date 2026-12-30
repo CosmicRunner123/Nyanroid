@@ -6653,6 +6653,69 @@ void testWindowThemeMissingParts() {
     CHECK_EQ(decodeSave(data, 0).resume.pending.window.style, std::string("other"));
 }
 
+// The window theme: adv.xml's etc/defwnd until the player picks another, kept in the global data and in
+// each save, whose load brings its own back.
+void testWindowTheme() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-theme-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "save");
+    auto theme = [](const char* script) {
+        return std::string("<document><default><mes><script>") + script + "</script><img00>wimg</img00></mes></default></document>";
+    };
+    std::string picture = "HG-3";
+    putLE32(picture, 12);
+    putLE32(picture, 0x300);
+    putLE32(picture, 0);
+    putLE32(picture, 0);
+    picture += std::string("stdinfo", 7) + '\0';
+    putLE32(picture, 0);
+    putLE32(picture, 40);
+    for (int32_t x : {1280, 200, 32, 0, 0, 1280, 720, 1, 0, 0}) putLE32(picture, static_cast<uint32_t>(x));
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({
+        {"adv.xml", "<document><sysstr><wndtheme>800</wndtheme></sysstr><etc><defwnd>wb.xml</defwnd></etc>"
+                    "<save><quicksave><start>10</start><count>1</count></quicksave></save></document>"},
+        {"wimg.hg3", picture},
+        {"wa.xml", theme("a.fes")},
+        {"wb.xml", theme("b.fes")},
+        {"a.fes", fesFile("#DEFINE\nSTRING str\n#OBJECT SIZE POS\nstr 800,100 100,50\n#START\n$700 = 1\n#END\n")},
+        {"b.fes", fesFile("#DEFINE\nSTRING str\n#OBJECT SIZE POS\nstr 800,100 100,50\n#START\n$700 = 2\n#END\n")},
+        {"c.cst", cstFile({{T::Message, "One"}, {T::Input, ""}})},
+    });
+    auto open = [&] {
+        auto g = std::make_unique<Game>(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        g->setSaveDirectory((dir / "save").string());
+        return g;
+    };
+    auto run = [](Game& g, int frames = 60) {
+        for (int i = 0; i < frames; ++i) g.tick();
+    };
+    {
+        auto g = open();
+        g->playScene("c");
+        run(*g);
+        CHECK_EQ(g->vars().str(800), std::string("wb.xml"));
+        CHECK_EQ(g->vars().get(700), 2);
+        CHECK_EQ(g->quickSave(), true);
+        g->vars().setStr(800, "wa.xml");  // picked in the settings
+        run(*g);
+        CHECK_EQ(g->vars().get(700), 1);
+        g->saveGlobal();
+    }
+    auto g = open();
+    g->playScene("c");
+    run(*g);
+    CHECK_EQ(g->vars().str(800), std::string("wa.xml"));
+    CHECK_EQ(g->vars().get(700), 1);
+    CHECK_EQ(g->quickLoad(), true);
+    run(*g, 200);
+    CHECK_EQ(g->vars().str(800), std::string("wb.xml"));
+    CHECK_EQ(g->vars().get(700), 2);
+    fs::remove_all(dir);
+}
+
 // `fesds` slots: sscript's `_SYS_SHOW` around the screens, the slot records a save keeps and what a
 // load does with them (slots 0 and 1 again where a != 0, 2 and 3 untouched).
 void testDisplaySlots() {
@@ -6671,6 +6734,13 @@ void testDisplaySlots() {
         // As Happiness 2's place card: hidden, it goes out (its `next` takes the script's flow).
         {"goes.fes", fesFile("#START\nnext WAIT\n#WAIT\n#OUT\n$603 = 1\nexit 0\n#_SYS_SHOW\nif (\\0==0)\nnext OUT\nendif\n#END\n")},
         {"go.cst", cstFile({{T::Command, "fesds 0 0 1 goes"}, {T::Message, "Go"}, {T::Input, ""}})},
+        {"told.fes", fesFile("#START\n$610 = $610 * 10 + \\0\n$611 = $611 * 10 + \\1\nexit 5\n#END\n")},
+        {"told.cst", cstFile({{T::Command, "#100 = 3"},
+                              {T::Command, "fex sel told 612 #100 4"},
+                              {T::Command, "fex end"},
+                              {T::Command, "fex inf told 6 7"},
+                              {T::Message, "Go"},
+                              {T::Input, ""}})},
         {"ds.cst", cstFile({{T::Command, "fesds 0 1 1 card 7"},
                             {T::Command, "fesds 1 0 1 card 8 3"},
                             {T::Command, "fesds 2 1 0 card 9"},
@@ -6681,6 +6751,19 @@ void testDisplaySlots() {
                             {T::Message, "Two"},
                             {T::Input, ""}})},
     });
+    {
+        // The numbers after `fex sel <script> <var>` and `fex inf <script>` are the screen's \0, \1.
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer p(assets, vars);
+        p.start("told");
+        for (int i = 0; i < 20 && p.state() != ScenePlayer::State::Input; ++i) p.tick();
+        CHECK_EQ(p.state(), ScenePlayer::State::Input);
+        CHECK_EQ(vars.get(610), 36);
+        CHECK_EQ(vars.get(611), 47);
+        CHECK_EQ(vars.get(612), 5);
+    }
     {
         nyan::DirectoryGameFolder folder(dir.string());
         const AssetIndex assets = AssetIndex::load(folder);
@@ -8710,6 +8793,7 @@ int main() {
     testSceneTranslationJoins();
     testSceneFlow();
     testDisplaySlots();
+    testWindowTheme();
     testChoiceScreenRequests();
     testChoiceWindowDialogRank();
     testWindowThemeMissingParts();

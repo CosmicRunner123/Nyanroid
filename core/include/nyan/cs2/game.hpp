@@ -597,6 +597,9 @@ private:
     bool voiceAudible(const std::string& voice);
     void loadNameTable();
     int32_t themeStr_ = -1;                   // sysstr/wndtheme: the string variable with the theme's file
+    std::string defaultTheme_ = "meswnd.xml";  // etc/defwnd: the theme until the player picks one
+    static constexpr uint32_t kThemeRecord = 0x4000;  // its record in a save
+    void loadTheme(int32_t slot);
     std::string themeFile_;                   // the one loaded (empty: the first)
     void syncTheme();
     uint32_t readColor_ = 0xFFB0E2FF;         // startup.xml GAME/read/color, as ARGB

@@ -2992,6 +2992,11 @@ void ScenePlayer::command(const std::string& text) {
         // `cg setid \0`).
         if (cmd == "fesjs" || cmd == "fes") {
             for (size_t i = 2; i < args.size() && i < 18; ++i) overlay_->setLocal(static_cast<int32_t>(i - 2), argNum(args, i, 0));
+        } else {
+            // `fex sel <script> <var> <n>...` and `fex inf <script> <n>...` the same (sengokux.exe's sscript
+            // 0x077648 / 0x077807, handed over at 0x0cee7b; REBELLIONS 0x06b14f, Happiness 2 0x07e134).
+            const size_t first = args[1] == "sel" ? 4 : 3;
+            for (size_t i = first; i < args.size() && i < first + 16; ++i) overlay_->setLocal(static_cast<int32_t>(i - first), argNum(args, i, 0));
         }
         overlayLine_ = pc_ - 1;
         overlayFex_ = cmd == "fex";

@@ -279,6 +279,11 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
             bootFlag_ = doc->intValue("sysflag/boot", bootFlag_);
             bootString_ = doc->intValue("sysstr/boot", bootString_);
             themeStr_ = doc->intValue("sysstr/wndtheme", themeStr_);
+            if (auto name = doc->value("etc/defwnd"); name && !name->empty()) defaultTheme_ = *name;
+            // main.kcs reads and writes it with the global data, as a record of its own (0x4000).
+            if (themeStr_ >= 0 && std::find(globalStrings_.begin(), globalStrings_.end(), themeStr_) == globalStrings_.end()) {
+                globalStrings_.push_back(themeStr_);
+            }
             player_.setKaisouBase(doc->intValue("sysflag/kaisou", 900));
             chvolFlag_ = doc->intValue("sysflag/chvol", chvolFlag_);
             movieVolFlag_ = doc->intValue("sysflag/movie_vol", movieVolFlag_);
@@ -386,6 +391,14 @@ void Game::syncTheme() {
     themeFile_ = name;
     theme_ = loadWindowTheme(assets_, config_.width, config_.height, themeFile_);
     placeWindowLayouts();
+}
+
+void Game::loadTheme(int32_t slot) {
+    // sscript's load (Sengoku 0x0ab5df): the save's window theme, the one there is for a save without it.
+    // The return to a line of the log or to the last choice keeps the present one (not followed there).
+    const SaveFile* f = saves_.get(slot);
+    if (themeStr_ < 0 || !f) return;
+    if (auto it = f->strings.find(kThemeRecord); it != f->strings.end() && !it->second.empty()) vars_.setStr(themeStr_, it->second);
 }
 
 void Game::placeWindowLayouts() {
@@ -1124,6 +1137,10 @@ void Game::resetVars() {
         for (const auto& [i, v] : loadedGlobal_->flags) vars_.set(i, v);
         for (const auto& [i, v] : loadedGlobal_->strings) vars_.setStr(i, v);
     }
+    // main.kcs's start (Sengoku 0x001bd5, the same in every game): the window theme's name is the one the
+    // global data holds, else adv.xml's etc/defwnd (`meswnd.xml` without the key, 0x000485). The settings
+    // screen shows which window is on by it.
+    if (themeStr_ >= 0 && vars_.str(themeStr_).empty()) vars_.setStr(themeStr_, defaultTheme_);
 }
 
 void Game::loadDictionary() {
@@ -1235,6 +1252,8 @@ std::optional<SaveFile> Game::captureSave(bool menu) {
     // 0x201: the scene title (`scene`, Nekopara's `scenetitle`), through the text processing
     // (native 392), whose `#id#` strings come from the option table.
     if (!r->title.empty()) f.strings[0x201] = optText(r->title);
+    // 0x4000: the window theme (Sengoku 0x0a797d), which a load brings back (loadTheme).
+    if (themeStr_ >= 0) f.strings[kThemeRecord] = vars_.str(themeStr_);
     f.thumbWidth = thumbnailW_;
     f.thumbHeight = thumbnailH_;
     f.thumbnail = thumbnail_;
@@ -1385,6 +1404,7 @@ void Game::execKcs(const std::string& name) {
         if (auto r = saves_.resume(mode, player_.frame())) {
             if (player_.log) player_.log("load slot " + std::to_string(mode) + ": " + r->scene);
             player_.load(*r, globalFrom_, globalTo_);
+            loadTheme(mode);
             return;
         }
         if (player_.log) player_.log("load slot " + std::to_string(mode) + ": no save; starting the story");
@@ -2685,7 +2705,10 @@ bool Game::quickLoad() {
     if (loading() || !saves_.exists(slot)) return false;
     if (auto r = saves_.resume(slot, player_.frame())) player_.foresee(*r);
     loadThroughFade([this, slot] {
-        if (auto r = saves_.resume(slot, player_.frame())) player_.load(*r, globalFrom_, globalTo_);
+        if (auto r = saves_.resume(slot, player_.frame())) {
+            player_.load(*r, globalFrom_, globalTo_);
+            loadTheme(slot);
+        }
     });
     return true;
 }
@@ -2926,6 +2949,7 @@ void Game::tick() {
                 loadThroughFade([this, code] {
                     if (auto r = saves_.resume(code, player_.frame())) {
                         player_.load(*r, globalFrom_, globalTo_);
+                        loadTheme(code);
                     } else {
                         // A save that can't be read after all leaves the screen under the menu as
                         // it was: awake again (fitted; menuClosed left it asleep for the load), a
