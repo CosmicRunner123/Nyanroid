@@ -2670,7 +2670,9 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         if (scissor) state(DrawOp::Disable, GL_SCISSOR_TEST);
         const uint8_t blend = blendMode_;
         float w = 0, h = 0;
+        const bool skip = std::exchange(skipClear_, false);  // while composing a mask's clear pixels count
         const GLuint tex = maskedSurface(stage, n, items, at, w, h);
+        skipClear_ = skip;
         if (blend) setBlendMode(blend);
         if (stencil) state(DrawOp::Enable, GL_STENCIL_TEST);
         if (scissor) state(DrawOp::Enable, GL_SCISSOR_TEST);
@@ -2688,11 +2690,13 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
         const uint8_t blend = blendMode_;
         flush();
         if (blend) setBlendMode(0);
+        const bool skip = std::exchange(skipClear_, false);
         state(DrawOp::Compose, w, h);
         for (const auto& it : items) drawItem(it, PlaneXform{});
         flush();
         state(DrawOp::Composed);
         setBlendMode(blend);
+        skipClear_ = skip;
         const float fw = static_cast<float>(w), fh = static_cast<float>(h);
         const Vec2 c[4] = {{0, 0}, {fw, 0}, {fw, fh}, {0, fh}};
         premul_ = true;
@@ -2804,8 +2808,10 @@ void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::ve
     begin(w, h);
     setBlendMode(0);  // the plane's own mode is the mesh's, below
     PlaneXform flat;
+    const bool skip = std::exchange(skipClear_, false);
     drawPlaneContent(stage, n, items, flat, at, false);
     flush();
+    skipClear_ = skip;
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
     begin(static_cast<int>(prevW), static_cast<int>(prevH));

@@ -195,13 +195,13 @@ struct StageRendererTest {
         return out;
     }
     // A picture "@mask" of one colour (its width, height and RGBA) for the images that name it.
-    static void maskPicture(StageRenderer& r, int w, int h, std::array<uint8_t, 4> rgba) {
+    static void maskPicture(StageRenderer& r, int w, int h, std::array<uint8_t, 4> rgba, const std::string& name = "@mask") {
         r.opt_.externalTexture = [=](const std::string&, int& ow, int& oh, Bytes& out) {
             ow = w, oh = h;
             for (int i = 0; i < w * h; ++i) out.insert(out.end(), rgba.begin(), rgba.end());
             return true;
         };
-        r.missingTextures_.erase("@mask");
+        r.missingTextures_.erase(name);
     }
     // Pictures "@p<n>" of 40 x 30 pixels, each of its own pattern in opaque and half-clear pixels, `turn`
     // giving all of them another one.
@@ -546,6 +546,17 @@ void testPlaneBlend(nyan::render::StageRenderer& r) {
     CHECK_EQ(multiplied[0] & 0xFFFFFFu, 0x00FF00u);
     CHECK_EQ(multiplied[1] & 0xFFFFFFu, 0xFF0000u);
     CHECK_EQ(multiplied[2] & 0xFFFFFFu, 0xFFFFFFu);
+    // A clear mask picture cuts the plane's pictures away: what is behind stays there too.
+    StageRendererTest::maskPicture(r, 100, 100, {255, 255, 255, 0}, "@clear");
+    StageImage& mask = stage.layer(Layer::Bg)[2];
+    mask.parts = {"@clear"};
+    mask.plane = 1;
+    mask.maskChannel = 4;
+    mask.depth = 3;
+    const auto masked = StageRendererTest::planePixels(r, stage, {25, 50}, {75, 50}, {150, 50}, 1.0f);
+    CHECK_EQ(masked[0] & 0xFFFFFFu, 0xFFFFFFu);
+    CHECK_EQ(masked[1] & 0xFFFFFFu, 0xFFFFFFu);
+    CHECK_EQ(masked[2] & 0xFFFFFFu, 0xFFFFFFu);
 }
 
 // A half-transparent plane shows its pictures composed first: what one hides does not show through it.
@@ -2417,8 +2428,8 @@ int main() {
         testRuby(renderer);
         testMaskChannel(renderer);
         testPlaneOpacity(renderer);
-        testPlaneBlend(renderer);
         testMaskImage(renderer);
+        testPlaneBlend(renderer);
         testImageSlotUnturned(renderer);
         testPlanePerspective(renderer);
         testBaseImage(renderer);
