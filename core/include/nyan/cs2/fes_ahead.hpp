@@ -20,9 +20,11 @@ namespace nyan::cs2 {
 // - Each piece of the frame's picture is looked for in the copy's. It goes there in a straight line, corners and
 //   opacity, only if its own motions would take it to that very place (so nothing a statement moves, a drag say, is
 //   taken for a motion), and only if they take it there without a jump: a loop's way back, a motion of one frame.
+//   An opacity that jumps waits alone: the piece keeps its place among its neighbours.
 //   What changes its picture, its text or its colour, comes or goes waits for its frame too.
 //
-// What is not foreseen is input between the two frames: the picture is then the new state's own.
+// What is not foreseen is input between the two frames: the scripts are then looked at anew. What was on its way and
+// is as it was goes on (FesWay::keep), and does not step back to its frame.
 
 // The engine as the copies see it: what only answers passes, anything else stops them.
 class DryHost final : public FesInstance::Host {
@@ -44,7 +46,12 @@ public:
     void configSet(const std::string&) override { stop(); }
     bool cgEntrySeen(const std::string& entry) override { return host_.cgEntrySeen(entry); }
     bool systemVoiceNamed(int32_t c) override { return host_.systemVoiceNamed(c); }
-    bool pointer(float& x, float& y) override { return host_.pointer(x, y); }
+    bool pointer(float& x, float& y) override {
+        if (!moved_) return host_.pointer(x, y);
+        x = x_, y = y_;
+        return true;
+    }
+    void movePointer(float x, float y) { moved_ = true, x_ = x, y_ = y; }  // for the copies alone
     void warpPointer(float, float) override { stop(); }
     Dictionary* dictionary() override { stop(); return nullptr; }
     bool bgmPlaying(int32_t channel) override { return host_.bgmPlaying(channel); }
@@ -62,7 +69,7 @@ public:
     std::vector<std::string> fontList(int32_t) override { stop(); return {}; }
     void addFont(const std::string&) override { stop(); }
     std::string defaultFont() override { return host_.defaultFont(); }
-    std::string configFont() override { return host_.configFont(); }
+    std::string configFont() override { return host_.configFontNow(); }
     void setConfigFont(const std::string&) override { stop(); }
     std::string textId(const std::string& text) override { return host_.textId(text); }
     float framesPerGlyph(int32_t speed) override { return host_.framesPerGlyph(speed); }
@@ -71,6 +78,8 @@ public:
 private:
     static bool stop() { throw FesInstance::Unforeseen{}; }
     FesInstance::Host& host_;
+    bool moved_ = false;
+    float x_ = 0, y_ = 0;
 };
 
 // What a script shows on the way from a frame to the next.
@@ -82,6 +91,10 @@ public:
     void meet(const FesInstance& next, ParticleEffect::GlobalsAhead& particles);
     // All of it is drawn at this opacity now, at that one then (the message window's). After `meet`.
     void fade(float now, float next);
+    // The script was changed since `before`, a way from the same frame, was made, by an input or in what is told of its
+    // next update: each piece that would wait now, but was on its way, goes on if it is where it was, on the same
+    // motions, and its copy (if one met) does not have it elsewhere. After `fade`.
+    void keep(const FesWay& before);
     // The list at that part of the way (0 .. 1), back to front as FesInstance::draw's.
     std::vector<FesQuad> at(float part) const;
     bool moves() const { return moves_; }  // some of it that is seen is not where it was
@@ -89,7 +102,7 @@ public:
 private:
     // A quad's other end; `goes` false: it waits.
     struct End {
-        bool goes = false;
+        bool goes = false, there = false;  // (there: the copy has it where its motions lead)
         float x[4] = {}, y[4] = {}, alpha = 0;
         float clipX = 0, clipY = 0, clipW = 0, clipH = 0, maskX = 0, maskY = 0, maskW = 0, maskH = 0;
         bool runs = false;  // FesQuad::part
@@ -106,7 +119,7 @@ private:
     std::vector<End> ends_;
     std::vector<Layer> layers_;
     float fade_ = 1, fadeNext_ = 1;
-    bool moves_ = false;
+    bool moves_ = false, met_ = false;
 };
 
 // All the scripts' ways from one frame (Game::foreseeMenus).

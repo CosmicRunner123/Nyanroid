@@ -505,7 +505,8 @@ bool GameSession::movesNow() const {
     if (!hides) p.foreseeEmotes();
     const auto moving = [&] { return cs2::moves(hides ? p.stage().withoutPictures() : p.stage(), p.frame()); };
     // Under a menu the frames may be wanted whole (wholeNeeded), so that pictures between have each frame drawn once
-    // more, unseen. Particles hardly ever stand still: alone they are not worth that there and keep to the frames. (Those foreseen from this frame before it opened go on, not back to the frame's own.)
+    // more, unseen. Particles hardly ever stand still: alone they are not worth that there and keep to the frames.
+    // (Those foreseen from this frame before it opened go on, not back to the frame's own.)
     if (!menus && game_->systemScreen() && !moving()) return false;
     p.foreseeParticles();
     return menus || moving();
@@ -519,7 +520,11 @@ const cs2::MenusAhead& GameSession::menusAhead() const {
     view.linesRun = advancePending_ || choicePending_ >= 0 || skipping() || jumpPhase_ == JumpPhase::Run || jumpTurnsNext() ||
                     (auto_ && (p.state() == cs2::ScenePlayer::State::Input || p.state() == cs2::ScenePlayer::State::WaitKey) && game_->autoDue());
     view.textWipeEnds = renderer_->wipeDoneBy(p.stage().window.wipeStart, p.frame());
-    view.inputWaits = !heldButtons_.empty();
+    for (const HeldButton& h : heldButtons_) {
+        cs2::Game::MenuView::Press press{h.move, h.button == cs2::KeyMap::RightButton, h.down, 0, 0};
+        renderer_->toVirtual(h.x, h.y, press.x, press.y);
+        view.presses.push_back(press);
+    }
     return game_->foreseeMenus(view);
 }
 
@@ -565,7 +570,11 @@ bool GameSession::wholeNeeded() const {
     const auto& p = game_->player();
     const cs2::MenusAhead* menus = game_->menusAhead();  // (none: something was done to a script since)
     if (!menus || menus->wholeNeeded || (renderer_->hadOverlay() && menus->mayWipe)) return true;
-    return (game_->sceneRunning() && p.mayCommitNext()) || skipping() || forceSkip_ || jumpPhase_ != JumpPhase::None || game_->movie() ||
+    // (The copies were told the modes the scripts can ask for as the last step set them.)
+    const bool modes = focusLost_ || game_->exVar("SKIP") != static_cast<int32_t>(skipping_ || jumping_) || game_->exVar("AUTO") != static_cast<int32_t>(auto_) ||
+                       game_->exVar("SKIP_FORCE") != static_cast<int32_t>(forceSkip_ || frontForceSkip_);
+    // (A press held back goes in with the next step.)
+    return modes || !heldButtons_.empty() || (game_->sceneRunning() && p.mayCommitNext()) || skipping() || forceSkip_ || jumpPhase_ != JumpPhase::None || game_->movie() ||
            game_->menuFading() || game_->loading() || game_->choiceScreenDue() || game_->touchMode();
 }
 

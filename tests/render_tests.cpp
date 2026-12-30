@@ -19,6 +19,8 @@
 #include <zlib.h>
 
 #include "emote_file.hpp"
+#include "tone_ogg.hpp"
+#include "nyan/audio/mixer.hpp"
 #include "nyan/common/file_source.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/cst_scene.hpp"
@@ -1659,6 +1661,121 @@ void testMenuSmooth(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// Smooth motion of what the scripts draw, where the next update is not as it was told. A sound that ends by itself between
+// two steps sends the script on to a wipe, which starts from the frame before, whole. A tap, and one that goes on with
+// the story, comes between two pictures: what is on its way goes on, as in a session that was not touched.
+void testMenuSmoothTurns(const nyan::Bytes& font) {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-menu-turns-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string motions = "#SUBCOMMAND\noneshot move motMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n"
+                                "continue mcmove mcMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n";
+    const std::string quiz = motions + "#DEFINE\nCPLANE back\nCPLANE bar\nCPLANE card\nSOUND se\n"
+                             "#OBJECT POS SIZE COLOR PRI DISP\nback 100,60 900,560 0xc0203050 10 1\nbar 100,60 40,560 0xffe0a020 20 1\n"
+                             "card 300,200 300,200 0xff40c0ff 30 1\n#OBJECT GROUP STYPE CHANNEL\nse se 1 10\n"
+                             "#START\nbar mcmove 90 900 60\nnext A\n#A\n$1 += 1\nse load tone\nse play 1 0 1\nwait se\ncard pos 700 250\nrwipe 12\nwait 30\n"
+                             "se load tone\nse play 1 0 1\nwait 20\nnext A\n#se.STOP\ncard pos 300 200\nrwipe 5\n#END\n";
+    const std::string card = motions + "#DEFINE\nCPLANE bar\nPLANE pl\nBUTTON go\n#OBJECT POS SIZE COLOR PRI DISP\nbar 100,60 40,560 0xffe0a020 20 1\n"
+                             "#OBJECT POS SIZE PRI DISP\npl 0,400 100,100 40 1\n#OBJECT PL POS SIZE PRI DISP ENABLE\ngo pl 0,0 100,100 5 1 1\n"
+                             "#START\nbar move 200 900 60\nwait 1000\n#go.PUSH_L\n$2 += 1\nbar pos 600 60\n#END\n";
+    const auto start = [](const char* line) {
+        return cstFile({{T::Command, line}, {T::Message, "One"}, {T::Input, ""}, {T::Message, "Two"}, {T::Input, ""}});
+    };
+    const nyan::Bytes tone = toneOgg();
+    for (const char* name : {"a", "b", "c"}) fs::create_directories(dir / name);
+    std::ofstream(dir / "a" / "scene.int", std::ios::binary)
+        << kifFile({{"start.cst", start("fesjs quiz")}, {"quiz.fes", fesFile(quiz)}, {"tone.ogg", std::string(tone.begin(), tone.end())}});
+    std::ofstream(dir / "b" / "scene.int", std::ios::binary) << kifFile({{"start.cst", start("fesjs card")}, {"card.fes", fesFile(card)}});
+    std::ofstream(dir / "c" / "scene.int", std::ios::binary) << kifFile({{"start.cst", start("fesds 0 1 1 card")}, {"card.fes", fesFile(card)}});
+    constexpr int kW = 640, kH = 360;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const auto open = [&](const char* name, bool smooth, nyan::audio::Mixer* mixer = nullptr) {
+        Session::Options o;
+        o.fallbackFont = font;
+        auto s = std::make_unique<GameSession>(std::make_unique<nyan::DirectoryGameFolder>((dir / name).string()), mixer, o);
+        s->setSmoothMotion(smooth);
+        return s;
+    };
+    const auto shown = [&](GameSession& s, float f) {
+        s.renderBetween(kW, kH, f, fbo);
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        return px;
+    };
+    {
+        // One that draws whole frames, and five with a picture between alone but for every fifth frame, each another.
+        nyan::audio::Mixer mixers[6]{nyan::audio::Mixer(48000), nyan::audio::Mixer(48000), nyan::audio::Mixer(48000),
+                                     nyan::audio::Mixer(48000), nyan::audio::Mixer(48000), nyan::audio::Mixer(48000)};
+        std::vector<std::unique_ptr<GameSession>> all;
+        for (int k = 0; k < 6; ++k) all.push_back(open("a", k > 0, &mixers[k]));
+        std::vector<float> sound(1600);
+        int wrong = 0;
+        nyan::Bytes frame;
+        for (int f = 0; f < 240; ++f) {
+            for (int k = 0; k < 6; ++k) {
+                mixers[k].render(sound.data(), 800);
+                all[k]->step();
+                if (k == 0) frame = shown(*all[k], 0);
+                else if (f % 5 == k - 1) wrong += shown(*all[k], 0) != frame;
+                else shown(*all[k], 0.4f);
+            }
+        }
+        CHECK_EQ(wrong, 0);
+        CHECK(all[0]->game().vars().get(1) > 2);  // the sounds came to their ends
+        for (const auto& s : all) CHECK_EQ(s->game().vars().get(1), all[0]->game().vars().get(1));
+    }
+    for (const char* name : {"b", "c"}) {
+        // Each frame from the 20th on, another pair: one tapped between the pictures, one left alone.
+        int back = 0, on = 0;
+        for (int at = 20; at < 32; ++at) {
+            auto touched = open(name, true), alone = open(name, true);
+            for (int f = 0; f < at; ++f) {
+                for (auto* s : {touched.get(), alone.get()}) s->step(), shown(*s, 0);
+            }
+            const nyan::Bytes frame = shown(*alone, 0);
+            CHECK(shown(*touched, 0.4f) == shown(*alone, 0.4f));
+            // On an empty place: a press that waits for the hover (b), a click that ends the wait of the story (c).
+            touched->mouseButton(1, true, 500, 20);
+            if (*name == 'c') touched->mouseButton(1, false, 500, 20);
+            const nyan::Bytes then = shown(*touched, 0.6f);
+            back += then == frame;
+            on += then == shown(*alone, 0.6f);
+        }
+        CHECK_EQ(back, 0);
+        CHECK_EQ(on, 12);
+    }
+    {
+        // A press on the button, held back until the step is done, puts the bar elsewhere in the next frame: it is told, and
+        // the bar waits. (Its hover came in an earlier picture.)
+        auto s = open("b", true), alone = open("b", true);
+        for (int f = 0; f < 20; ++f) {
+            for (auto* p : {s.get(), alone.get()}) p->step(), shown(*p, 0);
+        }
+        s->mouseButton(1, true, 31, 281);
+        CHECK(shown(*s, 0.5f) == shown(*alone, 0));
+        CHECK(shown(*alone, 0.5f) != shown(*alone, 0));
+        CHECK_EQ(s->game().vars().get(2), 0);
+        s->step();
+        CHECK_EQ(s->game().vars().get(2), 1);
+    }
+    CHECK_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // An HG-3 picture of one white square, `size` pixels to a side.
 std::string whitePicture(uint32_t size) {
     const auto put = [](std::string& out, uint32_t v) { for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>(v >> (8 * i))); };
@@ -2647,6 +2764,7 @@ int main() {
         testStorySmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCardSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testMenuSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testMenuSmoothTurns(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testCharacterSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesMenu(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));

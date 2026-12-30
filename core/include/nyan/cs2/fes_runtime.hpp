@@ -95,11 +95,12 @@ struct FesQuad {
     std::array<uint32_t, 4> cornerColor{};
     int8_t blend = 0;
     // Smooth motion (fes_ahead.hpp): which piece of what the scripts show this is, the same in every frame, and
-    // whether it goes to its next place at once. Only lists made to look ahead have them.
+    // what of it is somewhere else at once in the next. Only lists made to look ahead have them.
     struct Piece {
         uint64_t script = 0;  // FesInstance's serial
         int32_t container = -1, object = -1, n = -1;  // the objects' places in the script, the quad's among theirs
-        bool cut = false;
+        static constexpr uint8_t kPlace = 1, kOpacity = 2;
+        uint8_t cut = 0;
     } piece;
     // The way to the next frame that has gone by, for what runs on by the frames: a wipe of the screen, a string's
     // `scrolltype 1` reveal. 0 in a frame's own list.
@@ -192,6 +193,8 @@ public:
         virtual void addFont(const std::string&) {}
         virtual std::string defaultFont() { return {}; }
         virtual std::string configFont() { return {}; }
+        // The same for one who only looks: the engine's side of it stays as it is.
+        virtual std::string configFontNow() { return configFont(); }
         virtual void setConfigFont(const std::string&) {}
         // `str` / `apend`'s text with a leading text id looked up (TextIdTable, resolveTextId), as
         // the engines that read language tables do (Love's Sweet Garnish's KoiniKanmiwoSoete.exe
@@ -679,6 +682,9 @@ public:
     std::vector<FesQuad> look(uint64_t frame, Look look) const;
     bool wipeStarts(uint64_t frame) const;  // a wipe of its own or of a screen of it starts at this frame
     bool sendsWait() const { return !sends_.empty(); }
+    // Whether a sound of its own or of a screen of it plays whose end it would act on: a `.STOP`, a `wait` for it. No
+    // copy can tell in which update that is.
+    bool actsOnSoundEnd() const;
     // Sound requests from this script and its children.
     std::vector<MediaCommand> takeMedia();
 
@@ -697,8 +703,8 @@ private:
     FesInstance& operator=(const FesInstance&) = delete;
     std::optional<int32_t> ident(std::string_view id);
     std::vector<FesQuad> list(uint64_t frame, Look look) const;
-    bool cuts(const Object& o, uint64_t frame) const;
-    bool cutsAnywhere(const Object& o, uint64_t frame) const;  // it or what it is attached to
+    uint8_t cuts(const Object& o, uint64_t frame) const;          // FesQuad::Piece::cut
+    uint8_t cutsAnywhere(const Object& o, uint64_t frame) const;  // it or what it is attached to
 
     struct FrameInfo {
         int32_t x = 0, y = 0, w = 0, h = 0, baseX = 0, baseY = 0;
@@ -765,8 +771,9 @@ private:
     std::map<std::string, std::shared_ptr<const AnmScript>>& anmScripts_;
     std::vector<std::string> fontList_;  // `fontcom init`
     bool fontListMade_ = false;
-    std::string startFace() const;
-    std::string fontOf(const Object& o) const;
+    // (`looking`: for a picture that may never be a frame's, Host::configFontNow.)
+    std::string startFace(bool looking) const;
+    std::string fontOf(const Object& o, bool looking = false) const;
     std::shared_ptr<const AnmScript> anmScript(const std::string& name) const;
     VarStore& globals_;
     VarStore locals_;
@@ -779,13 +786,14 @@ private:
     void revealPlane(const Object& child);
     // A STRING's text box as draw() hands it over (corners in the object's own space), with its
     // reveal; the frames the reveal runs; what `isdraw` answers.
-    FesQuad stringBox(const Object& o, uint64_t frame) const;
+    FesQuad stringBox(const Object& o, uint64_t frame, bool looking = false) const;
     static void styleOf(const Object& o, FesQuad& q);  // the string's own edge switches and weight
-    int64_t revealFrames(const Object& o) const;
+    int64_t revealFrames(const Object& o, bool looking = false) const;
     int32_t stringDrawing(const Object& o) const;
     // Objects (base names) the script itself shows somewhere: `<name> disp <not 0>` or `<name> fade`.
     std::set<std::string> shownByScript_;
     bool wipes_ = false;  // a statement of it begins a wipe, or a script that may (mayWipeNext)
+    std::set<std::string> waitsFor_;  // the objects (base names) it has a `wait` for
     static bool beginsWipe(const FesScript::Statement& st);
     bool waitsForStory() const;
 

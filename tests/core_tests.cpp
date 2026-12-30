@@ -23,6 +23,7 @@
 
 #include "../core/src/cs2/emote_points.hpp"
 #include "emote_file.hpp"
+#include "tone_ogg.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/common/engine.hpp"
 #include "nyan/common/load_ahead.hpp"
@@ -5230,66 +5231,6 @@ void testSoundChannels() {
     fs::remove_all(dir);
 }
 
-// A tenth of a second of a 1 kHz tone, mono at 8000 Hz (Ogg Vorbis, made with ffmpeg).
-const char* const kToneOggHex =
-        "4f67675300020000000000000000f237569e000000006db73152011e01766f726269730000000001401f000000000000b036000000000000"
-        "99014f67675300000000000000000000f237569e01000000eb60f3020b3fffffffffffffffffffb503766f726269730c0000004c61766636"
-        "322e332e313030010000001f000000656e636f6465723d4c61766336322e31312e313030206c6962766f726269730105766f726269731242"
-        "435601000001000c5214212519534a630895525229051d63505b471d63d4394621641053884919a57b4f2a95584ac811525829451d534c53"
-        "4995529629451d631453482153d63165a173144b864909256c4dae74164be899639631461d63ce5a4a9d63d631451d63525249a173183a66"
-        "2564143a46c5e8627c303a95a24228bec7de52e92d858a5b8abdd71a53eb2d84184b69c1086173edb5d5dc4a6ac518638c31c6c5e2532882"
-        "d09055000001000040040142435601000a0000c2500c455180d0905500400600800014457114c7711c479224cb0242435601004000000200"
-        "00288ee12892234992645996655996a67996a8b9aa2ffbae2eebaeedeaba0e8486ac0400c8000018862187de49cc90539049262955cc3908"
-        "a1f50e39e51464d252c698628c51ce90530c31053186d0298510d44e39a50c220843489d64ce204b3de8e062e738101ab22200880200008c"
-        "418c21c690730c4a0621728e49c82044ce39299d944c4a28adb49649092d95d622e79c944e4a26a5b41652cba494d6422b05000004380000"
-        "0458088586ac0800a20000108390524829c494624e318794528e29c79052cc39c598728c31e82054cc31c81c844829c518734e39e620640c"
-        "2ae61c840c32010000010e0000011642a1212b02803801008324699aa569a268699a287aa6a8aaa228aaaae579a6e999a6aa7aa2a9aaa6aa"
-        "baaea9aaae6c799e697aa6a8aa9e29aaaaa9aaae6baaaaeb8aaa6acba6abdab6e9aab6eccab26ebbb2acdb9eaacab6a9bab26eaaae6dbbb2"
-        "6cebae2cdbbae479aaea99a6eb7aa6e9baaaebdab2eabab2ed99a6eb8aaa2bdba6ebcab2ebcab6adcab2ae6ba6e9baa2abdaaea9bab2edca"
-        "ae6dbbb2acfba6ebeab6eacabaaecab2eedbb6aefbb2ad0bbbe8bab6aecaaeaeabb2acebb22debb66cdb42c9f354d5334dd7f54cd37555d7"
-        "b56dd5756d5b334dd7355d579645d57565d595755d75655bf74cd3754d579565d35565599565dd7665579745d7b56d55967d5d75655f976d"
-        "ddf76559d77dd375755b9565db576559f7655df78559b77ddd53555b375d57d74dd7d57d5bd77d61b66ddf175d57d755d9d685559675dfd6"
-        "7d6598759d30baaeaeabb6ecebaa2cebbeaeebc630ebba30acba6dfcaead0bc3abebc6b1ebbeaedcbe8f6adbbef0eab631bcba6e1cbbb01b"
-        "bfedfbc6b1a9aa6d9baeabeba62bebba6cebbe6febba718caeabebaa2cfbbaeacabe6febbaf0ebbe2f0ca3ebeaba2acbbab0dab2afcbba2e"
-        "0cbbae1bc36adbc2eedaba70ccb22e0cb7ef2bc7af0b43d5b685e1d575a3abdbc66f0bc3d23776be000080010700800013ca40a1212b0280"
-        "3801000621081563102ac6208410520a21a454310621630e4ac61c94104a492194d22ac620648e49c81c93104a68a994d04a28a5a5504a4b"
-        "a194d6526a2da6d45a0ca1b4144a69ad94d25a6a29b6d4526c15631032e7a4648e4928a5b4564a6929734c4ac6a0a40e422aa5a4d24a49ad"
-        "65ce49c9a0a3d23948a9a4d25249a9b5504a6ba194d64a4ab1a5d24a6dadc51a4a692da4d25a49a9b5d4526dadb55a23c620648c41c99c93"
-        "524a49a994d25ae69c940e3a2a9983924a29a9959252ac9893d2412825838c4a49a5b5924a2ba194d64a4ab185525a6badd598524b359492"
-        "5a49a9c5504a6badb51a532b358550520ba5b4164a69adb5566b6a2db650426ba1a4164b2a31b516636dadc5184a69ada4125b29a9c5165b"
-        "8dadb558534b359692626cadd5d84a2d39d65a6b4a2dd6d2528cadb5985b4cb9c5586b0d25b4164a69ad94d25a4aadc5d65aada194d64a2a"
-        "b195925a6cadd5d85a8c3594d2622929b5904a6cadb5585b6c35a696626cb1d558528b31c658734bb5d5945a8badb5584b2b35c6186b6e35"
-        "e5520000c080030040800965a0d090950040140000600c638c41681472cc39298d52ce392725730e42082965ce410821a5ce3908a5b4d439"
-        "07a19494422929a5145b2825a5d65a2c0000a0c0010020c0064d89c5010a0d59090044010020c628c51884c620a51883d018a31463102aa5"
-        "18730e42a51463ce41c81873ce41291963ce41272584104229a584104228a5940200000a1c0000026cd094581ca0d090150140140000600c"
-        "620c31862074523a2911844c4a27a591125a0b2965964a8a25c6cc5a89adc4d84809ad85d6326b25c6d26246adc458622a0000ecc00100ec"
-        "c04228346425009007004018a31463ce39671062cc390821340831e61c84102ac69c730e42081563ce39072184ce39e720841042e79c7310"
-        "4208a183104208a594d241082184524ae92084104229a574104208a194520a00002a70000008b05164738291a0424356020079000080314a"
-        "392725a54629c620a4145ba3146310526aad620c424aadc558310621a5d662ec20a4d45a8cb57610526a2dc65a434aadc5586bce21a5d662"
-        "ac35d7d45a8cb5e6dc7b6a2dc65a73ceb90000dc050700b0031b45362718092a346425009007004020a414638c398794628c31e79c434a31"
-        "c69873ce29c61873ce39e714638c39e79c738c31e79c73ce39c69873ce39e79c73ce39e7a0839039e79c73d041e89c73ce39082174ce39e7"
-        "1c84100a00002a70000008b05164738291a04243560200e10000803194524a29a594524aa8a394524a29a594520221a594524a29a594524a"
-        "29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29"
-        "a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a2995524a29a594524a29a594524a29a500"
-        "20df0a0700ff071b6758493a2b1c0d2e34642500100e000018c318848c392725a5863108a5744e4a4925358c4128a57312524a2983d05a6a"
-        "a5a4d2524a198494620b2195945a0aa5b4566b29a9b594522829c51a4b4aa9a5d632e724a4925a4badb6983907a5a4d65a6aadc510424ab1"
-        "b5d6526bb175525249adb5d65a6d2da4945a6b2dc6d6626c25a5965a6ba9c5d65a4ca9b5165b4b2dc6d6624badc5d8628b31c61a0b00e06e"
-        "70008048b0718695a4b3c2d1e0424356020021010004324a39e79c8310420821528a31e7a08310420821444a31e69c8310420821848c31e7"
-        "2084104208a1949031e61c841042082184523ae72084504a09a594524ae71c84104208a594524a092184104228a594524a292184104a29a5"
-        "94524a292584104228a594524a29a584104228a594524a29a594104228a594524a29a594124208a194524a29a594524208a594524a29a594"
-        "524a282184524a29a594524a092594524a29a594524a292194524a29a594524a29a5000080030700800023e824a3ca226c34e1c203100000"
-        "000200024c008101828251080284110800000000000800f80000480a80888868e60c0e10121416181a1c1e20222400000000000000000000"
-        "0000044f67675300042003000000000000f237569e02000000c7887ae0050f1010150f9ede13c96e121a00300300f85f0500a6dfeba51d05"
-        "f0cc00000000506f0900a6dfeba51d05f0cc00000000506f0900a2deeb779b02782d808b020000bc813d2f9f0000008e48ad2a3121d30200"
-        "00fbd7530000";
-
-nyan::Bytes toneOgg() {
-    const std::string h = kToneOggHex;
-    nyan::Bytes b;
-    for (size_t i = 0; i + 1 < h.size(); i += 2) b.push_back(static_cast<uint8_t>(std::stoi(h.substr(i, 2), nullptr, 16)));
-    return b;
-}
-
 // The sound records' start delay (+240), what a save keeps of a loop (its position and delay; the
 // load starts it again from the top) and `end`'s fade-out.
 void testSoundDelayAndSave() {
@@ -6402,6 +6343,113 @@ void testFesAhead() {
         CHECK_EQ(goes[40], 0);   // set by a statement each frame: no motion of its own
         CHECK_EQ(goes[60], 0);   // a jump
         CHECK_EQ(goes[65], 0);
+    }
+    fs::remove_all(dir);
+}
+
+// What waits and what goes on (FesWay): a piece whose opacity jumps keeps its place on the way, one an input has not
+// touched goes on where its script's next update can no longer be told. Looking asks for the config's font without the
+// engine's side of it changing (it is saved once a string has it), and knows a sound whose end the script acts on.
+void testFesAheadHolds() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-fesholds-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"top.fes", fesFile("#SUBCOMMAND\noneshot move motMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n"
+                            "oneshot fade motFade p[30] p[0] p[0] : [0] [1] [2]\n"
+                            "#DEFINE\nCPLANE rows\nCPLANE last\nCPLANE lit\nCPLANE calm\nPLANE pl\nBUTTON go\nSTRING say\n"
+                            "SOUND ends\nSOUND told\nSOUND plain\n"
+                            "#OBJECT POS SIZE COLOR PRI DISP\nrows 0,100 50,50 0xffff0000 10 1\nlast 0,0 50,50 0xff00ff00 20 1\n"
+                            "lit 0,200 50,50 0xff0000ff 30 1\ncalm 0,300 50,50 0xff00ffff 35 1\n#OBJECT POS SIZE PRI DISP\npl 600,0 100,100 40 1\nsay 0,400 600,80 50 1\n"
+                            "#OBJECT PL POS SIZE PRI DISP ENABLE\ngo pl 0,0 100,100 5 1 1\n"
+                            "#OBJECT GROUP STYPE CHANNEL\nends se 1 1\ntold se 1 2\nplain se 1 3\n"
+                            "#START\nsay str Text\nsay draw\nsay fade 1 0 0\nrows move 60 600 100\nlast move 60 600 0\nlit move 60 600 200\ncalm move 60 600 300\n\\1 = 0\nnext A\n"
+                            "#A\n\\1 += 1\nif (\\1 == 10)\nlast fade 1 255 0\nendif\nif (\\2 == 1)\nrand 9 1 1000\nendif\nif (\\1 == 40)\nsay fade 1 255 255\nendif\n"
+                            "if (\\1 == 50)\nplain load a\nplain play 1\nendif\nif (\\1 == 51)\ntold load a\ntold play 1\nendif\n"
+                            "if (\\1 == 52)\ntold stop\nends load a\nends play 1\nendif\nif (\\1 == 100)\nwait told\nendif\nwait 1\nnext A\n"
+                            "#go.FOCUS\nlit color 0xffffffff\nrows stop\n\\2 = 1\n#ends.STOP\n$3 = 1\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = AssetIndex::load(folder);
+        struct Asked final : FesInstance::Host {
+            void execKcs(const std::string&) override {}
+            void endKcs(const std::string&) override {}
+            int32_t kcsExitCode(const std::string&) override { return -1; }
+            void retTitle() override {}
+            void changeCursor(const std::string&) override {}
+            void baseImage(std::vector<FesQuad>) override {}
+            bool soundPlaying(int, int32_t) override { return true; }
+            std::string configFont() override { return ++asked, "Face"; }
+            std::string configFontNow() override { return "Face"; }
+            int asked = 0;
+        };
+        Asked host;
+        DryHost dry(host);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "top", 0, nullptr, &host);
+        CHECK_EQ(fes != nullptr, true);
+        const auto told = [&](FesWay& way, uint64_t f) {
+            const VarStore kept = vars;
+            const auto copy = fes->lookAhead(dry);
+            bool stopped = false;
+            try {
+                copy->tick(f + 1);
+            } catch (const FesInstance::Unforeseen&) {
+                stopped = true;
+            }
+            ParticleEffect::GlobalsAhead particles;
+            if (!stopped) way.meet(*copy, particles);
+            vars = kept;
+            return !stopped;
+        };
+        const auto find = [](const std::vector<FesQuad>& l, int32_t layer) {
+            for (const auto& q : l) {
+                if (q.layer == layer) return q;
+            }
+            return FesQuad{};
+        };
+        for (uint64_t f = 1; f <= 55; ++f) {
+            fes->tick(f);
+            CHECK_EQ(fes->actsOnSoundEnd(), f >= 51);  // not the one it neither waits for nor has a `.STOP` of
+            fes->goesOn(f);
+            FesWay way(*fes, f);
+            const bool loads = f >= 49 && f <= 51;  // (a file: no copy reads one)
+            CHECK_EQ(told(way, f), !loads);
+            CHECK_EQ(host.asked > 0, f >= 40);  // the text is seen from then on
+            const auto now = fes->draw(f), half = way.at(0.5f);
+            const FesQuad row = find(half, 10), last = find(half, 20);
+            if (!loads) CHECK_EQ((std::fabs(row.x[0] - find(now, 10).x[0] - 5) <= 0.51f), true);  // (whole pixels)
+            if (f <= 10) {
+                // (In the tenth frame it is there, in the next it is not.)
+                CHECK_EQ(last.alpha, 1.0f);
+                CHECK_EQ(last.x[0], row.x[0]);
+            } else {
+                CHECK_EQ(last.layer, 0);  // not in the list
+            }
+        }
+        // The pointer comes over the button: one piece has another colour, one stops, the next update cannot be told.
+        FesWay before(*fes, 55);
+        CHECK_EQ(told(before, 55), true);
+        const auto was = before.at(0.4f);
+        CHECK_EQ((find(was, 30).x[0] > find(fes->draw(55), 30).x[0]), true);
+        FesWay same(*fes, 55);
+        same.keep(before);
+        CHECK_EQ(same.moves(), true);
+        CHECK_EQ(find(same.at(0.4f), 10).x[0], find(was, 10).x[0]);
+        CHECK_EQ(find(same.at(0.4f), 30).x[0], find(was, 30).x[0]);
+        fes->pointerMove(650, 50);
+        FesWay after(*fes, 55);
+        CHECK_EQ(told(after, 55), false);
+        after.keep(before);
+        const auto now = fes->draw(55), then = after.at(0.4f);
+        for (int32_t layer : {10, 30}) CHECK_EQ(find(then, layer).x[0], find(now, layer).x[0]);
+        CHECK_EQ(find(then, 30).color, 0xffffffffu);
+        CHECK_EQ(find(then, 35).x[0], find(was, 35).x[0]);
+        CHECK_EQ((find(then, 35).x[0] > find(now, 35).x[0]), true);
+        fes->pointerMove(0, 700);
     }
     fs::remove_all(dir);
 }
@@ -8750,6 +8798,7 @@ int main() {
     testFesMayWipe();
     testExecfesInPlace();
     testFesAhead();
+    testFesAheadHolds();
     testUndrawnObjects();
     testPeFileVersion();
     testHiddenPlaneThroughParent();

@@ -38,7 +38,7 @@ bool FesInstance::goesOn(uint64_t frame) const {
             if (t->moves(frame)) return true;
         if (std::any_of(o.motions.begin(), o.motions.end(), [&](const Motion& m) { return motionMoves(m, frame, true); })) return true;
         return o.revealStart >= 0 && o.scrollType == 1 && o.wipeWidth > 0 && o.type == "STRING" && !hostStrings_.count(o.name) &&
-               static_cast<int64_t>(frame) - o.revealStart < revealFrames(o);
+               static_cast<int64_t>(frame) - o.revealStart < revealFrames(o, true);
     });
 }
 
@@ -46,38 +46,44 @@ bool FesInstance::wipeStarts(uint64_t frame) const {
     return (wipe_.frames > 0 && wipe_.start == frame) || (child_ && child_->wipeStarts(frame));
 }
 
-// Whether the object is somewhere else at once in the frame after this one, by what already runs: a change without
-// a motion, a motion of one frame, a loop back at its start, a turn too fast to follow (Moment holds all of these).
-bool FesInstance::cuts(const Object& o, uint64_t frame) const {
+// Whether the object is somewhere else or as strong as something else at once in the frame after this one, by what
+// already runs: a change without a motion, a motion of one frame, a loop back at its start, a turn too fast to follow
+// (Moment holds all of these).
+uint8_t FesInstance::cuts(const Object& o, uint64_t frame) const {
+    using Piece = FesQuad::Piece;
     const auto jumps = [&](const Tween& t) { return !t.moves(frame) && t.value(frame) != t.value(frame + 1); };
-    if (jumps(o.x) || jumps(o.y) || jumps(o.scaleX) || jumps(o.scaleY) || jumps(o.alpha)) return true;
-    if (o.motions.empty()) return false;
+    uint8_t cut = jumps(o.alpha) ? Piece::kOpacity : 0;
+    if (jumps(o.x) || jumps(o.y) || jumps(o.scaleX) || jumps(o.scaleY)) cut |= Piece::kPlace;
+    if (o.motions.empty()) return cut;
     // Where the way from this frame ends, against where the next one is. (The margins are for the sums' rounding.)
     const MotionState now = evaluate(o.motions, frame), end = evaluate(o.motions, {frame, 1}), next = evaluate(o.motions, frame + 1);
     const auto apart = [](float a, float b, float by) { return std::fabs(a - b) > by; };
     const auto turned = [&](float a, float b) { return apart(std::remainder(a - b, 360.0f), 0, 0.05f); };
     if (end.hasPos != next.hasPos) {
         const float x = now.hasPos ? now.x : o.x.at({frame}), y = now.hasPos ? now.y : o.y.at({frame});
-        if (apart(x, next.hasPos ? next.x : o.x.at({frame + 1}), 0.05f) || apart(y, next.hasPos ? next.y : o.y.at({frame + 1}), 0.05f)) return true;
+        if (apart(x, next.hasPos ? next.x : o.x.at({frame + 1}), 0.05f) || apart(y, next.hasPos ? next.y : o.y.at({frame + 1}), 0.05f)) cut |= Piece::kPlace;
     } else if (next.hasPos && (apart(end.x, next.x, 0.05f) || apart(end.y, next.y, 0.05f))) {
-        return true;
+        cut |= Piece::kPlace;
     }
-    return apart(end.dx, next.dx, 0.05f) || apart(end.dy, next.dy, 0.05f) || apart(end.scaleX, next.scaleX, 0.001f) ||
-           apart(end.scaleY, next.scaleY, 0.001f) || turned(end.rotation, next.rotation) || turned(end.rotX, next.rotX) ||
-           turned(end.rotY, next.rotY) || apart(end.alpha(o.alpha, {frame, 1}), next.alpha(o.alpha, {frame + 1}), 1.01f);
+    if (apart(end.dx, next.dx, 0.05f) || apart(end.dy, next.dy, 0.05f) || apart(end.scaleX, next.scaleX, 0.001f) ||
+        apart(end.scaleY, next.scaleY, 0.001f) || turned(end.rotation, next.rotation) || turned(end.rotX, next.rotX) || turned(end.rotY, next.rotY))
+        cut |= Piece::kPlace;
+    if (apart(end.alpha(o.alpha, {frame, 1}), next.alpha(o.alpha, {frame + 1}), 1.01f)) cut |= Piece::kOpacity;
+    return cut;
 }
 
-bool FesInstance::cutsAnywhere(const Object& o, uint64_t frame) const {
+uint8_t FesInstance::cutsAnywhere(const Object& o, uint64_t frame) const {
     const FesInstance* owner = nullptr;
     if (const Object* p = shownThrough(o, owner)) return owner->cutsAnywhere(*p, frame);
     const Object* at = &o;
+    uint8_t cut = 0;
     for (int depth = 0; depth < 17; ++depth) {
-        if (cuts(*at, frame)) return true;
+        cut |= cuts(*at, frame);
         const auto up = at->parent.empty() ? byName_.end() : byName_.find(at->parent);
         if (up == byName_.end() || &objects_[up->second] == at) break;
         at = &objects_[up->second];
     }
-    return false;
+    return cut;
 }
 
 namespace {
@@ -108,12 +114,19 @@ std::array<float, 17> places(const FesQuad& q) {
     return v;
 }
 
+// (Its opacity apart.)
 bool samePlace(const FesQuad& a, const FesQuad& b) {
     const auto p = places(a), q = places(b);
     for (size_t k = 0; k < 16; ++k) {
         if (!(std::fabs(p[k] - q[k]) <= 0.01f)) return false;
     }
-    return std::fabs(p[16] - q[16]) <= 0.002f;
+    return true;
+}
+
+// Nothing done to it.
+bool untouched(const FesQuad& a, const FesQuad& b) {
+    return looksSame(a, b) && places(a) == places(b) && a.revealElapsed == b.revealElapsed && a.revealSpeed == b.revealSpeed &&
+           a.scrollType == b.scrollType && a.wipeWidth == b.wipeWidth && a.piece.cut == b.piece.cut;
 }
 
 bool isWipe(const FesQuad& q) { return q.texture.starts_with("@wipe:"); }
@@ -166,6 +179,7 @@ FesWay::FesWay(const FesInstance& script, uint64_t frame)
 
 void FesWay::meet(const FesInstance& next, ParticleEffect::GlobalsAhead& particles) {
     const std::vector<FesQuad> theirs = next.look(frame_ + 1, FesInstance::Look::Now);
+    met_ = true;
     Pieces own(own_), then(theirs);
     for (size_t i = 0; i < now_.size(); ++i) {
         const FesQuad& a = now_[i];
@@ -178,13 +192,17 @@ void FesWay::meet(const FesInstance& next, ParticleEffect::GlobalsAhead& particl
             moves_ = moves_ || e.runs;
             continue;
         }
-        if (!b || !c || b->piece.cut || !looksSame(a, *c) || !samePlace(*b, *c)) continue;
+        if (!b || !c || (b->piece.cut & FesQuad::Piece::kPlace) || !samePlace(*b, *c)) continue;
+        e.there = true;
+        if (!looksSame(a, *c)) continue;
         const bool text = !a.text.empty();
         // (A text whose box changes its size may break its lines elsewhere.)
         if (text && (std::fabs((c->x[1] - c->x[0]) - (a.x[1] - a.x[0])) > 0.01f || std::fabs((c->y[2] - c->y[1]) - (a.y[2] - a.y[1])) > 0.01f)) continue;
         e.goes = true;
         for (int k = 0; k < 4; ++k) e.x[k] = c->x[k], e.y[k] = c->y[k];
-        e.alpha = c->alpha;
+        // (An opacity that jumps, or that a statement set, waits.)
+        const bool fades = !(b->piece.cut & FesQuad::Piece::kOpacity) && std::fabs(b->alpha - c->alpha) <= 0.002f;
+        e.alpha = fades ? c->alpha : a.alpha;
         e.clipX = c->clipX, e.clipY = c->clipY, e.clipW = c->clipW, e.clipH = c->clipH;
         e.maskX = c->maskX, e.maskY = c->maskY, e.maskW = c->maskW, e.maskH = c->maskH;
         // A text coming in behind a wipe: the wipe goes on, unless the script has begun or ended it.
@@ -217,6 +235,31 @@ void FesWay::fade(float now, float next) {
         ends_[i].alpha *= next;
         moves_ = moves_ || (ends_[i].goes && std::fabs(now_[i].alpha * now - own * next) > 0.0005f);
     }
+}
+
+void FesWay::keep(const FesWay& before) {
+    if (before.frame_ != frame_ || before.fade_ != fade_ || before.fadeNext_ != fadeNext_) return;
+    bool kept = false;
+    Pieces was(before.now_), own(own_), ownWas(before.own_);
+    for (size_t i = 0; i < now_.size(); ++i) {
+        const FesQuad& a = now_[i];
+        End& e = ends_[i];
+        if (a.corners || e.goes || e.runs || (met_ && !e.there)) continue;
+        const FesQuad* o = was.find(a.piece, i);
+        if (!o || !untouched(a, *o)) continue;
+        const End& from = before.ends_[static_cast<size_t>(o - before.now_.data())];
+        const FesQuad *b = own.find(a.piece, i), *c = ownWas.find(a.piece, i);
+        if ((!from.goes && !from.runs) || !b != !c || (b && !untouched(*b, *c))) continue;
+        e = from;
+        kept = true;
+    }
+    for (Layer& l : layers_) {
+        if (met_ || l.way) continue;
+        for (const Layer& o : before.layers_) {
+            if (o.way && o.object == l.object && same(before.now_[o.at].piece, now_[l.at].piece)) l.way = o.way, kept = true;
+        }
+    }
+    moves_ = moves_ || (kept && before.moves_);
 }
 
 std::vector<FesQuad> FesWay::at(float part) const {

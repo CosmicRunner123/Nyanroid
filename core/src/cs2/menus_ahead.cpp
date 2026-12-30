@@ -12,7 +12,10 @@ const MenusAhead* Game::menusAhead() const {
     return menusAhead_ && menusAhead_->frame == player_.frame() ? menusAhead_.get() : nullptr;
 }
 
-void Game::dropMenusAhead() { menusAhead_.reset(); }
+void Game::dropMenusAhead() {
+    if (menusAhead()) menusBefore_ = std::move(menusAhead_);
+    menusAhead_.reset();
+}
 
 FesInstance* Game::inputScreen() {
     if (systemScreen_) return systemScreen_.get();
@@ -78,21 +81,45 @@ const MenusAhead& Game::foreseeMenus(const MenuView& view) {
     ahead.wholeNeeded = restartFlow_ || untold(0);
     if (end == 0 && !fades && !comes) return ahead;
 
-    // What the next step does before or between the scripts' updates, which no copy sees: the story's lines, a fade's
-    // turn, a request the front end has yet to answer, what the scripts are told after a load. Their pictures wait then.
-    const bool screen = systemScreen_ || selectScreen_;
-    const bool lines = sceneRunning_ && (view.linesRun || player_.mayCommitNext());
-    if (view.inputWaits || choiceScreenDue() || restartFlow_ || quitRequested_ || movie_.open() || touchMode() || fadeTurnsNext() || lines || (residentScreen_ && !screen) ||
-        (sceneRunning_ && (player_.loadCount() != residentLoads_ || player_.restoreCount() != windowRestores_ || player_.jumpCount() != residentJumps_)) ||
-        (window_->instance() && window_->instance()->sendsWait()) || (player_.overlay() && player_.overlay()->sendsWait())) {
-        return ahead;
-    }
-
     // The scripts as they stand, before the copies' variables are there.
     std::vector<std::optional<FesWay>> ways(scripts.size());
     for (size_t i = 0; i < end; ++i) {
         if (goes[i]) ways[i].emplace(*scripts[i].live, frame);
     }
+    // The first `told` have met their copies. What was on its way before an input goes on, whatever is told now.
+    const MenusAhead* before = menusBefore_ && menusBefore_->frame == frame ? menusBefore_.get() : nullptr;
+    const auto finish = [&](size_t told) -> const MenusAhead& {
+        const bool windowTold = ahead.window;
+        ahead.window = windowTold || (windowDrawn && before && before->window);
+        for (size_t i = 0; i < end; ++i) {
+            if (!ways[i]) continue;
+            const FesWay* was = nullptr;
+            if (before) {
+                if (auto it = before->ways.find(scripts[i].live); it != before->ways.end()) was = &it->second;
+            }
+            if (!was && (i >= told || (i >= windowFrom && !windowTold))) continue;
+            if (scripts[i].live == window_->instance()) {
+                const float now = std::clamp(w.alpha.value(frame), 0, 255) / 255.0f, next = std::clamp(w.alpha.value(frame + 1), 0, 255) / 255.0f;
+                ways[i]->fade(now, w.alpha.moves(frame) && ahead.window ? next : now);
+            }
+            if (was) ways[i]->keep(*was);
+            ahead.moves = ahead.moves || ways[i]->moves();
+            ahead.ways.emplace(scripts[i].live, std::move(*ways[i]));
+        }
+        ahead.moves = ahead.moves || (ahead.window && (fades || comes));
+        return ahead;
+    };
+
+    // What the next step does before or between the scripts' updates, which no copy sees: the story's lines, a fade's
+    // turn, a request the front end has yet to answer, what the scripts are told after a load. Their pictures wait then.
+    const bool screen = systemScreen_ || selectScreen_;
+    const bool lines = sceneRunning_ && (view.linesRun || player_.mayCommitNext());
+    if (choiceScreenDue() || restartFlow_ || quitRequested_ || movie_.open() || touchMode() || fadeTurnsNext() || lines || (residentScreen_ && !screen) ||
+        (sceneRunning_ && (player_.loadCount() != residentLoads_ || player_.restoreCount() != windowRestores_ || player_.jumpCount() != residentJumps_)) ||
+        (window_->instance() && window_->instance()->sendsWait()) || (player_.overlay() && player_.overlay()->sendsWait())) {
+        return finish(0);
+    }
+
     // Everything that reads or writes a variable now does so in the copy; the store's own nodes come back untouched.
     struct Lent {
         VarStore& live;
@@ -105,6 +132,11 @@ const MenusAhead& Game::foreseeMenus(const MenuView& view) {
     ParticleEffect::GlobalsAhead particles;
     bool wipe = false, stopped = false;
     size_t done = 0;
+    // The screen that takes the presses held back is met once they are in. (At a choice they may go to its screen or to
+    // the window: they are input like any that comes later, not foreseen.)
+    const bool pressed = !view.presses.empty() && active && active != selectScreen_.get();
+    std::unique_ptr<FesInstance> takes;
+    size_t takesAt = 0;
     for (; done < end && !stopped; ++done) {
         const Script& s = scripts[done];
         if (done >= windowFrom && !ahead.window) {
@@ -126,26 +158,38 @@ const MenusAhead& Game::foreseeMenus(const MenuView& view) {
         stopped = stopped || (copy->exited() && !s.live->exited());
         if (stopped) break;
         wipe = wipe || (s.wipes && copy->wipeStarts(frame + 1));
-        if (ways[done]) ways[done]->meet(*copy, particles);
+        if (pressed && s.live == active) takes = std::move(copy), takesAt = done;
+        else if (ways[done]) ways[done]->meet(*copy, particles);
+    }
+    if (takes) {
+        // (As GameSession::deliverButton. What a press does that no copy can tell is not foreseen either.)
+        auto copy = takes->lookAhead(host);
+        try {
+            for (const MenuView::Press& p : view.presses) {
+                host.movePointer(p.x, p.y);
+                copy->pointerMove(p.x, p.y);
+                if (p.move) continue;
+                if (p.down) copy->mouseDown(p.x, p.y, p.right);
+                else copy->mouseUp(p.x, p.y, p.right);
+            }
+            takes = std::move(copy);
+        } catch (const FesInstance::Unforeseen&) {
+        }
+        wipe = wipe || (scripts[takesAt].wipes && takes->wipeStarts(frame + 1));
+        if (ways[takesAt]) ways[takesAt]->meet(*takes, particles);
     }
     if (!stopped && done == end && end <= windowFrom && (fades || comes)) {
         ahead.window = !player_.mayRevealAllNext(view.textWipeEnds) && window_->quietAt(w, false, frame + 1, false);
     }
     // The window goes on as one: a script of it that could not be told keeps all of it.
     if (stopped && done >= windowFrom) ahead.window = false;
-    ahead.mayWipe = wipe || may(done);
-    ahead.wholeNeeded = untold(done);
-    for (size_t i = 0; i < done; ++i) {
-        if (!ways[i] || (i >= windowFrom && !ahead.window)) continue;
-        if (i >= windowFrom) {
-            const float now = std::clamp(w.alpha.value(frame), 0, 255) / 255.0f, next = std::clamp(w.alpha.value(frame + 1), 0, 255) / 255.0f;
-            if (scripts[i].live == window_->instance()) ways[i]->fade(now, w.alpha.moves(frame) ? next : now);
-        }
-        ahead.moves = ahead.moves || ways[i]->moves();
-        ahead.ways.emplace(scripts[i].live, std::move(*ways[i]));
-    }
-    ahead.moves = ahead.moves || (ahead.window && (fades || comes));
-    return ahead;
+    // A sound that plays now may be over by the next update, which then does more than its copy did: that script and
+    // those after it are not told as far as the frame's picture is wanted.
+    size_t told = 0;
+    while (told < done && !scripts[told].live->actsOnSoundEnd()) ++told;
+    ahead.mayWipe = wipe || may(told);
+    ahead.wholeNeeded = untold(told);
+    return finish(done);
 }
 
 }  // namespace nyan::cs2

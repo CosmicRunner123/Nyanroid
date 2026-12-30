@@ -288,7 +288,7 @@ void FesInstance::styleOf(const Object& o, FesQuad& q) {
     if (o.weight >= 0) q.weight = o.weight;
 }
 
-FesQuad FesInstance::stringBox(const Object& c, uint64_t frame) const {
+FesQuad FesInstance::stringBox(const Object& c, uint64_t frame, bool looking) const {
     FesQuad q;
     // Script text is Shift-JIS; engine-provided names are already UTF-8.
     q.text = isValidUtf8(c.text) ? c.text : sjisToUtf8(c.text);
@@ -313,7 +313,7 @@ FesQuad FesInstance::stringBox(const Object& c, uint64_t frame) const {
     q.maxLines = std::max(breaks, fit);
     q.align = c.textAlign;
     q.lineHeight = q.maxLines > 1 ? pitch : size;
-    q.font = fontOf(c);
+    q.font = fontOf(c, looking);
     q.proportional = c.ownWidths();
     styleOf(c, q);
     if (c.revealStart >= 0 && frame >= static_cast<uint64_t>(c.revealStart)) {
@@ -326,9 +326,9 @@ FesQuad FesInstance::stringBox(const Object& c, uint64_t frame) const {
     return q;
 }
 
-int64_t FesInstance::revealFrames(const Object& o) const {
+int64_t FesInstance::revealFrames(const Object& o, bool looking) const {
     if (o.revealStart < 0 || o.revealSpeed <= 0) return 0;
-    const FesQuad q = stringBox(o, frame_);
+    const FesQuad q = stringBox(o, frame_, looking);
     // Glyphs: UTF-8 lead bytes, line breaks left out.
     int64_t glyphs = 0, wide = 0;
     for (unsigned char b : q.text) {
@@ -444,6 +444,7 @@ FesInstance::FesInstance(const AssetIndex& assets, VarStore& globals, std::strin
       parts_(read_->parts), frames_(read_->frames), hitMasks_(read_->hitMasks), serial_(++gScripts) {
     for (const auto& st : script_.code) {
         wipes_ = wipes_ || beginsWipe(st);
+        if (st.tokens.size() >= 2 && st.tokens[0] == "wait") waitsFor_.insert(st.tokens[1].substr(0, st.tokens[1].find('[')));
         // First two words: object (maybe indexed) and method.
         const std::string& t = st.text;
         size_t a = t.find(' ');
@@ -518,21 +519,21 @@ void FesInstance::unhandled(const std::string& what) {
     if (unhandled_[what]++ == 0 && log) log("fes " + name_ + ": unhandled " + what);
 }
 
-std::string FesInstance::startFace() const {
+std::string FesInstance::startFace(bool looking) const {
     // The config's font when the player chose another than the startup face; empty (the game's
     // font) otherwise.
     if (!host_) return {};
-    std::string face = host_->configFont();
+    std::string face = looking ? host_->configFontNow() : host_->configFont();
     return face == host_->defaultFont() ? std::string() : face;
 }
 
-std::string FesInstance::fontOf(const Object& o) const {
+std::string FesInstance::fontOf(const Object& o, bool looking) const {
     // A string starts with the config's face (Nekopara cs2.exe 0x74f2f0, `reset` 0x74f4e0; Cyanotype
     // 0x658620) and keeps following it: a setconf has the next frame send every task message 0x13
     // (0x5dc080), and strings still flagged (+0x518) take the face again (0x74f690). A script's
     // `font` / `fontind` sets its own and ends that (0x74e860). The weight and the edge follow the
     // config the same way (Game::textWeight) until `layout weight` / `layout shadow` (styleOf).
-    return o.fontFollows ? startFace() : o.fontName;
+    return o.fontFollows ? startFace(looking) : o.fontName;
 }
 
 std::string FesInstance::str(const std::string& token) const {
@@ -895,6 +896,17 @@ bool FesInstance::beginsWipe(const FesScript::Statement& st) {
 bool FesInstance::mayWipeNext() const {
     if (child_ && child_->mayWipeNext()) return true;
     return !exited_ && wipes_ && !waitsForStory();
+}
+
+bool FesInstance::actsOnSoundEnd() const {
+    if (exited_) return false;
+    if (child_ && child_->actsOnSoundEnd()) return true;
+    return std::any_of(objects_.begin(), objects_.end(), [&](const Object& o) {
+        // (As tick asks for them.)
+        const bool table = o.type == "SNDTABLE" && o.playing && !o.repeat;
+        if (!o.soundOn && !table) return false;
+        return hasLabel(o.base + ".STOP") || hasLabel(o.name + ".STOP") || (o.soundOn && waitsFor_.count(o.base));
+    });
 }
 
 bool FesInstance::waitsForStory() const {
@@ -3493,7 +3505,7 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
         q.align = align;
         q.lineHeight = pitch;
         if (textObj) {
-            q.font = fontOf(*textObj);
+            q.font = fontOf(*textObj, unseen && (look == Look::Next || alpha <= 0));
             q.proportional = textObj->ownWidths();
             styleOf(*textObj, q);
         }
@@ -3558,7 +3570,7 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
         const bool on;
         int32_t container = -1;
         size_t from = 0;
-        void mark(int32_t object, bool cut) {
+        void mark(int32_t object, uint8_t cut) {
             if (!on) return;
             for (int32_t n = 0; from < out.size(); ++from, ++n) out[from].piece = {script, container, object, n, cut};
         }
@@ -3568,7 +3580,7 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
         tag(c->pri);
         marks.container = place(c), marks.from = out.size();
         // (Next: what is attached to something that jumps does too. Through a scene's plane it is taken to.)
-        bool cut = look == Look::Next && (cutsAnywhere(*c, frame - 1) || (!c->disp && shownInScene(*c, frame)));
+        uint8_t cut = look != Look::Next ? 0 : !c->disp && shownInScene(*c, frame) ? FesQuad::Piece::kPlace | FesQuad::Piece::kOpacity : cutsAnywhere(*c, frame - 1);
         // A container with a VIEWPORT shows only inside that object's rectangle (Happiness 2's
         // phone: the messages in the screen of the phone). Fitted: the rectangle taken on the screen.
         const size_t first = out.size();
@@ -3620,7 +3632,7 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
                         auto it = byName_.find(c->viewport);
                         return it == byName_.end() ? nullptr : &objects_[it->second];
                     }(), frame};
-        if (look == Look::Next && clipAfter.vp) cut = cut || cutsAnywhere(*clipAfter.vp, frame - 1);
+        if (look == Look::Next && clipAfter.vp) cut |= cutsAnywhere(*clipAfter.vp, frame - 1) & FesQuad::Piece::kPlace;
         if (c->type == "SCROLL") {
             if (c->disp) knob(c, Affine{}, 1.0f);
             marks.mark(marks.container, cut);
@@ -3664,7 +3676,7 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
                 const FrameInfo* mf = frameInfo(mfile, mo.frame());
                 if (!mf || mf->w <= 0 || mf->h <= 0) continue;
                 const Affine mt = world * transform(mo, frame);
-                if (look == Look::Next) cut = cut || cuts(mo, frame - 1);
+                if (look == Look::Next) cut |= cuts(mo, frame - 1) & FesQuad::Piece::kPlace;
                 float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
                 const float xs[4] = {0, 1, 1, 0}, ys[4] = {0, 0, 1, 1};
                 for (int k = 0; k < 4; ++k) {
@@ -3683,7 +3695,7 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
         }
         textObj = c;
         if (drawStrings_ && c->type == "STRING" && !c->text.empty() && !hostStrings_.count(c->name)) {
-            FesQuad q = stringBox(*c, frame);
+            FesQuad q = stringBox(*c, frame, unseen && (look == Look::Next || calpha <= 0));
             if (q.x[1] > q.x[0] && q.y[2] > q.y[1]) {
                 for (int k = 0; k < 4; ++k) {
                     const float lx = q.x[k], ly = q.y[k];
@@ -3802,9 +3814,9 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
             struct MarkItem {
                 Marks& marks;
                 int32_t object;
-                bool cut;
+                uint8_t cut;
                 ~MarkItem() { marks.mark(object, cut); }
-            } markItem{marks, place(img), cut || (look == Look::Next && cuts(*img, frame - 1))};
+            } markItem{marks, place(img), static_cast<uint8_t>(look == Look::Next ? cut | cuts(*img, frame - 1) : 0)};
             if (img->type == "IMGWND" && img->width > 0 && img->height > 0) {
                 imgwnd(img, world, calpha);
                 continue;
@@ -3923,7 +3935,7 @@ std::vector<FesQuad> FesInstance::list(uint64_t frame, Look look) const {
             q.clipX = wipe_.x0, q.clipY = wipe_.y0;
             q.clipW = wipe_.x1 - wipe_.x0, q.clipH = wipe_.y1 - wipe_.y0;
         }
-        q.piece = {serial_, -1, -1, 0, false};
+        q.piece = {serial_, -1, -1, 0, 0};
         out.push_back(std::move(q));
     }
     return out;

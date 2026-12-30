@@ -2754,7 +2754,7 @@ void Game::syncWindowEvents() {
 }
 
 void Game::tick() {
-    dropMenusAhead();
+    menusAhead_.reset(), menusBefore_.reset();
     // The glossary's handle is the engine's: restored variables (global data, a save) never take
     // it away.
     if (dictionaryVar_ >= 0 && dictionary_.loaded() && vars_.get(dictionaryVar_) != 1) vars_.set(dictionaryVar_, 1);

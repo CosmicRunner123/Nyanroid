@@ -87,13 +87,19 @@ public:
 
     // Smooth motion for what the scripts show (fes_ahead.hpp): their ways from this frame to the next, foreseen by
     // copies that run the next update in the scripts' order, on a copy of the variables. The game stays as it is.
-    // Once a frame; again after dropMenusAhead, which anything done to a script between two frames asks for.
+    // Once a frame; again after dropMenusAhead, which anything done to a script between two frames asks for. What was on
+    // its way then and has not been touched goes on, even where its next update can no longer be told.
     struct MenuView {
         bool windowShown = true;     // the message window's scripts are drawn
         bool windowHidden = false;   // the player has hidden the window (it takes no input)
         bool linesRun = false;       // the next step goes on with the story (auto)
         bool textWipeEnds = false;   // the message's wipe may be through by the next step
-        bool inputWaits = false;     // a press held back goes in with the next step
+        // Buttons held back, and moves behind them, that go in at the end of the next step (game coordinates).
+        struct Press {
+            bool move, right, down;
+            float x, y;
+        };
+        std::vector<Press> presses;
     };
     const MenusAhead& foreseeMenus(const MenuView& view);
     void dropMenusAhead();
@@ -154,6 +160,7 @@ public:
     void addFont(const std::string& file) override { addFontFile(file); }
     std::string defaultFont() override { return defaultFontFace(); }
     std::string configFont() override { return static_cast<const Game*>(this)->configFont(); }
+    std::string configFontNow() override { return configFontSet_ ? configFont_ : defaultFontFace(); }
     void setConfigFont(const std::string& face) override;
     std::optional<int32_t> textLineCount(const FesQuad& q) override {
         return textLines_ ? textLines_(q) : std::nullopt;
@@ -703,7 +710,7 @@ private:
     void loadDictionary();
     void resetVars();
     uint64_t lastGlobalCheck_ = 0;
-    std::unique_ptr<MenusAhead> menusAhead_;
+    std::unique_ptr<MenusAhead> menusAhead_, menusBefore_;  // (before: as it was when last dropped)
 
     // startup.xml <VOICE>: sound channels with their file prefix, group and archive.
     std::vector<VoiceEntry> voices_;
