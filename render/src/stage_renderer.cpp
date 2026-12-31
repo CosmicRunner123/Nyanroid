@@ -1908,6 +1908,7 @@ GLuint StageRenderer::poseTexture(EmoteEntry& e, const cs2::EmotePlayer& player,
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
     begin(static_cast<int>(prevW), static_cast<int>(prevH));
+    if (blendMode_) setBlendMode(blendMode_);  // (begin() leaves the normal one: the plane this is made for may have its own)
     if (scissor) glEnable(GL_SCISSOR_TEST);
     if (stencil) glEnable(GL_STENCIL_TEST);
     tone_ = tone;
@@ -2073,6 +2074,7 @@ const StageRenderer::Texture* StageRenderer::partsTexture(const std::vector<std:
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
     glViewport(vp[0], vp[1], vp[2], vp[3]);
     begin(static_cast<int>(prevW), static_cast<int>(prevH));
+    if (blendMode_) setBlendMode(blendMode_);  // (begin() leaves the normal one: the plane this is made for may have its own)
     if (scissor) glEnable(GL_SCISSOR_TEST);
     if (stencil) glEnable(GL_STENCIL_TEST);
 

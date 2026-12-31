@@ -2393,6 +2393,53 @@ void testTransitionPictures(const nyan::Bytes& font) {
             CHECK_EQ(off, 0);
         }
     }
+    // A picture of two parts is put together where it is first drawn, in the middle of its plane: with the plane's own
+    // blend (added to the grey below) the first time as after.
+    for (const bool savings : {true, false}) {
+        StageRenderer r(assets, font, o);
+        r.setSavings(savings);
+        StageRendererTest::patterns(r, turn);
+        Stage s;
+        s.planes[1] = plane(0xFF606060u, 0, kW);
+        s.planes[2].blendMode = 1;
+        StageImage img;
+        img.parts = {"@p1", "@p2"};
+        img.plane = 2, img.x = Tween::constant(20), img.y = Tween::constant(20), img.alpha = Tween::constant(128);
+        s.layer(Layer::Cg)[0] = img;
+        s.transition.id = 1;
+        const nyan::Bytes first = shown(r, s, 1);
+        shown(r, Stage{}, 2);
+        CHECK(shown(r, s, 3) == first);
+    }
+    // The old screen stays up for `delay` frames; `rwmos` takes the new screen's pictures from its second frame, over a
+    // scene that moves on, whatever is drawn: pictures between frames only, or none before the middle.
+    {
+        Stage s;
+        s.planes[1] = plane(0xFFFF0000u, 0, 100);
+        s.transition.id = 1;
+        const Stage before = s;
+        s.planes[1] = plane(0xFF00FF00u, 0, 100);
+        s.planes[2] = plane(0xFF0000FFu, 100, 40);
+        s.planes[2].x = Tween{100, 160, 2, 30};
+        Transition& t = s.transition;
+        t.id = t.pictured = 2, t.kind = Transition::Kind::Mosaic, t.render = true, t.start = 2, t.frames = 18, t.delay = 3, t.mosaic = 24;
+        std::vector<nyan::Bytes> want;
+        StageRenderer every(assets, font, o);
+        const nyan::Bytes old = shown(every, before, 1);
+        for (uint64_t f = 2; f < 26; ++f) want.push_back(shown(every, s, f));
+        for (uint64_t f = 2; f <= 5; ++f) CHECK(want[f - 2] == old);
+        CHECK(want[4 + 5] != old);
+        for (uint64_t first : {2, 3, 8, 14}) {
+            StageRenderer r(assets, font, o);
+            shown(r, before, 1);
+            int wrong = 0;
+            for (uint64_t f = first; f < 26; ++f) {
+                r.render(s, Moment{f, 0.5f}, kW, kH, fbo);
+                if (f > first) wrong += shown(r, s, f) != want[f - 2];
+            }
+            CHECK_EQ(wrong, 0);
+        }
+    }
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &tex);
 }
