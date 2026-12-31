@@ -85,6 +85,14 @@ private:
     std::vector<HgFrame> frames_;
 };
 
+// The order of the colours in a game's JPEG pictures. Many engines exchange red and blue after
+// the JPEG decoder (Witch's Garden's cs2.exe of 2012, 0x5b534b), so their files are ordinary JPEGs;
+// others copy the decoder's bytes as they are (Nekopara's 0x6a1330), so theirs hold blue
+// first. `exe` is the engine's program: true if it has the exchange.
+bool exchangesJpegColours(ByteSpan exe);
+// For every picture decoded from now on; blue first until it is called.
+void setJpegRedFirst(bool redFirst);
+
 // Core of the standard HG encoding: zero-run expansion + weighted-table/delta
 // reconstruction. Returns BGR(A) rows, bottom-up, each padded to a 4-byte stride.
 Bytes hgProcessImage(ByteSpan rleData, ByteSpan rleCmd, uint32_t width, uint32_t height, uint32_t depthBytes);

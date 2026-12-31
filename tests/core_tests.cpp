@@ -9768,7 +9768,24 @@ void testEmoteJumps() {
     CHECK_EQ((!p.ahead(5)), true);
 }
 
+// CatSystem2: the exchange of red and blue after the JPEG decoder, in the two forms that the engines have.
+void testJpegColourOrder() {
+    nyan::Bytes exe(4096, 0x90);
+    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), false);
+    const uint8_t loop[] = {0x8a, 0x54, 0x30, 0x02, 0x30, 0x14, 0x30, 0x8a, 0x0c, 0x30, 0x30,
+                            0x4c, 0x30, 0x02, 0x8a, 0x4c, 0x30, 0x02, 0x30, 0x0c, 0x30};
+    std::copy(std::begin(loop), std::end(loop), exe.begin() + 1000);
+    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), true);
+    exe.resize(1000 + sizeof loop - 1);  // cut short
+    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), false);
+    const uint8_t wide[] = {0x0f, 0xb6, 0x4c, 0x17, 0x02, 0x0f, 0xb6, 0x04, 0x3a, 0x33, 0xc1, 0x88, 0x04,
+                            0x3a, 0x0f, 0xb6, 0xc0, 0x33, 0xc1, 0x30, 0x04, 0x3a, 0x88, 0x44, 0x17, 0x02};
+    std::copy(std::begin(wide), std::end(wide), exe.begin() + 100);
+    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), true);
+}
+
 int main() {
+    testJpegColourOrder();
     testAnm();
     testFontStyle();
     testCff2Font();

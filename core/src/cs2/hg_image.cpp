@@ -1,10 +1,12 @@
 #include "nyan/cs2/hg_image.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -377,6 +379,26 @@ void HgImage::parseHg2(HgImage& img, Reader& r, uint32_t type) {
     }
 }
 
+namespace {
+std::atomic<bool> jpegRedFirst{false};
+}
+
+void setJpegRedFirst(bool redFirst) { jpegRedFirst = redFirst; }
+
+bool exchangesJpegColours(ByteSpan exe) {
+    // for (i = 0; i < bytes; i += 3): row[i] and row[i + 2] exchanged with three xor. The two
+    // compilers' forms of it: Witch's Garden (2012, 0x5b534b) and Harukaze Sensation (0x561a62).
+    static constexpr uint8_t byteRegisters[] = {0x8a, 0x54, 0x30, 0x02, 0x30, 0x14, 0x30, 0x8a, 0x0c, 0x30, 0x30,
+                                                0x4c, 0x30, 0x02, 0x8a, 0x4c, 0x30, 0x02, 0x30, 0x0c, 0x30};
+    static constexpr uint8_t wideRegisters[] = {0x0f, 0xb6, 0x4c, 0x17, 0x02, 0x0f, 0xb6, 0x04, 0x3a,
+                                                0x33, 0xc1, 0x88, 0x04, 0x3a, 0x0f, 0xb6, 0xc0, 0x33,
+                                                0xc1, 0x30, 0x04, 0x3a, 0x88, 0x44, 0x17, 0x02};
+    const auto has = [&](std::span<const uint8_t> loop) {
+        return std::search(exe.begin(), exe.end(), loop.begin(), loop.end()) != exe.end();
+    };
+    return has(byteRegisters) || has(wideRegisters);
+}
+
 RgbaImage HgImage::decode(size_t frameIndex) const {
     if (frameIndex >= frames_.size()) fail("HG frame index out of range");
     const HgFrame& f = frames_[frameIndex];
@@ -433,8 +455,10 @@ RgbaImage HgImage::decode(size_t frameIndex) const {
         // The engine copies its JPEG decoder's bytes straight into its BGRA image (cs2.exe
         // 0x6a1330), so the files hold blue first: as plain RGB the channels come out swapped
         // (one of Nekopara's animated event pictures against its still, the same picture in its
-        // ordinary frame: red and blue swapped).
-        if (ok) {
+        // ordinary frame: red and blue swapped). Older engines: see exchangesJpegColours.
+        if (ok && jpegRedFirst) {
+            std::memcpy(out.pixels.data(), px, out.pixels.size());
+        } else if (ok) {
             for (size_t i = 0; i < out.pixels.size(); i += 4) {
                 out.pixels[i] = px[i + 2];
                 out.pixels[i + 1] = px[i + 1];
