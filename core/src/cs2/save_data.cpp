@@ -9,7 +9,7 @@ namespace {
 
 constexpr uint32_t kSaveMagic = 0x5653594E;    // "NYSV"
 constexpr uint32_t kGlobalMagic = 0x4C47594E;  // "NYGL"
-constexpr uint32_t kVersion = 43;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
+constexpr uint32_t kVersion = 44;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
                                    // 6: plane shapes, image blur;
                                    // 7: motion keyframes (quake/spline);
                                    // 8: delay, plane vram/bmode/raster/afterimages;
@@ -51,6 +51,7 @@ constexpr uint32_t kVersion = 43;  // 2: read-message flags; 3: looping SE; 4: p
                                    // 41: afterimages' dz
                                    // 42: the older sscripts' SE / voice records still named
                                    // 43: the window's first style "default" (before: the old built-in name)
+                                   // 44: planes' z
 
 class Writer {
 public:
@@ -223,6 +224,7 @@ public:
             u8(v.timed ? 1 : 0);
         }
         f32(p.after.dz);
+        tween(p.z);
     }
     void text(const MessageText& t) {
         u32(static_cast<uint32_t>(t.spans.size()));
@@ -606,6 +608,7 @@ public:
             }
         }
         if (version_ >= 41) p.after.dz = f32();
+        if (version_ >= 44) p.z = tween();
         return p;
     }
     MessageText text() {

@@ -3509,6 +3509,7 @@ void testSaveRoundTrip() {
     Plane pl;
     pl.valueMotions[0] = {true, 1, 1030, true};   // an m2move, 20 frames to go
     pl.valueMotions[1] = {true, 0, 1010, false};  // a `blend` given on the save frame
+    pl.z = {-3, 40, 1000, 30};
     s.resume.shown.planes[2] = pl;
     s.resume.shown.window.text.spans.push_back({"line", TextSize::Large, 0xFF00FF00, 12, 0, 1});
     s.resume.shown.choices.push_back({"next", "Go"});
@@ -3549,6 +3550,9 @@ void testSaveRoundTrip() {
     CHECK_EQ(dp.valueMotions[1].running(10), true);  // still to be applied, as on the save frame
     CHECK_EQ(dp.valueMotions[1].running(11), false);
     CHECK_EQ(dp.valueMotions[2].set, false);
+    CHECK_EQ(dp.z.from, -3);
+    CHECK_EQ(dp.z.to, 40);
+    CHECK_EQ(dp.z.frames, uint32_t{30});
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).text, std::string("line"));
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).size, TextSize::Large);
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).px, int16_t{12});
@@ -3596,7 +3600,7 @@ void testSaveRoundTrip() {
         };
         cut(le(bits(7.625f), 4), 2);                // group, marked
         cut(le(bits(12.375f), 4), 3);               // position, opacity and scale groups
-        cut(le(0x0123456789abcdefull, 8), 7 * 11 + 4);  // 7 x (set, group, until, timed); the afterimage's dz (41)
+        cut(le(0x0123456789abcdefull, 8), 7 * 11 + 4 + 21);  // 7 x (set, group, until, timed); the afterimage's dz (41), the plane's z (44)
         cut(le(0x1122334455667788ull, 8), 16);      // the counts of `fesds` slot records, loop positions and delays (0; 40),
                                                     // once-played sounds (42)
         b[4] = 38;  // the version word's low byte (a later version's own fields must be cut too)

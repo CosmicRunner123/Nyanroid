@@ -773,6 +773,10 @@ private:
     // `layer * 1000 + slot`, planes `-1 - plane`.
     std::map<std::pair<int32_t, int32_t>, float> priors_;
     uint64_t priorsFrame_ = UINT64_MAX;
+    Motion loopMove(int32_t object, const Tween& x, const Tween& y, const std::vector<Motion>& motions,
+                    const std::vector<std::string>& args, uint64_t at);
+    Motion swingScale(const std::vector<std::string>& args, uint64_t at, bool sine, float liveX, float liveY, float sizeX,
+                      float sizeY, int32_t unitX, int32_t unitY);
     void notePrior(int32_t object, int32_t field, float replaced);
     void loadPosition(Layer layer, int32_t index, StageImage& img, const std::vector<std::string>& args, size_t at);
     float prior(int32_t object, int32_t field, float current) const;

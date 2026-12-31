@@ -117,6 +117,12 @@ std::pair<int32_t, int32_t> arcEnd(const Motion& m) {
             static_cast<int32_t>(std::lround(-m.a[3] * (std::sin(a1) - std::sin(a0))))};
 }
 
+// The same for a plane's depth, the arc's sixth number (motArc rounds it too).
+int32_t arcEndZ(const Motion& m) {
+    constexpr double kRad = 3.14159265358979323846 / 180.0;
+    return static_cast<int32_t>(std::lround(m.a[4] * (std::cos(m.a[1] * kRad) - std::cos(m.a[0] * kRad))));
+}
+
 // A one-shot `arc` on an image or a plane moves the object's position to where the arc ends, at its
 // end (arcEnd: motArc leaves the moved position), so once over it adds nothing: the engine's
 // finished motion is gone (sscript's per-frame step clears an object's motions once none runs,
@@ -188,6 +194,43 @@ uint8_t moveEase(const std::string& w) {
         if (n >= '1' && n <= '3') return static_cast<uint8_t>(n - '0');
     }
     return 0;
+}
+
+// `stop` ends an mcfade where it is: the opacity it last set stays; an mccfade's colour too (it
+// writes the object's colour, which stays as it was last written).
+void holdMotionAlpha(Tween& alpha, const std::vector<Motion>& motions, uint64_t now, uint32_t* color = nullptr,
+                     bool* visible = nullptr) {
+    const MotionState s = evaluate(motions, now);
+    if (s.setAlpha >= 0) alpha = Tween::constant(s.setAlpha);
+    if (color && s.hasColor) *color = s.color | 0xFF000000u;
+    if (visible && s.setVisible >= 0) *visible = s.setVisible != 0;  // mcdisp's flag stays as last set
+}
+
+// `stop` (sscript 0x038e20 -> native 314 -> cs2.exe 0x789860): every motion of the object gets its
+// stop flag (0x78a5b0: the motion's +0xa0, mot.int's m[0x80000098]) and ends at its next update,
+// its delay skipped (0x78a4d0). The one-shot motions take their end values (motMove, motFade, ...:
+// "time >= frames or stopped" adds the whole change), mcMove one cycle on (it adds its whole move),
+// the other loops nothing (mcShake, mcArc, mcRot, ...: back to where they started), and mcFade's
+// opacity stays (it sets it; holdMotionAlpha). Classic moves and fades are tweens here.
+void finishTween(Tween& t, uint64_t now) {
+    if (!t.done(now)) t = Tween::constant(t.value(t.start + t.frames));
+}
+
+template <class T>
+void stopMotions(T& o, uint64_t now) {
+    if constexpr (std::is_same_v<T, Plane>) holdMotionAlpha(o.alpha, o.motions, now, &o.color, &o.visible);
+    else holdMotionAlpha(o.alpha, o.motions, now, nullptr, &o.visible);
+    for (const auto& m : o.motions) {
+        if (m.kind == Motion::Kind::Move && m.loop) {
+            o.x = Tween::constant(static_cast<int32_t>(std::lround(m.a[2])));
+            o.y = Tween::constant(static_cast<int32_t>(std::lround(m.a[3])));
+        }
+    }
+    for (Tween* t : {&o.x, &o.y, &o.alpha}) finishTween(*t, now);
+    if constexpr (std::is_same_v<T, Plane>) finishTween(o.z, now);
+    bakeSplines(o.motions, o.x, o.y, now, true, [](const Motion&) { return true; });
+    o.motions.clear();
+    o.delay = 0;
 }
 
 }  // namespace
@@ -4048,42 +4091,6 @@ Motion ScenePlayer::mcDisp(const std::vector<std::string>& args, uint64_t at) {
 
 namespace {
 
-// `stop` ends an mcfade where it is: the opacity it last set stays; an mccfade's colour too (it
-// writes the object's colour, which stays as it was last written).
-void holdMotionAlpha(Tween& alpha, const std::vector<Motion>& motions, uint64_t now, uint32_t* color = nullptr,
-                     bool* visible = nullptr) {
-    const MotionState s = evaluate(motions, now);
-    if (s.setAlpha >= 0) alpha = Tween::constant(s.setAlpha);
-    if (color && s.hasColor) *color = s.color | 0xFF000000u;
-    if (visible && s.setVisible >= 0) *visible = s.setVisible != 0;  // mcdisp's flag stays as last set
-}
-
-// `stop` (sscript 0x038e20 -> native 314 -> cs2.exe 0x789860): every motion of the object gets its
-// stop flag (0x78a5b0: the motion's +0xa0, mot.int's m[0x80000098]) and ends at its next update,
-// its delay skipped (0x78a4d0). The one-shot motions take their end values (motMove, motFade, ...:
-// "time >= frames or stopped" adds the whole change), mcMove one cycle on (it adds its whole move),
-// the other loops nothing (mcShake, mcArc, mcRot, ...: back to where they started), and mcFade's
-// opacity stays (it sets it; holdMotionAlpha). Classic moves and fades are tweens here.
-void finishTween(Tween& t, uint64_t now) {
-    if (!t.done(now)) t = Tween::constant(t.value(t.start + t.frames));
-}
-
-template <class T>
-void stopMotions(T& o, uint64_t now) {
-    if constexpr (std::is_same_v<T, Plane>) holdMotionAlpha(o.alpha, o.motions, now, &o.color, &o.visible);
-    else holdMotionAlpha(o.alpha, o.motions, now, nullptr, &o.visible);
-    for (const auto& m : o.motions) {
-        if (m.kind == Motion::Kind::Move && m.loop) {
-            o.x = Tween::constant(static_cast<int32_t>(std::lround(m.a[2])));
-            o.y = Tween::constant(static_cast<int32_t>(std::lround(m.a[3])));
-        }
-    }
-    for (Tween* t : {&o.x, &o.y, &o.alpha}) finishTween(*t, now);
-    bakeSplines(o.motions, o.x, o.y, now, true, [](const Motion&) { return true; });
-    o.motions.clear();
-    o.delay = 0;
-}
-
 // A load stops the object's group 1 motions, as `stop` does, and leaves group 0 running. sscript
 // (Yukikoi 0x01baff; every game's the same, Fruit 0x015fdb / 0x017513) calls native 313 with 1 on
 // the object's motion controller (record +108) before it reads the load's arguments: for an image
@@ -4433,6 +4440,8 @@ void ScenePlayer::relativeMove(int32_t object, Tween& x, Tween& y, std::vector<M
         return static_cast<int32_t>(std::lround(static_cast<float>(argNum(args, i, icur, icur)) - cur));
     };
     int32_t dx = change(4, cx, ix), dy = change(5, cy, iy);
+    notePrior(object, 0, cx);  // a second one in this frame counts from there too
+    notePrior(object, 1, cy);
     bool running = !x.done(at) || !y.done(at) ||
                    std::any_of(motions.begin(), motions.end(), [&](const Motion& m) { return m.kind == Motion::Kind::AddPos && m.active(at); });
     std::erase_if(motions, [&](const Motion& m) { return m.kind == Motion::Kind::AddPos && !m.active(at); });
@@ -4455,6 +4464,52 @@ void ScenePlayer::relativeMove(int32_t object, Tween& x, Tween& y, std::vector<M
     }
 }
 
+Motion ScenePlayer::loopMove(int32_t object, const Tween& x, const Tween& y, const std::vector<Motion>& motions,
+                             const std::vector<std::string>& args, uint64_t at) {
+    // `mcmove [frames] [x] [y]` (30 frames; Cyanotype 0x038958, Nekopara 0x036952, Fruit 0x02a011): each cycle
+    // goes the way from where the last update left the object (0x09ba14) to the target, a coordinate left out
+    // none of it, added to the position the lines of this frame gave it since. So copies loaded together and
+    // moved apart with `move 0 ...` scroll in step and tile.
+    Motion m;
+    m.kind = Motion::Kind::Move;
+    m.loop = true;
+    m.start = at;
+    m.period = static_cast<uint32_t>(std::max(1, args.size() > 3 ? argNum(args, 3, 0) : 30));
+    const Tween* now[2] = {&x, &y};
+    for (int axis = 0; axis < 2; ++axis) {
+        const auto k = static_cast<size_t>(axis);
+        const float live = prior(object, axis, static_cast<float>(now[k]->value(frame_)) + addedValue(motions, Motion::Kind::AddPos, axis, frame_));
+        const auto rounded = static_cast<int32_t>(std::lround(live));
+        const float way = args.size() > 4 + k ? static_cast<float>(argNum(args, 4 + k, 0, rounded)) - live : 0.0f;
+        m.a[k] = static_cast<float>(now[k]->value(at));
+        m.a[k + 2] = m.a[k] + way;
+    }
+    return m;
+}
+
+Motion ScenePlayer::swingScale(const std::vector<std::string>& args, uint64_t at, bool sine, float liveX, float liveY,
+                               float sizeX, float sizeY, int32_t unitX, int32_t unitY) {
+    // `mcscalecos <cycleX> <cycleY> <cycleZ> <fromX> <fromY> <fromZ> <toX> <toY> <toZ>` (Cyanotype 0x0343dd,
+    // `mcscalesin` 0x0359d4; Nekopara 0x03240f, Fruit 0x025b64): each size against the object's own (as `mscale`'s; 100%
+    // if left out) less the scale it has, which the routine adds (Motion::Kind::SwingScale).
+    Motion m;
+    m.kind = Motion::Kind::SwingScale;
+    m.loop = true;
+    m.start = at;
+    m.period = static_cast<uint32_t>(std::max(0, argNum(args, 3, 0)));
+    auto target = [&](size_t i, float size, int32_t unit, float live) {
+        if (i >= args.size() || !isNumberLike(args[i])) return 1.0f - live;
+        return scaleArg(args[i], unit, size, static_cast<int32_t>(std::lround(live * size))) - live;
+    };
+    m.a[0] = target(6, sizeX, unitX, liveX);
+    m.a[1] = target(7, sizeY, unitY, liveY);
+    m.a[2] = target(9, sizeX, unitX, liveX);
+    m.a[3] = target(10, sizeY, unitY, liveY);
+    m.a[4] = static_cast<float>(std::max(0, argNum(args, 4, 0)));
+    m.a[5] = sine ? 1.0f : 0.0f;
+    return m;
+}
+
 void ScenePlayer::cameraCommand(const std::vector<std::string>& args) {
     // `cam [0] ...` (Happiness 2 sscript keyword 21 -> 0x0714d6): the image command (0x01b28f) on
     // slot 79, the one slot of its group: the plane subcommands on the camera (kCameraPlane). Bare
@@ -4466,9 +4521,7 @@ void ScenePlayer::cameraCommand(const std::vector<std::string>& args) {
     }
     if (args[1] == "stop") {
         if (auto it = pending_.planes.find(kCameraPlane); it != pending_.planes.end()) {
-            holdMotionAlpha(it->second.alpha, it->second.motions, frame_, &it->second.color);
-            it->second.motions.clear();
-            it->second.delay = 0;
+            stopMotions(it->second, frame_);
         }
         return;
     }
@@ -4514,10 +4567,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
     }
     if (args[1] == "stop") {
         for (auto& [i, p] : pending_.planes) {
-            if (i == kCameraPlane) continue;
-            holdMotionAlpha(p.alpha, p.motions, frame_, &p.color);
-            p.motions.clear();
-            p.delay = 0;
+            if (i != kCameraPlane) stopMotions(p, frame_);  // as `pl <n> stop` (Cyanotype 0x03ae26)
         }
         return;
     }
@@ -4665,9 +4715,11 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         // sscript's `blur` (0x045670) sets the blur of image slots only: for a plane (slot 27 on)
         // it returns 0 at once, and the scene loop drops the result (0x014096). Nothing happens.
     } else if (what == "fade" || what == "fade2") {
+        // `fade [frames] [from] [to]`: 30, 0 and 0 without them (every sscript, planes and images alike: Cyanotype
+        // 0x026090, Nekopara 0x0247e8, Fruit 0x01e007).
         int32_t cur = p.alpha.value(at);
-        p.alpha = {std::clamp(argNum(args, 4, cur, cur), 0, 255), std::clamp(argNum(args, 5, 255, cur), 0, 255),
-                   at, static_cast<uint32_t>(std::max(0, argNum(args, 3, 0))), static_cast<uint8_t>(what == "fade2" ? 4 : 0)};
+        p.alpha = {std::clamp(argNum(args, 4, 0, cur), 0, 255), std::clamp(argNum(args, 5, 0, cur), 0, 255), at,
+                   static_cast<uint32_t>(std::max(0, args.size() > 3 ? argNum(args, 3, 0) : 30)), static_cast<uint8_t>(what == "fade2" ? 4 : 0)};
     } else if (what == "disp") {
         // `disp <n>`; a bare `disp` puts back vram.xml's (sscript 0x0387cd: planes from their record
         // table at m[0x80003e94] +28, images 1).
@@ -4701,6 +4753,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         const int32_t dy = d != layout_.planes.end() ? d->second.posY : table ? 0 : layout_.planePosY;
         p.x = {cx, argNum(args, 3, dx, lastX), at, 0};
         p.y = {cy, argNum(args, 4, dy, lastY), at, 0};
+        p.z = {p.z.value(at), 0, at, 0};  // pPos sets it as well (the scripts write no z here)
     } else if (what == "base") {
         p.depth = std::numeric_limits<float>::quiet_NaN();  // `base` puts z back at the default depth
         p.baseX = argNum(args, 3, p.baseX, p.baseX);
@@ -4754,10 +4807,12 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         m.a[1] = static_cast<float>(argNum(args, 5, 0));  // end angle 0 if left out (sscript 0x0253c7)
         m.a[2] = static_cast<float>(argNum(args, 6, 0));
         m.a[3] = static_cast<float>(argNum(args, 7, 0));
+        m.a[4] = static_cast<float>(argNum(args, 8, 0));  // the depth's radius (0x025b23; Fruit 0x01da9a, Nekopara 0x02427b)
         p.motions.push_back(m);
         if (!m.loop) {
             auto [ex, ey] = arcEnd(m);
             uint64_t end = m.start + m.period;
+            if (const int32_t ez = arcEndZ(m)) p.z = {p.z.value(end), p.z.value(end) + ez, end, 0};
             int32_t x = p.x.value(end), y = p.y.value(end);
             if (ex) p.x = {x, x + ex, end, 0};
             if (ey) p.y = {y, y + ey, end, 0};
@@ -4787,13 +4842,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         p.scaleX = sx;
         p.scaleY = sy;
     } else if (what == "mcmove") {
-        // Continuous: travel from the current position to the target every `period` frames.
-        Motion m = motion(Motion::Kind::Move, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        m.a[0] = static_cast<float>(p.x.value(at));
-        m.a[1] = static_cast<float>(p.y.value(at));
-        m.a[2] = static_cast<float>(argNum(args, 4, static_cast<int32_t>(m.a[0]), static_cast<int32_t>(m.a[0])));
-        m.a[3] = static_cast<float>(argNum(args, 5, static_cast<int32_t>(m.a[1]), static_cast<int32_t>(m.a[1])));
-        p.motions.push_back(m);
+        p.motions.push_back(loopMove(-1 - index, p.x, p.y, p.motions, args, at));
     } else if (what == "mcrot") {
         // `mcrot px py pz`: a turn every |p| frames about each axis.
         Motion m = motion(Motion::Kind::Rotate, true, 1);
@@ -4806,13 +4855,13 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Disp; });
         p.motions.push_back(m);
     } else if (what == "mcscalecos" || what == "mcscalesin") {
-        // `mcscalecos px py pz fromX fromY fromZ toX toY toZ`
-        Motion m = motion(Motion::Kind::ScaleCos, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        m.a[0] = percent(args.size() > 6 ? args[6] : "", 100);
-        m.a[1] = percent(args.size() > 7 ? args[7] : "", 100);
-        m.a[2] = percent(args.size() > 9 ? args[9] : "", 100);
-        m.a[3] = percent(args.size() > 10 ? args[10] : "", 100);
-        p.motions.push_back(m);
+        const int32_t obj = -1 - index;
+        const float w = static_cast<float>(p.width > 0 ? p.width : layout_.screenWidth);
+        const float h = static_cast<float>(p.height > 0 ? p.height : layout_.screenHeight);
+        p.motions.push_back(swingScale(args, at, what == "mcscalesin",
+                                       prior(obj, 2, p.scaleX + addedValue(p.motions, Motion::Kind::AddScale, 0, frame_)),
+                                       prior(obj, 3, p.scaleY + addedValue(p.motions, Motion::Kind::AddScale, 1, frame_)), w, h,
+                                       static_cast<int32_t>(std::lround(w)), static_cast<int32_t>(std::lround(h))));
     } else if ((what == "spline_s" || what == "m2spline_s" || what == "mcspline_s") && args.size() > 3) {
         std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
         p.motions.push_back(scaleSpline(args, 3, p.scaleX * 100, p.scaleY * 100, at, what == "mcspline_s"));
@@ -6377,8 +6426,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
     const std::string& a1 = args[1];
     if (a1 == "stop") {
         for (auto& [i, img] : slots) {
-            holdMotionAlpha(img.alpha, img.motions, frame_);
-            img.motions.clear();
+            stopMotions(img, frame_);  // as `cg <n> stop` (Cyanotype 0x03ae26)
         }
         return;
     }
@@ -6614,8 +6662,6 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         int32_t nx = argNum(args, 3, dx, lastX), ny = argNum(args, 4, dy, lastY);
         img->x = {cx, nx, at, 0};
         img->y = {cy, ny, at, 0};
-        img->loadX = nx;  // a placement, like loading: later `mcmove` targets count from here
-        img->loadY = ny;
         std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Move; });
     } else if (what == "base") {
         // `base <x> <y>`: anchor the image at this point of its canvas (pBase); `@` keeps a value.
@@ -6632,23 +6678,14 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Fade; });
         img->motions.push_back(mcFade(args, at, img->alpha.value(at)));
     } else if (what == "fade" || what == "fade2") {
-        uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 3, 0)));
+        // The defaults as a plane's: 30 frames, from 0, to 0.
+        uint32_t frames = static_cast<uint32_t>(std::max(0, args.size() > 3 ? argNum(args, 3, 0) : 30));
         int32_t cur = img->alpha.value(at);
         // fade2 (motFade2) goes to the target and back over the time.
-        img->alpha = {std::clamp(argNum(args, 4, cur, cur), 0, 255), std::clamp(argNum(args, 5, 255, cur), 0, 255),
+        img->alpha = {std::clamp(argNum(args, 4, 0, cur), 0, 255), std::clamp(argNum(args, 5, 0, cur), 0, 255),
                       at, frames, static_cast<uint8_t>(what == "fade2" ? 4 : 0)};
     } else if (what == "mcmove") {
-        // The target is where the image would go from where it was loaded; from where it is now it
-        // travels the same distance. Copies loaded together and then shifted with `move 0 ...` scroll
-        // in step and tile (Hatsumira's cloud layers: eg 3-5 at 0/-1280/-2560, all `mcmove ... 2560`).
-        Motion m = motion(Motion::Kind::Move, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        int32_t cx = img->x.value(at), cy = img->y.value(at);
-        int32_t lx = img->loadX == INT32_MIN ? cx : img->loadX, ly = img->loadY == INT32_MIN ? cy : img->loadY;
-        m.a[0] = static_cast<float>(cx);
-        m.a[1] = static_cast<float>(cy);
-        m.a[2] = static_cast<float>(cx + argNum(args, 4, lx, lx) - lx);
-        m.a[3] = static_cast<float>(cy + argNum(args, 5, ly, ly) - ly);
-        img->motions.push_back(m);
+        img->motions.push_back(loopMove(obj, img->x, img->y, img->motions, args, at));
     } else if (what == "vmove" || what == "m2vmove") {
         uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 3, 0)));
         int32_t cx = img->x.value(at), cy = img->y.value(at);
@@ -6748,12 +6785,11 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Disp; });
         img->motions.push_back(m);
     } else if (what == "mcscalecos" || what == "mcscalesin") {
-        Motion m = motion(Motion::Kind::ScaleCos, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        m.a[0] = percent(args.size() > 6 ? args[6] : "", 100);
-        m.a[1] = percent(args.size() > 7 ? args[7] : "", 100);
-        m.a[2] = percent(args.size() > 9 ? args[9] : "", 100);
-        m.a[3] = percent(args.size() > 10 ? args[10] : "", 100);
-        img->motions.push_back(m);
+        const int32_t unit = layer == Layer::Mpl ? 100 : 1;  // as `mscale`
+        const float live[2] = {
+            prior(obj, 2, img->scaleX.value(frame_) / 100.0f + addedValue(img->motions, Motion::Kind::AddScale, 0, frame_)),
+            prior(obj, 3, img->scaleY.value(frame_) / 100.0f + addedValue(img->motions, Motion::Kind::AddScale, 1, frame_))};
+        img->motions.push_back(swingScale(args, at, what == "mcscalesin", live[0], live[1], 100.0f, 100.0f, unit, unit));
     } else if ((what == "quake" || what == "mcquake" || what == "spline" || what == "mcspline" || what == "m2spline" ||
                 what == "m2quake") &&
                args.size() > 3 && args[3].find(',') != std::string::npos) {
@@ -7004,8 +7040,6 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
     // position and the motions running on it (fw 0 alone goes back to its default).
     if (layer == Layer::Fw && index == 0) img->x = Tween::constant(px), img->y = Tween::constant(py);
     loadPosition(layer, index, *img, args, a);
-    img->loadX = img->x.value(frame_);
-    img->loadY = img->y.value(frame_);
     // The numbers after the name (sscript's load, Fruit 0x016af1 / 0x016cff): `<x> <y> <plane>` with
     // three (z 0), `<x> <y> <z> <plane>` with four (Fruit's `cg 3 <name> x y 1 0` puts the character
     // on plane 0 although slot cg3 defaults to 3; Amakano's `bg 1 <name> -300 -200 6` on plane 6).
@@ -7067,7 +7101,6 @@ void ScenePlayer::cloneImage(Layer layer, int32_t index, StageImage& img, const 
     c.alpha = Tween::constant(c.alpha.done(frame_) ? c.alpha.value(frame_) : c.alpha.from);
     c.scaleX = Tween::constant(c.scaleX.value(frame_));
     c.scaleY = Tween::constant(c.scaleY.value(frame_));
-    c.loadX = c.x.value(frame_), c.loadY = c.y.value(frame_);
     c.motions = std::move(img.motions);
     c.posGroup = img.posGroup, c.alphaGroup = img.alphaGroup, c.scaleGroup = img.scaleGroup;
     c.depth = img.depth;

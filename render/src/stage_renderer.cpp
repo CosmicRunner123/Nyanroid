@@ -1300,11 +1300,12 @@ StageRenderer::PlaneXform StageRenderer::planeXform(const cs2::Stage& stage, int
     const float rx = p.rotX + ms.rotX, ry = p.rotY + ms.rotY, rz = p.rotation + ms.rotation;
     auto r = cs2::rotation2x2(rx, ry, rz);
     xf.m00 = r[0], xf.m01 = r[1], xf.m10 = r[2], xf.m11 = r[3];
-    if (rx != 0 || ry != 0 || ms.dz != 0) {
+    const float z = p.z.at(at) + ms.dz;
+    if (rx != 0 || ry != 0 || z != 0) {
         auto m = cs2::rotation3x3(rx, ry, rz);
         auto tiny = [](float v) { return std::fabs(v) < 1e-6f ? 0.0f : v; };  // half and whole turns
         xf.m02 = tiny(m[2]), xf.m12 = tiny(m[5]), xf.m20 = m[6], xf.m21 = m[7], xf.m22 = m[8];
-        xf.posZ = ms.dz;
+        xf.posZ = z;
         xf.perspective = xf.m02 != 0 || xf.m12 != 0 || xf.posZ != 0;
     }
     xf.scaleX = (ms.setScaleX >= 0 ? ms.setScaleX : p.scaleX + ms.addScaleX) * ms.scaleX;

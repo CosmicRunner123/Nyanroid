@@ -73,12 +73,12 @@ struct Tween {
 // A time-driven offset/scale/rotation animation (`arc`, `mcmove`, `mcarc`, `mcscalecos`, `mcrot`).
 // Values are evaluated at render time from the frame counter.
 struct Motion {
-    enum class Kind : uint8_t { None, Move, Arc, ScaleCos, Rotate, Shake, Settle, Path, Pendulum, ScaleSaw, Fade, AddPos, AddScale, CFade, Disp };
+    enum class Kind : uint8_t { None, Move, Arc, ScaleCos, Rotate, Shake, Settle, Path, Pendulum, ScaleSaw, Fade, AddPos, AddScale, CFade, Disp, SwingScale };
     Kind kind = Kind::None;
     bool loop = false;     // mc*: repeats every `period` frames until stopped
     uint64_t start = 0;
     uint32_t period = 1;
-    // Move: fromX, fromY, toX, toY.  Arc: angle0, angle1 (deg), radiusX, radiusY.
+    // Move: fromX, fromY, toX, toY.  Arc: angle0, angle1 (deg), radiusX, radiusY, radiusZ (a plane's depth).
     // ScaleCos: fromX%, fromY%, toX%, toY%.  Rotate: frames per turn about z, x, y (a[0], a[1],
     // a[2]; negative turns the other way, 0 not at all).
     // Shake: amplitudeX, amplitudeY, count (the wave's period 2 * frames / count), hold (a[3]: the
@@ -86,6 +86,9 @@ struct Motion {
     // Settle: an animated change already applied to the target: starting scale factors x, y and
     // rotation offsets (deg; a[2] z, a[3] x, a[4] y), easing to none over the period along the
     // curve a[5] (Tween::ease: 0 linear, 1-3 motAScale1-3).
+    // SwingScale (mcScaleCos / mcScaleSin): what it adds to the object's scale (1 = 100%): a[0], a[1] at one end of the
+    // swing, a[2], a[3] at the other; a[4] the y cycle's frames (`period` is x's); a[5] = 1: mcScaleSin, which starts
+    // halfway. (ScaleCos multiplies instead: only in saves made before it.)
     // Pendulum (motPend / mcPend): a[0] swing period in frames, a[1] z amplitude (deg); the angle is
     // sin(triangle(t) * pi/2) * amplitude. One-shot ones last `period` frames.
     // ScaleSaw (mcScale): fromX%, fromY%, toX%, toY%, from -> to over each cycle, then from again;
@@ -152,7 +155,7 @@ int32_t randomBetween(int32_t lo, int32_t hi);
 // Evaluated transform contributions of a set of motions at a given frame.
 struct MotionState {
     float dx = 0, dy = 0;          // added offset
-    float dz = 0;                  // added to a plane's position z (shake)
+    float dz = 0;                  // added to a plane's position z (shake, arc)
     bool hasPos = false;           // Move overrides position
     float x = 0, y = 0;
     float scaleX = 1, scaleY = 1;  // multiplied
@@ -216,9 +219,6 @@ struct StageImage {
     // (ScenePlayer::settlePositions). `@` in a load's or `pos`'s coordinates counts from it. A new
     // or cleared slot starts at its default place; NaN (a loaded save): the position itself.
     float settledX = std::numeric_limits<float>::quiet_NaN(), settledY = std::numeric_limits<float>::quiet_NaN();
-    // Where the image was placed when loaded (or by `pos`); `mcmove` targets are in these terms, so a
-    // later instant `move` is an offset that travels along. INT32_MIN: unknown (use the position).
-    int32_t loadX = INT32_MIN, loadY = INT32_MIN;
     // The engine motion group (1: m2* commands) of the last motion on the position, the opacity and
     // the scale tweens: skipping finishes group 0 at once (see ScenePlayer::setSkipping). Saved.
     uint8_t posGroup = 0, alphaGroup = 0, scaleGroup = 0;
@@ -509,6 +509,7 @@ std::optional<float> afterWay(const AfterSnap& to, const AfterSnap& from, const 
 // plane-local coordinates; the plane maps its base point to `pos` with rotation/scale/alpha.
 struct Plane {
     Tween x, y;  // where the base point lands on screen
+    Tween z;     // the position's z: what an `arc` with a depth radius left (StageRenderer::planeXform)
     float settledX = std::numeric_limits<float>::quiet_NaN(), settledY = std::numeric_limits<float>::quiet_NaN();  // see StageImage
     int32_t baseX = 0, baseY = 0;
     Tween alpha = Tween::constant(255);

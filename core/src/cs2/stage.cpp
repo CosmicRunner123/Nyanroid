@@ -375,6 +375,7 @@ MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
             float a = (m.a[0] + (m.a[1] - m.a[0]) * p) * kPi / 180.0f;
             s.dx += m.a[2] * (std::cos(a) - std::cos(a0));
             s.dy -= m.a[3] * (std::sin(a) - std::sin(a0));
+            s.dz += m.a[4] * (std::cos(a) - std::cos(a0));  // motArc.kcs 0x0002f7, mcArc.kcs 0x0002b6
             break;
         }
         case Motion::Kind::ScaleCos: {
@@ -384,6 +385,22 @@ MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
             const float k = swing(part, [&](uint64_t on) { return (1.0f - std::cos(2.0f * kPi * m.phase(now + on))) / 2.0f; });
             s.scaleX *= (m.a[0] + (m.a[2] - m.a[0]) * k) / 100.0f;
             s.scaleY *= (m.a[1] + (m.a[3] - m.a[1]) * k) / 100.0f;
+            break;
+        }
+        case Motion::Kind::SwingScale: {
+            // mcScaleCos.kcs: from + (to - from) (cos(2 pi t / P + pi) + 1) / 2, from -> to -> from; mcScaleSin.kcs the
+            // same with sin(2 pi t / P), from halfway up to `to`, down to `from` and back. Each axis has its own P
+            // (none, 0: it stays at `from`; fitted, the scripts then divide by 0). Added to the scale.
+            auto wave = [&](float cycle) {
+                const auto n = static_cast<uint64_t>(std::max(0.0f, cycle));
+                if (n == 0) return 0.0f;
+                return swing(part, [&](uint64_t on) {
+                    const float a = 2.0f * kPi * static_cast<float>((now + on - m.start) % n) / static_cast<float>(n);
+                    return ((m.a[5] != 0 ? std::sin(a) : -std::cos(a)) + 1.0f) / 2.0f;
+                });
+            };
+            s.addScaleX += m.a[0] + (m.a[2] - m.a[0]) * wave(static_cast<float>(m.period));
+            s.addScaleY += m.a[1] + (m.a[3] - m.a[1]) * wave(m.a[4]);
             break;
         }
         case Motion::Kind::Rotate: {
@@ -618,6 +635,7 @@ bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
     case Motion::Kind::Disp: return false;
     case Motion::Kind::Path: return m.a[0] != 0 && (turns || m.a[3] == 0);  // (a quake only jumps)
     case Motion::Kind::ScaleCos:
+    case Motion::Kind::SwingScale:
     case Motion::Kind::ScaleSaw:
     case Motion::Kind::AddScale:
     case Motion::Kind::Settle:
