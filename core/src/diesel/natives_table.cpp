@@ -19,6 +19,9 @@
 
 #include "natives_table.hpp"
 
+#include <algorithm>
+#include <utility>
+
 #include "nyan/common/file_source.hpp"
 
 namespace nyan::diesel {
@@ -2229,6 +2232,88 @@ uint64_t nativeAddress(const NativeName& n, NativeExe exe) {
         case NativeExe::Unknown: break;
     }
     return 0;
+}
+
+namespace {
+
+template <typename F>
+void eachNative(F f) {
+    for (const NativeName* n = kGlobals; n->name[0]; ++n) f(*n);
+    for (const NativeClass* c = kNativeClasses; c->name[0]; ++c) {
+        if (!c->registered) continue;
+        for (const NativeName* m = c->methods; m->name[0]; ++m) f(*m);
+    }
+}
+
+// The table's names the image holds with a NUL after them. A name can follow other data with no NUL
+// before it (ExeInfo::holdsName), so every end of a run of name characters is looked at.
+std::set<std::string> heldNames(const Bytes& image) {
+    std::set<std::string> names, held;
+    size_t longest = 0;
+    eachNative([&](const NativeName& n) {
+        names.insert(n.name);
+        longest = std::max(longest, std::string(n.name).size());
+    });
+    auto nameChar = [](uint8_t c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    };
+    size_t begin = 0;
+    for (size_t i = 0; i < image.size(); ++i) {
+        if (nameChar(image[i])) continue;
+        if (image[i] == 0) {
+            for (size_t at = i - std::min(i - begin, longest); at < i; ++at) {
+                std::string name(image.begin() + static_cast<std::ptrdiff_t>(at), image.begin() + static_cast<std::ptrdiff_t>(i));
+                if (names.count(name)) held.insert(std::move(name));
+            }
+        }
+        begin = i + 1;
+    }
+    return held;
+}
+
+}  // namespace
+
+bool NativeColumn::registers(const NativeName& n) const {
+    if (exe == NativeExe::Unknown) return true;
+    return exact ? nativeAddress(n, exe) != 0 : held.count(n.name) != 0;
+}
+
+NativeColumn nativeColumn(const ExeInfo& exe) {
+    NativeColumn out;
+    out.exe = nativeExe(exe.fileName, exe.is64);
+    if (exe.is64) {
+        out.exact = true;
+        return out;
+    }
+    out.held = heldNames(exe.image);
+    // The names of a column the exe lacks, and those it holds beyond the column.
+    auto distance = [&](NativeExe column) {
+        std::set<std::string> listed;
+        eachNative([&](const NativeName& n) {
+            if (nativeAddress(n, column) != 0) listed.insert(n.name);
+        });
+        int lacks = 0, beyond = 0;
+        for (const auto& name : listed) lacks += out.held.count(name) == 0;
+        for (const auto& name : out.held) beyond += listed.count(name) == 0;
+        return std::pair{lacks, beyond};
+    };
+    if (out.exe != NativeExe::Unknown && distance(out.exe).first == 0) {
+        out.exact = true;
+        return out;
+    }
+    std::pair<int, int> best{};
+    out.exe = NativeExe::Unknown;
+    for (NativeExe column : {NativeExe::Muramasa, NativeExe::Totono, NativeExe::Mojika, NativeExe::Saya, NativeExe::SlowDamage,
+                             NativeExe::SweetPool, NativeExe::TokyoNecro, NativeExe::Togainu}) {
+        auto d = distance(column);
+        if (out.exe != NativeExe::Unknown && d >= best) continue;
+        out.exe = column;
+        best = d;
+    }
+    // Too few of the engine's names for any column: not an exe the table can describe.
+    if (static_cast<size_t>(best.first) * 4 > out.held.size()) out.exe = NativeExe::Unknown;
+    out.exact = out.exe != NativeExe::Unknown && best.first == 0 && best.second == 0;
+    return out;
 }
 
 }  // namespace nyan::diesel
