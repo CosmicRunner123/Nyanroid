@@ -5558,7 +5558,7 @@ void testTransitionsLeft() {
         const AssetIndex assets = AssetIndex::load(folder);
         for (size_t i = 0; i < keywords.size(); ++i) {
             const std::string n = std::to_string(i);
-            const uint64_t longer = i == 2 || i == 3 ? 2 : 0;
+            const uint64_t longer = i == 2 || i == 6 ? 2 : 0;
             for (const uint32_t draw : {1u, 3u}) {
                 VarStore vars;
                 ScenePlayer p(assets, vars);

@@ -479,7 +479,7 @@ StageRenderer::~StageRenderer() {
         glDeleteFramebuffers(1, &masked_.fbo);
         glDeleteTextures(1, &masked_.tex);
     }
-    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_, &between_, &settled_}) {
+    for (Target* t : {&scene_, &prev_, &display_, &fadeOld_, &fadeNew_, &fadeMix_, &lastFrame_, &base_, &faces_, &between_, &settled_, &flipNew_}) {
         glDeleteFramebuffers(1, &t->fbo);
         glDeleteTextures(1, &t->tex);
         if (t->stencil) glDeleteRenderbuffers(1, &t->stencil);
@@ -3043,6 +3043,10 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     const bool mixing = mixes(tr, at.frame);
     const bool mosaics = mixing && (tr.kind == cs2::Transition::Kind::Mosaic || tr.kind == cs2::Transition::Kind::FadeMosaic);
     if (!mosaics && !mosaicPictures_.empty()) dropMosaic();
+    if (flipNew_.fbo && !(mixing && tr.kind == cs2::Transition::Kind::CellFlip)) {
+        glDeleteFramebuffers(1, &flipNew_.fbo), glDeleteTextures(1, &flipNew_.tex);
+        flipNew_ = {};
+    }
     if (savings_ && !mixing) {
         // The scene as it is: nothing to copy. A frame's becomes display_ by changing places with it (or
         // is there already: drawScene); a picture between two frames is shown from where it was drawn.
@@ -3301,7 +3305,8 @@ void StageRenderer::drawCellFlip(const cs2::Transition& tr, float t) {
     // turns them by -axis, about x by the angle (0x60fae0: y cos, z = -y sin), back by axis, sees
     // them from 2000 in front (x and y times 2000 / (2000 + z), 0x608880 / 0x60fe40), adds the
     // centre and turns back by -sweep. The draw (0x593080) fills the screen with the colour, then the
-    // old screen's cells, then the new one's.
+    // old screen's cells, then the new one's. Both are pictures taken once, the new one before the time starts (native 859
+    // with 1, 0x5854a0 -> texture 1; the draw binds -2, 0x577f40), so what moves on it stands still until the end.
     const float W = static_cast<float>(opt_.virtualWidth), H = static_cast<float>(opt_.virtualHeight);
     const float cx = W * 0.5f, cy = H * 0.5f;
     const int cw = std::max(1, tr.flipCellW), ch = std::max(1, tr.flipCellH);
@@ -3356,7 +3361,7 @@ void StageRenderer::drawCellFlip(const cs2::Transition& tr, float t) {
     flush();
     for (const auto* cells : {&front, &back}) {
         batchMode_ = Mode::Texture;
-        batchTex_ = cells == &front ? prev_.tex : scene_.tex;
+        batchTex_ = cells == &front ? prev_.tex : flipNew_.fbo ? flipNew_.tex : scene_.tex;
         for (const auto& v : *cells) batch_.push_back({v.x, v.y, v.u, v.v, 1, 1, 1, 1});
         flush();
     }
@@ -5290,13 +5295,21 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     const float to = mixes(stage.transition, frame) ? stage.transition.depthTo : std::numeric_limits<float>::infinity();
     const bool above = to < std::numeric_limits<float>::infinity() && (facesShown_ || cs2::drawsOutside(stage, -1e9f, to, mplFaceFrom_));
     const float below = above ? to : std::numeric_limits<float>::infinity();
-    // `rwmos` takes the new screen's pictures from the frame after its keyword (Cyanotype 0x0bdd60: native 859 in the
-    // update's third step), also where that frame was not drawn itself or this is a picture between two.
+    // `rwmos` and `rcflip` take the new screen's pictures from the frame after their keyword (Cyanotype 0x0bddb4, 0x0beab4:
+    // native 859 in the update's third step), also where that frame was not drawn itself or this is a picture between two.
     const cs2::Transition& tr = stage.transition;
-    if (tr.kind == cs2::Transition::Kind::Mosaic && mixes(tr, frame) && frame >= tr.start + std::min<uint32_t>(1, tr.delay) &&
-        (mosaicStart_ != tr.start || mosaicPictures_.empty() || !mosaicPictures_.back().fbo)) {
+    const bool flips = tr.kind == cs2::Transition::Kind::CellFlip;
+    const bool taken = flips ? flipNew_.fbo && flipStart_ == tr.start
+                             : mosaicStart_ == tr.start && !mosaicPictures_.empty() && mosaicPictures_.back().fbo;
+    if ((flips || tr.kind == cs2::Transition::Kind::Mosaic) && !taken && mixes(tr, frame) && frame >= tr.start + std::min<uint32_t>(1, tr.delay)) {
         drawScene(stage, cs2::Moment{tr.start + std::min<uint32_t>(1, tr.delay)}, -std::numeric_limits<float>::infinity(), below);
-        makeMosaic(tr, 1);
+        if (flips) {
+            sizeTarget(flipNew_, opt_.virtualWidth, opt_.virtualHeight);
+            drawMosaic(scene_.tex, opt_.virtualWidth, opt_.virtualHeight, flipNew_.fbo, opt_.virtualWidth, opt_.virtualHeight, 0, 1.0f);
+            flipStart_ = tr.start;
+        } else {
+            makeMosaic(tr, 1);
+        }
     }
     drawScene(stage, at, -std::numeric_limits<float>::infinity(), below);
     composite(stage, at);

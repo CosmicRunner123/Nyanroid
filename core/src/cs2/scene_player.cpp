@@ -1806,10 +1806,11 @@ void ScenePlayer::commit() {
         t.start = frame_;
         t.pictured = id;
         // Its record is made in the keyword's frame F and goes one step a frame (Cyanotype 0x0bd061; the keyword calls it
-        // once itself): the task starts in F + 1, `rwmos` and `rfmos`, two steps longer, in F + 3. Its time counts from
+        // once itself): the task starts in F + 1, `rwmos` and `rcflip`, whose new picture is taken in between (natives 859 and
+        // 854 / 970 in F + 1), in F + 3 (native 855 / 972; `rfmos` has its 857 in the third step). Its time counts from
         // there, `rdraw`'s in the newer exes from its third picture. Until then its callback draws the old picture.
         using Kind = Transition::Kind;
-        t.delay = !t.render ? 0 : t.kind == Kind::Fade ? drawDelay_ : t.kind == Kind::Mosaic || t.kind == Kind::FadeMosaic ? 3 : 1;
+        t.delay = !t.render ? 0 : t.kind == Kind::Fade ? drawDelay_ : t.kind == Kind::Mosaic || t.kind == Kind::CellFlip ? 3 : 1;
         if (t.render && (oldAgain_ || drawsOutside(shown_, t.depthFrom, t.depthTo, layout_.mplFaceFrom))) {
             // What was on screen holds layers this one leaves out, or what has just been ended (endEffects).
             t.from = oldAgain_ ? oldAgain_ : oldPicture();

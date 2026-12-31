@@ -2435,6 +2435,27 @@ void testTransitionPictures(const nyan::Bytes& font) {
         for (uint64_t f = 2; f < 26; ++f) want.push_back(shown(every, s, f));
         for (uint64_t f = 2; f <= 5; ++f) CHECK(want[f - 2] == old);
         CHECK(want[4 + 5] != old);
+        // `rcflip` as well: what moves on the new screen stands still on the cells' backs until the time is over, then goes
+        // on from where it is.
+        {
+            Stage c = s;
+            c.transition.kind = Transition::Kind::CellFlip, c.transition.flipCellW = c.transition.flipCellH = 40;
+            Stage still = c;
+            still.planes[2].x = Tween::constant(s.planes[2].x.value(3));
+            StageRenderer a(assets, font, o), b(assets, font, o), late(assets, font, o);
+            shown(a, before, 1), shown(b, before, 1), shown(late, before, 1);
+            for (uint64_t f = 2; f < 23; ++f) {
+                const nyan::Bytes px = shown(a, c, f);
+                CHECK(px == shown(b, still, f));
+                if (f <= 5) CHECK(px == old);
+                if (f >= 14) CHECK(shown(late, c, f) == px);
+            }
+            StageRenderer plain(assets, font, o);
+            Stage fresh = c;
+            fresh.transition = {};
+            fresh.transition.id = 1;
+            CHECK(shown(a, c, 23) == shown(plain, fresh, 23));
+        }
         for (uint64_t first : {2, 3, 8, 14}) {
             StageRenderer r(assets, font, o);
             shown(r, before, 1);

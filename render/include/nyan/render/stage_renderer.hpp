@@ -746,6 +746,9 @@ private:
     void makeMosaic(const cs2::Transition& tr, int32_t picture);  // the old screen's (0) or the new one's (1), from scene_
     void drawMosaic(GLuint src, int sw, int sh, GLuint fbo, int w, int h, int block, float alpha);
     void dropMosaic();
+    // The new screen's picture of the `rcflip` that began at flipStart_ (none: no fbo).
+    Target flipNew_;
+    uint64_t flipStart_ = 0;
     // `wbreak`'s pieces (see drawBreak): each triangle's centre, its offset so far, velocity, spin
     // per frame about x, y and z, and its turn so far (3 x 3, row vectors as D3DX); the corners.
     struct BreakPiece {
