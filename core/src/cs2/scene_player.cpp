@@ -1752,6 +1752,14 @@ bool ScenePlayer::animationsDone(uint64_t at) const {
     return true;
 }
 
+bool ScenePlayer::busy() const {
+    if (nextTransition_.render || !animationsDone()) return true;
+    // Every bank, the window's faces too (Cyanotype 0x0c73cd: objects 67-78, native 909).
+    const auto& banks = shown_.layer(Layer::Mpl);
+    return std::any_of(banks.begin(), banks.end(),
+                       [](const auto& b) { return b.first >= 0 && b.first < 12 && b.second.emotePlayer && b.second.emotePlayer->animating(); });
+}
+
 bool ScenePlayer::mayCommitNext() const {
     if (overlay_ && state_ == State::Fes) return false;
     if (skipFlag_ || rerunAt_ || (sceneAuto() && (state_ == State::Input || state_ == State::WaitKey))) return true;

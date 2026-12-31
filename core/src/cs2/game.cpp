@@ -1805,12 +1805,14 @@ bool Game::autoDue() const {
     if (player_.state() == ScenePlayer::State::WaitKey)
         return player_.frame() >= autoFrom(player_.waitKeyFrame()) + autoWaitFrames(0);
     // sscript 0x0643fe / 0x064505: auto goes on once the clock reaches the deadline set as the
-    // message went up, unless `waitpcm` is on and a voice still plays (0x06453e). The sscript also
-    // holds while images or planes are busy (0x067aff, 0x08b64c); we hold until the text is out.
+    // message went up, unless `waitpcm` is on and a voice still plays (0x06453e), a one-shot motion or a
+    // plane's effect runs (0x067aff), a render transition is up (0x08b64c), the window draws or, in the sscripts
+    // with E-mote banks, one of them is animating (Cyanotype 0x089c23-0x089d17).
     if (player_.state() != ScenePlayer::State::Input || player_.rerunPending()) return false;
     const auto& w = player_.stage().window;
     if (w.revealed < w.revealTotal()) return false;
     if (player_.frame() < autoFrom(player_.inputFrame()) + autoWaitFrames(player_.inputChars())) return false;
+    if (player_.busy()) return false;
     // Sped up (level 2 or more) auto does not wait for the voice (Yukikoi 0x089099).
     return !(autoLevel_ <= 1 && conf("waitpcm", 1) && voicePlaying());
 }

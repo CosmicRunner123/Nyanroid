@@ -5520,6 +5520,187 @@ void testRenderTransitionFrames() {
     fs::remove_all(dir);
 }
 
+// When a render transition's time counts, how long the scene finds it up, and what a click, skipping and auto mode
+// do with it and with the planes' effects.
+void testTransitionsLeft() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using State = ScenePlayer::State;
+    using Kind = Transition::Kind;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-left-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::vector<std::string> keywords = {"rdraw 30", "rwipe mask 30", "rwmos 30", "rfmos 30", "wbreak 30", "rpflip 30", "rcflip 30"};
+    std::vector<std::pair<std::string, std::string>> files;
+    auto scene = [&](const std::string& name, const std::vector<std::string>& lines) {
+        std::vector<std::pair<T, std::string>> all;
+        for (const auto& l : lines) {
+            if (l.empty()) all.push_back({T::Message, "One"}), all.push_back({T::Input, ""});
+            else all.push_back({T::Command, l});
+        }
+        files.push_back({name + ".cst", cstFile(all)});
+    };
+    for (size_t i = 0; i < keywords.size(); ++i) {
+        const std::string n = std::to_string(i);
+        scene("bare" + n, {"eg 0 $ff0000ff 10 10 0 0", keywords[i], "wait", "#1 = 1", ""});
+        scene("page" + n, {"wait 1", "eg 0 $ff0000ff 10 10 0 0", keywords[i], "", "eg 1 $ff00ff00 10 10 0 0", "rdraw 20", ""});
+        scene("skip" + n, {"wait 1", "eg 0 $ff0000ff 10 10 0 0", keywords[i], "wait 60", ""});
+    }
+    scene("effects", {"pl 1 $ff0000ff 10 10", "wait 1", "pl 1 $ff00ff00 10 10", "draw 60 1", "pl 2 $ff0000ff 10 10", "pl 2 pos 0 0", "pl 2 move 60 100 0", "",
+                      "pl 3 $ff0000ff 10 10", "rdraw 30", ""});
+    scene("auto", {"auto on 0 0", "eg 0 $ff0000ff 10 10 0 0", "rdraw 200", "", ""});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        for (size_t i = 0; i < keywords.size(); ++i) {
+            const std::string n = std::to_string(i);
+            const uint64_t longer = i == 2 || i == 3 ? 2 : 0;
+            for (const uint32_t draw : {1u, 3u}) {
+                VarStore vars;
+                ScenePlayer p(assets, vars);
+                p.setDrawDelay(draw);
+                p.start("bare" + n);
+                while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+                const Transition t = p.stage().transition;
+                CHECK_EQ(t.delay, i == 0 ? draw : static_cast<uint32_t>(1 + longer));
+                while (vars.get(1) == 0 && p.frame() < 200) p.tick();
+                CHECK_EQ(p.frame() - t.start, 30 + (i == 0 ? draw : 1 + longer));
+            }
+            // A click ends it, but in the frames it is set up in, and the page's own then starts.
+            for (uint64_t age = 0; age < 5; ++age) {
+                VarStore vars;
+                ScenePlayer p(assets, vars);
+                p.start("page" + n);
+                while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+                const uint64_t start = p.stage().transition.start;
+                while (p.frame() < start + age) p.tick();
+                CHECK_EQ(p.state(), State::Input);
+                p.revealAll();
+                p.advance();
+                p.tick();
+                const Transition& t = p.stage().transition;
+                const bool held = (i == 1 && age < 1) || (i == 2 && age < 2);
+                CHECK_EQ(t.frames, held ? 28u : 18u);
+                CHECK_EQ(t.kind, held ? (i == 1 ? Kind::Wipe : Kind::Mosaic) : Kind::Fade);
+                if (!held) CHECK_EQ((t.redrawn && t.from && t.from->layer(Layer::Eg).count(0) == 1 && t.from->layer(Layer::Eg).count(1) == 0), true);
+            }
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("skip" + n);
+            while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+            const uint64_t start = p.stage().transition.start;
+            p.setSkipping(true);
+            while (p.stage().transition.active(p.frame()) && p.frame() < start + 40) p.tick();
+            CHECK_EQ(p.frame() - start, i == 1 ? uint64_t{2} : i == 2 ? uint64_t{3} : uint64_t{1});
+        }
+        {
+            // The planes' effects and moves end with the click, and the next old picture has them ended.
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("effects");
+            for (int k = 0; k < 10; ++k) p.tick();
+            CHECK_EQ(p.state(), State::Input);
+            CHECK_EQ(p.stage().planeFades.size(), size_t{1});
+            const auto end = p.stage().planes.at(2).x.to;
+            CHECK_EQ(p.stage().planes.at(2).x.done(p.frame()), false);
+            p.revealAll();
+            p.advance();
+            CHECK_EQ(p.stage().planeFades.empty(), true);
+            p.tick();
+            const Transition& t = p.stage().transition;
+            CHECK_EQ(t.kind, Kind::Fade);
+            CHECK_EQ((t.redrawn && t.from && t.from->planeFades.empty() && t.from->planes.count(3) == 0), true);
+            CHECK_EQ((t.from && t.from->planes.at(2).x.done(0) && t.from->planes.at(2).x.value(0) == end), true);
+        }
+    }
+    {
+        // Auto mode leaves the page when the transition is over, not before.
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& p = game.player();
+        game.playScene("auto");
+        game.tick();
+        const uint64_t start = p.frame();
+        const int input = p.inputIndex();
+        CHECK_EQ(p.state(), State::Input);
+        CHECK_EQ(p.stage().transition.up(start), true);
+        while (p.inputIndex() == input && p.frame() < start + 400) p.revealAll(), game.tick();
+        CHECK_EQ((p.frame() >= start + 200 && p.frame() < start + 210), true);
+    }
+    fs::remove_all(dir);
+}
+
+// A save given its comment later keeps how long its motions have run, also in a player just started; what can't be read
+// is put aside, not written over.
+void testSavesKept() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-kept-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto bytes = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    SaveFile s;
+    Plane pl;
+    pl.x = {0, 100, 1000, 400};
+    s.resume.shown.planes[1] = pl;
+    {
+        SaveStore store(dir);
+        store.put(1, s, 1300);
+        store.appendString(1, 0x400, "words");
+        const auto r = store.resume(1, 5000);
+        CHECK_EQ((r && r->shown.planes.at(1).x.start == 4700), true);
+        CHECK_EQ((r ? r->shown.planes.at(1).x.value(5000) : 0), pl.x.value(1300));
+        CHECK_EQ(store.get(1)->strings.at(0x400), std::string("words"));
+    }
+    {
+        // A Game's clock has room behind it from the start.
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({{"a.cst", cstFile({{CstLineType::Input, ""}})}});
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        CHECK_EQ(game.player().framesRun(), uint64_t{0});
+        SaveStore store(dir);
+        const auto r = store.resume(1, game.player().frame());
+        CHECK_EQ((r && r->shown.planes.at(1).x.start + 300 == game.player().frame()), true);
+    }
+    // A newer version's save: kept beside the one that takes its place.
+    fs::path file;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        if (e.path().extension() == ".nsv") file = e.path();
+    }
+    std::string data = bytes(file);
+    data[4] = 120;
+    std::ofstream(file, std::ios::binary) << data;
+    {
+        SaveStore store(dir);
+        CHECK_EQ(store.exists(1), false);
+        CHECK_EQ(store.unread(1), true);
+        CHECK_EQ(store.unread(2), false);
+        store.put(1, s, 1300);
+        CHECK_EQ((store.exists(1) && !store.unread(1)), true);
+        CHECK_EQ((bytes(file.string() + ".unread") == data), true);
+    }
+    // The global data, likewise; its number is its own.
+    GlobalData g;
+    g.flags[3] = 4;
+    nyan::Bytes b = encodeGlobal(g);
+    CHECK_EQ(b[4], uint8_t{43});
+    b[4] = 44;
+    CHECK_EQ(decodeGlobal(b).flags[3], 4);
+    b[4] = 45;
+    std::ofstream(dir / "global.nsv", std::ios::binary) << std::string(b.begin(), b.end());
+    {
+        SaveStore store(dir);
+        CHECK_EQ(store.loadGlobal().has_value(), false);
+        store.saveGlobal(g);
+        CHECK_EQ((bytes(dir / "global.nsv.unread") == std::string(b.begin(), b.end())), true);
+        CHECK_EQ(store.loadGlobal().has_value(), true);
+    }
+    fs::remove_all(dir);
+}
+
 // Rules of the scene commands on made-up lines, frame by frame.
 void testSceneCommandRules() {
     using namespace nyan::cs2;
@@ -9149,6 +9330,8 @@ int main() {
     testSceneTranslation();
     testSceneTranslationJoins();
     testRenderTransitionFrames();
+    testTransitionsLeft();
+    testSavesKept();
     testSceneCommandRules();
     testMosaicLevels();
     testSceneFlow();

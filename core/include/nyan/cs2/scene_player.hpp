@@ -202,6 +202,8 @@ public:
     void stopLip(int32_t bank);
     // User click/tap: completes the text reveal, or continues past a message/wait.
     void advance();
+    // Something auto mode waits for before it turns the page (Game::autoDue).
+    bool busy() const;
     // Skipping (skip mode, the held key, Skip to Next Option): sscript's per-frame update
     // (Nekopara 0x0888aa) stops the group-0 motions of every slot each frame while the engine's
     // skip flag m[0x8000009c] is up (0x08a765: natives 310 / 313 with 0), so classic motions land
