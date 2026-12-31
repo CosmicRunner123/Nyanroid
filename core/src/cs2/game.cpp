@@ -915,6 +915,9 @@ void Game::applyScriptDefaults() {
 
 void Game::setSaveDirectory(const std::string& dir) {
     saves_ = SaveStore(dir);
+    saves_.log = [this](const std::string& m) {
+        if (player_.log) player_.log(m);
+    };
     loadedGlobal_ = saves_.loadGlobal();
     choicePicked_ = loadedGlobal_ && loadedGlobal_->choicePicked;
     if (loadedGlobal_) {

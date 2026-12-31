@@ -64,7 +64,7 @@ public:
 
     bool exists(int32_t slot);
     // A slot whose file cannot be read (damaged, or a newer version's). It counts as empty; what is saved there next
-    // leaves the old file beside it as <name>.unread.
+    // leaves the old file beside it as <name>.unread. If it can't be put there the slot stays as it is.
     bool unread(int32_t slot);
     // Header data of a slot (time, strings, thumbnail); null if empty. The resume point inside is
     // based on frame 0; use resume() to restore.
@@ -84,6 +84,8 @@ public:
     std::optional<GlobalData> loadGlobal();
     void saveGlobal(const GlobalData& g);
 
+    std::function<void(const std::string&)> log;  // what could not be written
+
 private:
     struct Entry {
         bool loaded = false;
@@ -93,14 +95,15 @@ private:
         bool unread = false;
     };
     Entry& entry(int32_t slot);
-    Entry& replace(int32_t slot);  // the slot, to be given other contents
-    void keepUnread(const std::filesystem::path& p) const;
+    Entry* replace(int32_t slot);  // the slot, to be given other contents; null: it can't be
+    bool keepUnread(const std::filesystem::path& p) const;
     std::filesystem::path pathOf(int32_t slot) const;
     void writeFile(const std::filesystem::path& p, const Bytes& data) const;
 
     std::filesystem::path dir_;
     std::map<int32_t, Entry> slots_;
     uint64_t versionCounter_ = 0;
+    bool globalUnread_ = false;
 };
 
 }  // namespace nyan::cs2

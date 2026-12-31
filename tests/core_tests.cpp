@@ -19,6 +19,8 @@
 #include <vector>
 
 #include <zlib.h>
+#include <csignal>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include "../core/src/cs2/emote_points.hpp"
@@ -5697,6 +5699,57 @@ void testSavesKept() {
         store.saveGlobal(g);
         CHECK_EQ((bytes(dir / "global.nsv.unread") == std::string(b.begin(), b.end())), true);
         CHECK_EQ(store.loadGlobal().has_value(), true);
+    }
+    // A write cut short, by its last bytes or sooner, leaves the good file.
+    {
+        SaveStore store(dir);
+        const std::string slot = bytes(file), global = bytes(dir / "global.nsv");
+        rlimit was{};
+        getrlimit(RLIMIT_FSIZE, &was);
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        g.flags[5] = 6;
+        s.strings[0x400] = "other words";
+        int said = 0;
+        store.log = [&](const std::string&) { ++said; };
+        for (const size_t size : {size_t{0}, size_t{20}, global.size() - 1}) {
+            rlimit now = was;
+            now.rlim_cur = size;
+            setrlimit(RLIMIT_FSIZE, &now);
+            store.saveGlobal(g);
+            store.put(1, s, 1300);
+            setrlimit(RLIMIT_FSIZE, &was);
+            CHECK_EQ((bytes(file) == slot), true);
+            CHECK_EQ((bytes(dir / "global.nsv") == global), true);
+            CHECK_EQ((fs::exists(file.string() + ".tmp") || fs::exists(dir / "global.nsv.tmp")), false);
+        }
+        std::signal(SIGXFSZ, handler);
+        CHECK_EQ(said, 6);
+        store.saveGlobal(g);
+        CHECK_EQ(store.loadGlobal()->flags[5], 6);
+    }
+    // One that can't be put aside, every name taken, stays as it is.
+    std::ofstream(file, std::ios::binary) << data;
+    std::ofstream(dir / "global.nsv", std::ios::binary) << std::string(b.begin(), b.end());
+    for (int n = 0; n < 1000; ++n) {
+        for (const std::string& name : {file.string(), (dir / "global.nsv").string()})
+            std::ofstream(name + ".unread" + (n ? std::to_string(n) : ""), std::ios::app) << "";
+    }
+    {
+        SaveStore store(dir);
+        store.put(2, s, 1300);
+        CHECK_EQ(store.loadGlobal().has_value(), false);
+        store.saveGlobal(g);
+        store.put(1, s, 1300);
+        store.copy(2, 1);
+        store.exchange(1, 2);
+        store.remove(1);
+        CHECK_EQ((store.unread(1) && !store.exists(1) && store.exists(2)), true);
+        CHECK_EQ((bytes(file) == data), true);
+        CHECK_EQ((bytes(dir / "global.nsv") == std::string(b.begin(), b.end())), true);
+        fs::remove(file.string() + ".unread7");
+        store.exchange(1, 2);
+        CHECK_EQ((bytes(file.string() + ".unread7") == data), true);
+        CHECK_EQ((store.exists(1) && !store.exists(2) && !store.unread(1)), true);
     }
     fs::remove_all(dir);
 }

@@ -991,14 +991,16 @@ void SaveStore::writeFile(const std::filesystem::path& p, const Bytes& data) con
     // Write next to the target and rename, so a crash never leaves half a save.
     auto tmp = p;
     tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) return;
-        out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-        if (!out) return;
-    }
     std::error_code ec;
-    std::filesystem::rename(tmp, p, ec);
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (out) {
+        out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        out.close();  // (the last of it may only be written now)
+    }
+    if (out) std::filesystem::rename(tmp, p, ec);
+    if (out && !ec) return;
+    if (log) log("could not write " + p.filename().string());
+    std::filesystem::remove(tmp, ec);
 }
 
 SaveStore::Entry& SaveStore::entry(int32_t slot) {
@@ -1021,7 +1023,7 @@ SaveStore::Entry& SaveStore::entry(int32_t slot) {
     return e;
 }
 
-void SaveStore::keepUnread(const std::filesystem::path& p) const {
+bool SaveStore::keepUnread(const std::filesystem::path& p) const {
     // A damaged file, or one a newer version wrote: put aside rather than written over.
     std::error_code ec;
     for (int n = 0; n < 1000; ++n) {
@@ -1029,14 +1031,19 @@ void SaveStore::keepUnread(const std::filesystem::path& p) const {
         aside += n == 0 ? std::string(".unread") : ".unread" + std::to_string(n);
         if (std::filesystem::exists(aside, ec)) continue;
         std::filesystem::rename(p, aside, ec);
-        return;
+        if (!ec) return true;
+        break;
     }
+    if (!std::filesystem::exists(p, ec) && !ec) return true;  // (gone by now)
+    if (log) log(p.filename().string() + " can't be read nor put aside: left as it is");
+    return false;
 }
 
-SaveStore::Entry& SaveStore::replace(int32_t slot) {
+SaveStore::Entry* SaveStore::replace(int32_t slot) {
     Entry& e = entry(slot);
-    if (std::exchange(e.unread, false)) keepUnread(pathOf(slot));
-    return e;
+    if (e.unread && !keepUnread(pathOf(slot))) return nullptr;
+    e.unread = false;
+    return &e;
 }
 
 bool SaveStore::unread(int32_t slot) {
@@ -1067,21 +1074,23 @@ std::optional<ScenePlayer::Resume> SaveStore::resume(int32_t slot, uint64_t fram
 void SaveStore::put(int32_t slot, const SaveFile& save, uint64_t frame) {
     if (slot < 0) return;
     Bytes data = encodeSave(save, frame);
-    Entry& e = replace(slot);
-    e.loaded = true;
-    e.file = decodeSave(data, 0);
-    e.raw = data;
-    e.version = ++versionCounter_;
+    Entry* e = replace(slot);
+    if (!e) return;
+    e->loaded = true;
+    e->file = decodeSave(data, 0);
+    e->raw = data;
+    e->version = ++versionCounter_;
     writeFile(pathOf(slot), data);
 }
 
 void SaveStore::remove(int32_t slot) {
     if (slot < 0) return;
-    Entry& e = replace(slot);
-    e.loaded = true;
-    e.file.reset();
-    e.raw.reset();
-    e.version = ++versionCounter_;
+    Entry* e = replace(slot);
+    if (!e) return;
+    e->loaded = true;
+    e->file.reset();
+    e->raw.reset();
+    e->version = ++versionCounter_;
     if (!dir_.empty()) {
         std::error_code ec;
         std::filesystem::remove(pathOf(slot), ec);
@@ -1090,10 +1099,11 @@ void SaveStore::remove(int32_t slot) {
 
 void SaveStore::exchange(int32_t a, int32_t b) {
     if (a < 0 || b < 0 || a == b) return;
+    if (!replace(a) || !replace(b)) return;
     Entry ea = entry(a), eb = entry(b);
     auto move = [&](int32_t slot, const Entry& from) {
         if (from.raw) {
-            Entry& e = replace(slot);
+            Entry& e = entry(slot);
             e = from;
             e.version = ++versionCounter_;
             writeFile(pathOf(slot), *from.raw);
@@ -1109,9 +1119,10 @@ void SaveStore::copy(int32_t from, int32_t to) {
     if (from < 0 || to < 0 || from == to) return;
     Entry src = entry(from);
     if (!src.raw) return;
-    Entry& e = replace(to);
-    e = src;
-    e.version = ++versionCounter_;
+    Entry* e = replace(to);
+    if (!e) return;
+    *e = src;
+    e->version = ++versionCounter_;
     writeFile(pathOf(to), *src.raw);
 }
 
@@ -1150,12 +1161,14 @@ std::optional<GlobalData> SaveStore::loadGlobal() {
     try {
         return decodeGlobal(*data);
     } catch (const Error&) {
-        keepUnread(dir_ / "global.nsv");
+        globalUnread_ = !keepUnread(dir_ / "global.nsv");
         return std::nullopt;
     }
 }
 
 void SaveStore::saveGlobal(const GlobalData& g) {
+    if (globalUnread_ && !keepUnread(dir_ / "global.nsv")) return;
+    globalUnread_ = false;
     writeFile(dir_ / "global.nsv", encodeGlobal(g));
 }
 
