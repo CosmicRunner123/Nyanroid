@@ -73,12 +73,12 @@ struct Tween {
 // A time-driven offset/scale/rotation animation (`arc`, `mcmove`, `mcarc`, `mcscalecos`, `mcrot`).
 // Values are evaluated at render time from the frame counter.
 struct Motion {
-    enum class Kind : uint8_t { None, Move, Arc, ScaleCos, Rotate, Shake, Settle, Path, Pendulum, ScaleSaw, Fade, AddPos, AddScale, CFade, Disp };
+    enum class Kind : uint8_t { None, Move, Arc, ScaleCos, Rotate, Shake, Settle, Path, Pendulum, ScaleSaw, Fade, AddPos, AddScale, CFade, Disp, SwingScale };
     Kind kind = Kind::None;
     bool loop = false;     // mc*: repeats every `period` frames until stopped
     uint64_t start = 0;
     uint32_t period = 1;
-    // Move: fromX, fromY, toX, toY.  Arc: angle0, angle1 (deg), radiusX, radiusY.
+    // Move: fromX, fromY, toX, toY.  Arc: angle0, angle1 (deg), radiusX, radiusY, radiusZ (a plane's depth).
     // ScaleCos: fromX%, fromY%, toX%, toY%.  Rotate: frames per turn about z, x, y (a[0], a[1],
     // a[2]; negative turns the other way, 0 not at all).
     // Shake: amplitudeX, amplitudeY, count (the wave's period 2 * frames / count), hold (a[3]: the
@@ -86,6 +86,9 @@ struct Motion {
     // Settle: an animated change already applied to the target: starting scale factors x, y and
     // rotation offsets (deg; a[2] z, a[3] x, a[4] y), easing to none over the period along the
     // curve a[5] (Tween::ease: 0 linear, 1-3 motAScale1-3).
+    // SwingScale (mcScaleCos / mcScaleSin): what it adds to the object's scale (1 = 100%): a[0], a[1] at one end of the
+    // swing, a[2], a[3] at the other; a[4] the y cycle's frames (`period` is x's); a[5] = 1: mcScaleSin, which starts
+    // halfway. (ScaleCos multiplies instead: only in saves made before it.)
     // Pendulum (motPend / mcPend): a[0] swing period in frames, a[1] z amplitude (deg); the angle is
     // sin(triangle(t) * pi/2) * amplitude. One-shot ones last `period` frames.
     // ScaleSaw (mcScale): fromX%, fromY%, toX%, toY%, from -> to over each cycle, then from again;
@@ -152,7 +155,7 @@ int32_t randomBetween(int32_t lo, int32_t hi);
 // Evaluated transform contributions of a set of motions at a given frame.
 struct MotionState {
     float dx = 0, dy = 0;          // added offset
-    float dz = 0;                  // added to a plane's position z (shake)
+    float dz = 0;                  // added to a plane's position z (shake, arc)
     bool hasPos = false;           // Move overrides position
     float x = 0, y = 0;
     float scaleX = 1, scaleY = 1;  // multiplied
@@ -216,9 +219,6 @@ struct StageImage {
     // (ScenePlayer::settlePositions). `@` in a load's or `pos`'s coordinates counts from it. A new
     // or cleared slot starts at its default place; NaN (a loaded save): the position itself.
     float settledX = std::numeric_limits<float>::quiet_NaN(), settledY = std::numeric_limits<float>::quiet_NaN();
-    // Where the image was placed when loaded (or by `pos`); `mcmove` targets are in these terms, so a
-    // later instant `move` is an offset that travels along. INT32_MIN: unknown (use the position).
-    int32_t loadX = INT32_MIN, loadY = INT32_MIN;
     // The engine motion group (1: m2* commands) of the last motion on the position, the opacity and
     // the scale tweens: skipping finishes group 0 at once (see ScenePlayer::setSkipping). Saved.
     uint8_t posGroup = 0, alphaGroup = 0, scaleGroup = 0;
@@ -512,6 +512,7 @@ std::optional<float> afterWay(const AfterSnap& to, const AfterSnap& from, const 
 // plane-local coordinates; the plane maps its base point to `pos` with rotation/scale/alpha.
 struct Plane {
     Tween x, y;  // where the base point lands on screen
+    Tween z;     // the position's z: what an `arc` with a depth radius left (StageRenderer::planeXform)
     float settledX = std::numeric_limits<float>::quiet_NaN(), settledY = std::numeric_limits<float>::quiet_NaN();  // see StageImage
     int32_t baseX = 0, baseY = 0;
     Tween alpha = Tween::constant(255);
@@ -651,11 +652,16 @@ struct TextReveal {
 // How newly committed stage contents replace what was on screen.
 struct Stage;
 
+// A render transition's task runs by itself: it goes on over the lines after it, the new stage changing under it, until
+// its time is over or a page is left or skipped (ScenePlayer::endEffects).
 struct Transition {
     enum class Kind : uint8_t { Cut, Fade, Wipe, Mosaic, PageFlip, Break, FadeMosaic, CellFlip };
     Kind kind = Kind::Cut;
     uint32_t frames = 0;
     int32_t mosaic = 1;  // Kind::Mosaic / FadeMosaic: largest block size in pixels (`rwmos` / `rfmos <frames> <size> ...`)
+    // `rwmos` / `rfmos ... <mode>`, not 0: each level is the shrunk picture stretched over the screen, blended between
+    // its pixels, instead of square blocks (StageRenderer::mosaic).
+    bool mosaicSoft = false;
     std::string mask;  // wipe mask image (Kind::Wipe)
     // `wipe2` (Task_Eff2D_Wipe2): a hard edge, a pixel switching when its mask value reaches
     // 256 - 256 t, instead of the soft half-length fade of `wipe` / `rwipe`.
@@ -679,17 +685,41 @@ struct Transition {
     float breakSpeed = 30.0f, breakSpin = 6.0f;
     uint64_t start = 0;
     uint64_t id = 0;  // increments on every commit; renderers snapshot on change
-    // `draw ... <plane>` (Task_Eff2D_Fade): only that plane's images cross-fade, from how they were
-    // in `from` (the stage before the commit); the rest of the screen changes at once. -1: the
-    // whole screen (rdraw, wipes).
+    // The commit the old picture is from: the one the transition began at, or a later one that took it again. (Before
+    // each run of lines sscript looks ahead for a transition keyword and has the old picture drawn anew, the running
+    // transition left out: Cyanotype 0x01330f -> 0x0875cd -> native 568, cs2.exe 0x5854a0 with the render callbacks'
+    // flag +0x20; Fruit 0x062fc4, Nekopara 0x084356, Amakano 2 0x086b37, Ikinari 0x0612fe.) `redrawn`: it is `from`'s
+    // picture at frame `fromFrame`, not what was on screen.
+    uint64_t pictured = 0;
+    bool redrawn = false;
+    uint64_t fromFrame = 0;
+    // `rdraw` / `rwipe` ... `[from] [to]`: the depths it works on. The callbacks (Cyanotype 0x501a30 / 0x502440, Nekopara
+    // 0x5f8f40, Fruit 0x4c7f30) draw the new layers below `to`, the old picture, which holds the old ones in [from, to)
+    // (native 568 gets the same two), then the new layers from `to` up, whole.
+    float depthFrom = 0, depthTo = 45000;
+    // Stage::planeFades only: the plane whose images change, from how they were in `from` (the stage before the
+    // commit). -1: the whole screen.
     int32_t plane = -1;
     // One of sscript's render transitions (`rdraw`, `rwipe` / `rwipe2`, `rwmos`, `rfmos`, `wbreak`,
-    // `rpflip`, `rcflip`: its effect kinds 2-8), which the click's skip flag ends; the 2D ones
-    // (`draw`, `wipe`, `wipe2`, `wipe3`) run on.
+    // `rpflip`, `rcflip`: its effect kinds 2-8); the others are the 2D ones (`draw`, `wipe`, `wipe2`, `wipe3`:
+    // Stage::planeFades).
     bool render = false;
+    // A render transition's frames from its keyword to the frame its time counts from; the old picture shows until
+    // then (ScenePlayer::commit).
+    uint32_t delay = 0;
     std::shared_ptr<const Stage> from;
 
-    bool active(uint64_t now) const { return kind != Kind::Cut && now < start + frames; }
+    // The frames of its time gone by.
+    uint64_t elapsed(uint64_t now) const { return now > start + delay ? now - start - delay : 0; }
+    // Whether it is part of the picture. (`rwmos` still shows a mosaic when its time is over, the others nothing of the
+    // old screen: Cyanotype 0x504320 / 0x504500.)
+    bool active(uint64_t now) const {
+        return kind != Kind::Cut && frames > 0 && now < start + delay + frames + (render && kind == Kind::Mosaic ? 1 : 0);
+    }
+    // Whether the scene still finds a render transition up (sscript 0x0bce46, Cyanotype): its callback clears the task's
+    // running mark as it draws the last picture (0x501a30, step 5), and the update of the frame after, which runs behind
+    // that frame's lines, drops the record (0x0bd76d: native 520, then 0x0bc4dd).
+    bool up(uint64_t now) const { return render && kind != Kind::Cut && frames > 0 && now < start + delay + frames + 2; }
 };
 
 // Snapshot of everything the renderer needs to draw a frame.
@@ -703,6 +733,10 @@ struct Stage {
     // the window style's choice screen.
     std::string choiceScript;
     Transition transition;
+    // `draw` / `wipe` / `wipe2` / `wipe3` running: each belongs to its plane (Task_Eff2D_Fade / Wipe / Wipe2 on the
+    // plane's record, Cyanotype 0x071780, 0x072069; stepped by 0x09ca3e), several planes' run side by side and beside
+    // the screen's transition, whatever the story does meanwhile. Not saved.
+    std::vector<Transition> planeFades;
     // The tone of each image slot as sscript keeps it in the slot's record (+276 / +280 / +284,
     // Nekopara): set by `tone` and the tone table, kept when the slot or its layer is cleared
     // (the clear 0x00ef1d leaves it), taken by each image loaded into the slot. Only slots whose
@@ -726,11 +760,34 @@ struct Stage {
     }
 };
 
+// Whether something the stage draws may lie outside the depths [from, to) (Transition::depthFrom): a plane that is set or
+// has a picture, an E-mote bank before the window's faces, a particle layer. In doubt yes.
+bool drawsOutside(const Stage& stage, float from, float to, int32_t mplFaceFrom);
+
+// The pictures `rwmos` and `rfmos` run through (kcTaskRenderWMosaic 0x5032f0, kcTaskRenderFMosaic 0x505200 in
+// Cyanotype's cs2.exe): the screen itself, then for each frame i (of the first half, `rwmos`; of all, `rfmos`) where the
+// block size (int)(i / n x (size - 1) + 1) changes, the one before shrunk to (w - 1 + block) / block + 1 pixels a side. `rwmos`
+// then goes back through the new screen's.
+struct MosaicLevel {
+    int32_t block = 1;
+    uint32_t time = 0;    // the frame it comes at
+    int32_t picture = 0;  // 0 the old screen, 1 the new one
+    int32_t alpha = 255;  // `rfmos`: its opacity over the new screen
+    int32_t w = 0, h = 0;
+};
+std::vector<MosaicLevel> mosaicLevels(const Transition& tr, int32_t width, int32_t height);
+// The one shown at frame t (0x504500 / 0x504320, 0x505dc0 / 0x505be0): the one before the first that is still to come, so
+// never the last; -1 (`rfmos` once the last one's time is there): the new screen alone.
+int32_t mosaicLevelAt(const std::vector<MosaicLevel>& levels, uint32_t t);
+
 // Whether anything smooth motion shows between frames changes on the way from this frame to the next:
 // a picture, plane, camera or E-mote bank on a motion, a fade, a transition, afterimages catching up, a
 // raster wave, an E-mote pose or a particle (where ScenePlayer::foreseeEmotes and foreseeParticles have looked
-// ahead). (Animations, videos, the window and the FE screens keep the game's frames.) In doubt it says yes: the
-// picture between is then the frame's own.
+// ahead). (Animations and videos keep the game's frames; what the scripts draw, the window with it, is
+// Game::foreseeMenus's.) In doubt it says yes: the picture between is then the frame's own.
 bool moves(const Stage& stage, uint64_t frame);
+// Whether a motion moves the object on the way from this frame to the next. `turns`: it is drawn with its motions'
+// turns and scales (a plane, an E-mote bank; an image slot's picture is not).
+bool motionMoves(const Motion& m, uint64_t frame, bool turns);
 
 }  // namespace nyan::cs2

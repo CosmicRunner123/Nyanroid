@@ -22,6 +22,7 @@
 namespace nyan::cs2 {
 
 class SaveStore;
+struct ParticleAhead;
 
 // A message as a string object of its own draws it (a log entry), laid out by the message window's
 // rules (StageRenderer::layoutMessage) with the object's `layout`.
@@ -93,11 +94,23 @@ struct FesQuad {
     bool corners = false;
     std::array<uint32_t, 4> cornerColor{};
     int8_t blend = 0;
+    // Smooth motion (fes_ahead.hpp): which piece of what the scripts show this is, the same in every frame, and
+    // what of it is somewhere else at once in the next. Only lists made to look ahead have them.
+    struct Piece {
+        uint64_t script = 0;  // FesInstance's serial
+        int32_t container = -1, object = -1, n = -1;  // the objects' places in the script, the quad's among theirs
+        static constexpr uint8_t kPlace = 1, kOpacity = 2;
+        uint8_t cut = 0;
+    } piece;
+    // The way to the next frame that has gone by, for what runs on by the frames: a wipe of the screen, a string's
+    // `scrolltype 1` reveal. 0 in a frame's own list.
+    float part = 0;
 };
 
 // A running FE script: its objects, variables and control flow. Driven at 60 frames per second.
 class FesInstance {
 public:
+    ~FesInstance();
     // Engine services a script can request: running the scene engine (`execkcs sscript`).
     struct Host {
         virtual ~Host() = default;
@@ -180,6 +193,8 @@ public:
         virtual void addFont(const std::string&) {}
         virtual std::string defaultFont() { return {}; }
         virtual std::string configFont() { return {}; }
+        // The same for one who only looks: the engine's side of it stays as it is.
+        virtual std::string configFontNow() { return configFont(); }
         virtual void setConfigFont(const std::string&) {}
         // `str` / `apend`'s text with a leading text id looked up (TextIdTable, resolveTextId), as
         // the engines that read language tables do (Love's Sweet Garnish's KoiniKanmiwoSoete.exe
@@ -498,6 +513,7 @@ public:
     // again tests the hover (fitted: the engine's one input side tests every script's buttons
     // together by priority, and buttons coming back, 0x88, ask it to test again).
     void setInputOff(bool off);
+    bool inputOff() const { return inputOff_; }
     // Mouse buttons: PUSH on press, RELEASE on release, slider dragging. _CLICK_L_ / _CLICK_R_ are
     // set on the release, where the engine sets them on the press (0x60e480 event 2, cleared by the
     // release, event 4): kept by the user's decision (2026-11-02) for touch, where a finger going
@@ -656,6 +672,26 @@ public:
     bool mayWipeNext() const;
     // One plane (or other container) as it shows now, nothing else (`baseimg <plane>`).
     std::vector<FesQuad> drawContainer(const std::string& name, uint64_t frame) const;
+
+    // Smooth motion (fes_ahead.cpp). A copy to run one update ahead of this script, which leaves the script, its
+    // screens and everything else as they are: its sounds and requests go nowhere, it asks the engine through `host`
+    // (DryHost), and it stops (Unforeseen) at a statement that may do something outside the script or read what
+    // only the real update may (a random number, a file). The variables are the script's own store: the caller puts
+    // a copy of the numbers in it for the while (VarStore). It keeps no particles.
+    struct Unforeseen {};
+    std::unique_ptr<FesInstance> lookAhead(Host& host) const;
+    // Whether anything of it is on the way from this frame to the next by itself (not by its statements): a motion,
+    // a wipe, a text coming in behind one, particles. In doubt yes.
+    bool goesOn(uint64_t frame) const;
+    // What it shows from this frame to the next as far as its motions take it, for its copy's next picture to be
+    // held against (FesWay).
+    enum class Look : uint8_t { No, Now, Next };
+    std::vector<FesQuad> look(uint64_t frame, Look look) const;
+    bool wipeStarts(uint64_t frame) const;  // a wipe of its own or of a screen of it starts at this frame
+    bool sendsWait() const { return !sends_.empty(); }
+    // Whether a sound of its own or of a screen of it plays whose end it would act on: a `.STOP`, a `wait` for it. No
+    // copy can tell in which update that is.
+    bool actsOnSoundEnd() const;
     // Sound requests from this script and its children.
     std::vector<MediaCommand> takeMedia();
 
@@ -667,7 +703,15 @@ public:
     const std::map<std::string, size_t>& unhandled() const { return unhandled_; }
 
 private:
+    friend class FesWay;
     FesInstance(const AssetIndex& assets, VarStore& globals, std::string name, FesScript script);
+    // For lookAhead, which puts right what points into the one copied.
+    FesInstance(const FesInstance&) = default;
+    FesInstance& operator=(const FesInstance&) = delete;
+    std::optional<int32_t> ident(std::string_view id);
+    std::vector<FesQuad> list(uint64_t frame, Look look) const;
+    uint8_t cuts(const Object& o, uint64_t frame) const;          // FesQuad::Piece::cut
+    uint8_t cutsAnywhere(const Object& o, uint64_t frame) const;  // it or what it is attached to
 
     struct FrameInfo {
         int32_t x = 0, y = 0, w = 0, h = 0, baseX = 0, baseY = 0;
@@ -696,7 +740,7 @@ private:
     bool particleMethod(Object& o, const std::string& m, const std::vector<std::string>& args);
     void syncParticle(Object& o);
     void stepParticles();
-    void particleQuads(const Object& o, std::vector<FesQuad>& out) const;
+    void particleQuads(const Object& o, std::vector<FesQuad>& out, const ParticleAhead* way = nullptr, float part = 0) const;
     // Whether anything moves (cs2.exe 0x601be0: a motion of the object, or of an object inside it,
     // whose running flag +0x9c is still up; mot.int's loops lower it only when stopped), as the
     // update before the frame `at` left it.
@@ -727,33 +771,38 @@ private:
     Affine worldTransform(const Object& o, uint64_t frame, int depth = 0) const;
     float worldAlpha(const Object& o, uint64_t frame, int depth = 0) const;
     void drawSavePanel(const Object& o, const Affine& world, float alpha, uint64_t frame,
-                       std::vector<FesQuad>& out) const;
+                       std::vector<FesQuad>& out, bool unseen = false) const;
 
     const AssetIndex& assets_;
     // ANM scripts by name (`setanm`), parsed when first drawn.
-    mutable std::map<std::string, std::shared_ptr<const AnmScript>> anmScripts_;
+    struct Read;
+    std::shared_ptr<Read> read_;  // what was read from files, the same for the script and its copies
+    std::map<std::string, std::shared_ptr<const AnmScript>>& anmScripts_;
     std::vector<std::string> fontList_;  // `fontcom init`
     bool fontListMade_ = false;
-    std::string startFace() const;
-    std::string fontOf(const Object& o) const;
+    // (`looking`: for a picture that may never be a frame's, Host::configFontNow.)
+    std::string startFace(bool looking) const;
+    std::string fontOf(const Object& o, bool looking = false) const;
     std::shared_ptr<const AnmScript> anmScript(const std::string& name) const;
     VarStore& globals_;
     VarStore locals_;
     ExprEvaluator expr_;
     std::string name_;
-    FesScript script_;
+    std::shared_ptr<const FesScript> source_;
+    const FesScript& script_;
     std::vector<Object> objects_;
     std::unordered_map<std::string, size_t> byName_;
     void revealPlane(const Object& child);
     // A STRING's text box as draw() hands it over (corners in the object's own space), with its
     // reveal; the frames the reveal runs; what `isdraw` answers.
-    FesQuad stringBox(const Object& o, uint64_t frame) const;
+    FesQuad stringBox(const Object& o, uint64_t frame, bool looking = false) const;
     static void styleOf(const Object& o, FesQuad& q);  // the string's own edge switches and weight
-    int64_t revealFrames(const Object& o) const;
+    int64_t revealFrames(const Object& o, bool looking = false) const;
     int32_t stringDrawing(const Object& o) const;
     // Objects (base names) the script itself shows somewhere: `<name> disp <not 0>` or `<name> fade`.
     std::set<std::string> shownByScript_;
     bool wipes_ = false;  // a statement of it begins a wipe, or a script that may (mayWipeNext)
+    std::set<std::string> waitsFor_;  // the objects (base names) it has a `wait` for
     static bool beginsWipe(const FesScript::Statement& st);
     bool waitsForStory() const;
 
@@ -971,7 +1020,7 @@ private:
     std::vector<std::string> pictures(const Object& o) const;
     std::vector<std::string> pictures(const std::string& file) const;  // a name's parts
     bool composite(const Object& o) const;  // an image kind whose name has commas
-    mutable std::unordered_map<std::string, std::vector<std::string>> parts_;  // by name
+    std::unordered_map<std::string, std::vector<std::string>>& parts_;  // by name
     // `cgreg_init`'s table (the FE task's +0x6cc, amakanoPE.exe 0x62c8b0): the groups of the list
     // it named (empty if that list is missing). None before cgreg_init: the gallery commands
     // answer 0. The records are the engine's (Host::cgEntrySeen).
@@ -987,7 +1036,14 @@ private:
     std::vector<Send> sends_;
     Config* config_ = nullptr;
     Host* host_ = nullptr;
-    std::unique_ptr<FesInstance> child_;  // `execfes`
+    struct Child : std::unique_ptr<FesInstance> {
+        using std::unique_ptr<FesInstance>::unique_ptr;
+        using std::unique_ptr<FesInstance>::operator=;
+        Child() = default;
+        Child(const Child&) : std::unique_ptr<FesInstance>() {}  // (lookAhead copies it)
+    };
+    Child child_;  // `execfes`
+    uint64_t launches_ = 0;  // the `execfes` so far: a new child may lie where the last one did
     enum class Launched : uint8_t { None, Fes, Kcs } launched_ = Launched::None;
     bool kcsRunning_ = false;  // this script's `execkcs` program is running (the one `endkcs` ends)
     std::string kcsProgram_;   // the program this script last started
@@ -1025,13 +1081,23 @@ private:
     std::vector<MediaCommand> media_;
     std::map<std::string, size_t> unhandled_;
     std::set<std::string> scriptErrors_;
-    mutable std::unordered_map<std::string, std::map<int32_t, FrameInfo>> frames_;
+    std::unordered_map<std::string, std::map<int32_t, FrameInfo>>& frames_;
     // The hit shapes of TYPE buttons' pictures: a frame's pixels with alpha other than 0, by file and id.
     struct HitMask {
         int32_t w = 0, h = 0;
         std::vector<uint8_t> bits;
     };
-    mutable std::unordered_map<std::string, std::map<int32_t, HitMask>> hitMasks_;
+    std::unordered_map<std::string, std::map<int32_t, HitMask>>& hitMasks_;
+    struct Read {
+        std::map<std::string, std::shared_ptr<const AnmScript>> anmScripts;
+        std::unordered_map<std::string, std::vector<std::string>> parts;
+        std::unordered_map<std::string, std::map<int32_t, FrameInfo>> frames;
+        std::unordered_map<std::string, std::map<int32_t, HitMask>> hitMasks;
+    };
+    uint64_t serial_ = 0;            // told from every other script started, not from its copies
+    bool ahead_ = false;             // a copy (lookAhead)
+    uint64_t aheadSeq_ = 0;          // its count of input entries, going on from all scripts'
+    uint64_t nextEntry();            // the next number of that count
 };
 
 }  // namespace nyan::cs2

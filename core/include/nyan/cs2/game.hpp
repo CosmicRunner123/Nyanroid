@@ -24,6 +24,8 @@
 
 namespace nyan::cs2 {
 
+struct MenusAhead;  // fes_ahead.hpp
+
 // Settings read from config/startup.xml.
 struct GameConfig {
     std::string title;
@@ -75,9 +77,6 @@ public:
     FesInstance* flow() { return flow_.get(); }
     // The resident scripts (adv.xml regident) while the story runs; null slots are unused.
     const std::vector<std::unique_ptr<FesInstance>>& residents() const { return residents_; }
-    // Whether a script drawn over the story may begin a wipe at the next tick, while the story waits
-    // (FesInstance::mayWipeNext; what the story's own lines start is ScenePlayer::mayCommitNext's).
-    bool mayWipeNext() const;
     // True while the scene engine runs (the story, as opposed to title/menu screens).
     bool sceneRunning() const { return sceneRunning_; }
     // True once the game asked to quit (its flow script ended, or an in-game menu's Game End).
@@ -85,6 +84,33 @@ public:
     // The mouse cursor the engine shows now (startup.xml <CURSOR>, cursor.xml, `xchgcursor`), or
     // null for Windows' own arrow. A returned picture stays valid for the game's lifetime.
     const CursorImage* cursor();
+
+    // Smooth motion for what the scripts show (fes_ahead.hpp): their ways from this frame to the next, foreseen by
+    // copies that run the next update in the scripts' order, on a copy of the variables. The game stays as it is.
+    // Once a frame; again after dropMenusAhead, which anything done to a script between two frames asks for. What was on
+    // its way then and has not been touched goes on, even where its next update can no longer be told.
+    struct MenuView {
+        bool windowShown = true;     // the message window's scripts are drawn
+        bool windowHidden = false;   // the player has hidden the window (it takes no input)
+        bool linesRun = false;       // the next step goes on with the story (auto)
+        bool textWipeEnds = false;   // the message's wipe may be through by the next step
+        // Buttons held back, and moves behind them, that go in at the end of the next step (game coordinates).
+        struct Press {
+            bool move, right, down;
+            float x, y;
+        };
+        std::vector<Press> presses;
+    };
+    const MenusAhead& foreseeMenus(const MenuView& view);
+    void dropMenusAhead();
+    // What was foreseen from this frame, if anything was.
+    const MenusAhead* menusAhead() const;
+    // The screen the pointer and the keys go to: a system screen, the choice screen (with the window and the
+    // story beside it), the flow script's while no story runs, a screen the scene started.
+    FesInstance* inputScreen();
+    // A fade between the story and a menu, or a load's, takes its next step in the next tick, which does more than go
+    // on with it.
+    bool fadeTurnsNext() const;
 
     // FesInstance::Host
     void execKcs(const std::string& name) override;
@@ -134,6 +160,7 @@ public:
     void addFont(const std::string& file) override { addFontFile(file); }
     std::string defaultFont() override { return defaultFontFace(); }
     std::string configFont() override { return static_cast<const Game*>(this)->configFont(); }
+    std::string configFontNow() override { return configFontSet_ ? configFont_ : defaultFontFace(); }
     void setConfigFont(const std::string& face) override;
     std::optional<int32_t> textLineCount(const FesQuad& q) override {
         return textLines_ ? textLines_(q) : std::nullopt;
@@ -257,7 +284,7 @@ public:
     // 16 frames out, the load, 16 frames back in (0x093ec8 states 7-9 and 3-4). While it runs
     // the story takes no input; screenFade() is the black overlay's opacity, 0..1.
     bool loading() const { return fadeStep_ != FadeStep::None; }
-    float screenFade() const;
+    float screenFade(float part = 0) const;  // `part`: that part of the way to the next frame
     // The in-game menus through sscript's black fade (every sscript alike: config state 19,
     // save / load state 7; Cyanotype 0x0df292 / 0x0d4288, Amakano 1 0x0ceaf3 / 0x0c4444). With
     // adv.xml etc/erase/config (or /save) on, which main.kcs reads with 1 as the default, the
@@ -282,7 +309,7 @@ public:
     bool menuHidesStory() const {
         return menuStep_ == MenuStep::Open && systemScreen_ != nullptr && (menuScreen_ == "saveload" ? eraseSave_ : eraseConfig_);
     }
-    float menuFade() const;
+    float menuFade(float part = 0) const;
     bool hasLastChoice() const { return player_.lastChoice().has_value(); }
 
     // Reading settings from the engine config (the options screens write them), interpreted
@@ -689,6 +716,7 @@ private:
     void loadDictionary();
     void resetVars();
     uint64_t lastGlobalCheck_ = 0;
+    std::unique_ptr<MenusAhead> menusAhead_, menusBefore_;  // (before: as it was when last dropped)
 
     // startup.xml <VOICE>: sound channels with their file prefix, group and archive.
     std::vector<VoiceEntry> voices_;

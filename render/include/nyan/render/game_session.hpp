@@ -30,10 +30,11 @@ public:
     void frame(int width, int height, GLuint target = 0) override;
     void step() override;
     void renderFrame(int width, int height, GLuint target = 0) override;
-    uint64_t frameNumber() const override { return game_->player().frame(); }
+    uint64_t frameNumber() const override { return game_->player().framesRun(); }
 
     // Smooth motion: the story's pictures, planes, transitions, characters' poses and particles at the moment itself
-    // (cs2::Moment), all else as at the frame. Presentation only: the steps, and all that is kept of the frames, are the same
+    // (cs2::Moment), what the FE scripts draw on its way to the next frame where that is foreseen (cs2::MenusAhead), all
+    // else as at the frame. Presentation only: the steps, and all that is kept of the frames, are the same
     // with it on or off.
     bool supportsSmoothMotion() const override { return true; }
     bool smoothMotion() const override { return smooth_; }
@@ -138,7 +139,10 @@ private:
     JumpPhase jumpPhase_ = JumpPhase::None;
     uint32_t jumpFrame_ = 0;
     void stepJump();
-    float jumpFade() const;
+    float jumpFade(float part = 0) const;
+    bool jumpTurnsNext() const;  // its phase ends with the next step
+    float fade(float part) const;
+    const cs2::MenusAhead& menusAhead() const;
     bool windowHidden_ = false;
     uint64_t textStart_ = 0;  // when the text now shown went up: a new message shows the window again
     float mouseVX_ = 0, mouseVY_ = 0;

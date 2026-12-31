@@ -34,6 +34,10 @@ public:
     void update(const MessageWindow& window, bool waitingForInput, uint64_t frame, bool atPage = false);
 
     bool active() const { return instance_ != nullptr; }
+    // Smooth motion: whether the update for `frame` with this window tells its scripts nothing, so that copies of
+    // them need only their own updates (Game::foreseeMenus).
+    bool quietAt(const MessageWindow& window, bool waitingForInput, uint64_t frame, bool atPage) const;
+    const std::vector<std::unique_ptr<FesInstance>>& side() const { return side_; }
     // While a window extra-button screen is open the window is hidden (sscript's ex-btn entry
     // 0x0e156b: MES_SHOW with \0 = 0, the window script asleep; its exit shows it again).
     void setSuppressed(bool on) { suppressed_ = on; }
@@ -65,9 +69,10 @@ public:
     void pointerMove(float x, float y);
     // The window takes no input (a screen over it, hidden): its scripts' hover re-tests wait.
     void setInputOff(bool off) {
-        if (instance_) instance_->setInputOff(off || !shown_);
-        for (auto& side : side_) side->setInputOff(off || !sideShown_);
+        if (instance_) instance_->setInputOff(inputOff(off, false));
+        for (auto& side : side_) side->setInputOff(inputOff(off, true));
     }
+    bool inputOff(bool off, bool side) const { return off || !(side ? sideShown_ : shown_); }  // (a script beside it, or its own)
     bool click(float x, float y);
     // The input entry of the window's scripts that would take the pointer at (x, y) (its own, the
     // screens it started, the scripts beside it), to rank against another screen's (the choice
@@ -142,7 +147,7 @@ public:
     void setTextColor(uint32_t argb);
     // Where the renderer laid the message text's end (relative to the text box); an NVL window
     // waiting for a click places its mark there again when it moves.
-    void setTextEnd(int32_t x, int32_t y);
+    bool setTextEnd(int32_t x, int32_t y);  // true if it had been elsewhere
     // The window script's current text / name colours (`str` / `name` STRING layout), 0 if unknown.
     uint32_t textColor() const;
     // The face plane's, the `name` string's and the message string's priorities and places in the

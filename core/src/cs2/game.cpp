@@ -1,5 +1,6 @@
 #include "nyan/cs2/game.hpp"
 
+#include "nyan/cs2/fes_ahead.hpp"
 #include "nyan/cs2/font_select.hpp"
 #include "nyan/cs2/kcs_code.hpp"
 #include "nyan/cs2/pe_resources.hpp"
@@ -47,6 +48,9 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     : folder_(std::move(folder)), assets_(AssetIndex::load(*folder_)), player_(assets_, vars_), mixer_(mixer) {
     PhaseTimes::startPart("archives");
     seedRandomFromClock();  // at startup, as the exe (0x7669e0)
+    // A save's motions keep how long they have run, so a load needs that many frames behind it (about five hours).
+    player_.startClock(1ull << 20);
+    lastGlobalCheck_ = player_.frame();
     loadConfig();
     loadSoundConf();
     loadNameTable();
@@ -54,6 +58,10 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // The window face banks start at `mpl 8` in Nekopara's sscript (2.6.1.76; objects 75 on) and at
     // `mpl 10` in Amakano's (2.6.1.90; 77 on): the sscript constant, gated on the engine's version.
     player_.setMplFaceFrom(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 8 : 10);
+    // From 2.6.1.90 on `rdraw`'s callback starts its time again at each of its first three pictures (step 1: Cyanotype
+    // 0x501a78, Yukikoi 0x552238, Amakano 2 Perfect Edition 0x58aec8, Happiness 2 0x5012a8; no older exe has it, nor
+    // any other transition).
+    player_.setDrawDelay(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 1 : 3);
     player_.setWaitTagFrames(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 0 : 120);
     // The voice check (Cyanotype 0xa8833, REBELLIONS 0x08f5db): its <VOICE> entry not muted by
     // `voiceoff`, then the config's play for its character (native 606).
@@ -84,6 +92,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // The same two, Fruit's (0x09685f) and Ikinari's (0x092f76), let the voices play on under a
         // `fes` / `fesjs` screen; the later ones stop them (ScenePlayer::setScreenStopsVoices).
         player_.setScreenStopsVoices(laterSscript);
+        player_.setWipeSetup(laterSscript ? 1 : 0);
         // The pick map's read (native 897) is in the choice screen's start of the sscripts that give
         // the options their read flags (local 150 + i; see openChoiceScreen): once each in
         // Cyanotype's / Happiness 2's, Amakano 2's and Yukikoi's, in no other sscript.
@@ -837,22 +846,10 @@ void Game::applyBusVolumes() {
 bool Game::cgEntrySeen(const std::string& entry) { return player_.cgEntrySeen(entry); }
 
 bool Game::startMovie(const std::string& name, int32_t skipMode, int32_t volume) {
-    // The scripts name a movie without its extension; the engine plays the kinds its DirectShow
-    // setup knows (cs2.exe 0x6fcc40, by extension: mpg, mpa, mpv, dat, avi, mov, wav, wmv, webm,
-    // ogv, hap), so take the first of those movie.int has. MPEG-1 decodes with pl_mpeg, the rest
-    // with FFmpeg (Nekopara's WMV), both read from the archive as it plays. One that can't be read
-    // is skipped.
-    static constexpr const char* kKinds[] = {"mpg", "mpa", "mpv", "dat", "avi", "mov", "wav", "wmv", "webm", "ogv", "hap"};
-    std::optional<AssetRef> ref;
+    // MPEG-1 decodes with pl_mpeg, the other kinds with FFmpeg (Nekopara's WMV), both read from the archive as
+    // it plays. One that can't be read is skipped.
     std::string ext;
-    if (size_t dot = name.rfind('.'); dot != std::string::npos && dot + 1 < name.size()) {
-        ref = assets_.find(name);
-        ext = toLowerAscii(name.substr(dot + 1));
-    }
-    for (const char* k : kKinds) {
-        if (ref) break;
-        if ((ref = assets_.find(name + "." + k))) ext = k;
-    }
+    const std::optional<AssetRef> ref = movieRef(assets_, name, &ext);
     movie_ = Movie{};
     if (ref && ext == "mpg") movie_.mpeg = media::MpegVideo::open(ref->archive->openEntry(*ref->entry));
     else if (ref) movie_.ffmpeg = media::FfmpegVideo::open(ref->archive->openEntry(*ref->entry));
@@ -951,6 +948,9 @@ void Game::applyScriptDefaults() {
 
 void Game::setSaveDirectory(const std::string& dir) {
     saves_ = SaveStore(dir);
+    saves_.log = [this](const std::string& m) {
+        if (player_.log) player_.log(m);
+    };
     loadedGlobal_ = saves_.loadGlobal();
     choicePicked_ = loadedGlobal_ && loadedGlobal_->choicePicked;
     if (loadedGlobal_) {
@@ -1440,12 +1440,6 @@ void Game::startResidents() {
     }
 }
 
-bool Game::mayWipeNext() const {
-    auto may = [](const std::unique_ptr<FesInstance>& f) { return f && f->mayWipeNext(); };
-    return restartFlow_ || may(flow_) || std::any_of(residents_.begin(), residents_.end(), may) ||
-           std::any_of(player_.displayScripts().begin(), player_.displayScripts().end(), may);
-}
-
 void Game::residentLabel(const std::string& label, const std::vector<int32_t>& args) {
     for (auto& r : residents_) {
         if (r && r->hasLabel(label)) r->invoke(label, args);
@@ -1691,6 +1685,7 @@ void Game::openMenu(const std::string& name) {
         open();
         return;
     }
+    player_.closeEffects();
     // A `fex` screen up (sscript states 20 / 21) sleeps as the menu starts (native 647 with 1:
     // Amakano 2 sscript 0x0f3871 / 0x0f38bf / 0x0f390d for requests 1004 / 1000 / 1001, 0x0f3341 /
     // 0x0f3444 / 0x0f381d for 19 / 20 / 23; Amakano 1 0x0d9edd..; Amakano+ 0x0dc617..): its script
@@ -1792,12 +1787,17 @@ void Game::menuClosed(bool save, int32_t code) {
     window_->setMenuHidden(false);
 }
 
-float Game::menuFade() const {
+float Game::menuFade(float part) const {
     if (menuBlack_) return 1.0f;
-    if (menuStep_ == MenuStep::Out) return static_cast<float>(menuFrame_) / static_cast<float>(kMenuFadeOut);
+    if (menuStep_ == MenuStep::Out) return (static_cast<float>(menuFrame_) + part) / static_cast<float>(kMenuFadeOut);
     if (menuStep_ != MenuStep::In) return 0.0f;
     if (menuFrame_ < kMenuHold) return 1.0f;
-    return 1.0f - static_cast<float>(menuFrame_ - kMenuHold) / static_cast<float>(kMenuFadeIn);
+    return 1.0f - (static_cast<float>(menuFrame_ - kMenuHold) + part) / static_cast<float>(kMenuFadeIn);
+}
+
+bool Game::fadeTurnsNext() const {
+    return (menuStep_ == MenuStep::Out && menuFrame_ + 1 >= kMenuFadeOut) || (menuStep_ == MenuStep::In && menuFrame_ + 1 >= kMenuHold + kMenuFadeIn) ||
+           (fadeStep_ != FadeStep::None && fadeFrame_ + 1 >= kLoadFadeFrames);
 }
 
 std::map<std::string, int32_t> Game::confGroup(const std::string& prefix) const {
@@ -1849,12 +1849,14 @@ bool Game::autoDue() const {
     if (player_.state() == ScenePlayer::State::WaitKey)
         return player_.frame() >= autoFrom(player_.waitKeyFrame()) + autoWaitFrames(0);
     // sscript 0x0643fe / 0x064505: auto goes on once the clock reaches the deadline set as the
-    // message went up, unless `waitpcm` is on and a voice still plays (0x06453e). The sscript also
-    // holds while images or planes are busy (0x067aff, 0x08b64c); we hold until the text is out.
+    // message went up, unless `waitpcm` is on and a voice still plays (0x06453e), a one-shot motion or a
+    // plane's effect runs (0x067aff), a render transition is up (0x08b64c), the window draws or, in the sscripts
+    // with E-mote banks, one of them is animating (Cyanotype 0x089c23-0x089d17).
     if (player_.state() != ScenePlayer::State::Input || player_.rerunPending()) return false;
     const auto& w = player_.stage().window;
     if (w.revealed < w.revealTotal()) return false;
     if (player_.frame() < autoFrom(player_.inputFrame()) + autoWaitFrames(player_.inputChars())) return false;
+    if (player_.busy()) return false;
     // Sped up (level 2 or more) auto does not wait for the voice (Yukikoi 0x089099).
     return !(autoLevel_ <= 1 && conf("waitpcm", 1) && voicePlaying());
 }
@@ -2255,10 +2257,12 @@ bool Game::hasQuickSave() {
 }
 
 int32_t Game::rotatingSlot(int32_t start, int32_t count) {
-    // The first empty slot of the range, else the oldest one is replaced.
+    // The first empty slot of the range, else the oldest one is replaced. One whose file can't be read is left
+    // alone while there is another.
     int32_t slot = -1;
     int64_t oldest = 0;
     for (int32_t s = start; s < start + count; ++s) {
+        if (saves_.unread(s)) continue;
         const SaveFile* existing = saves_.get(s);
         if (!existing) return s;
         if (slot < 0 || existing->time < oldest) {
@@ -2266,7 +2270,7 @@ int32_t Game::rotatingSlot(int32_t start, int32_t count) {
             oldest = existing->time;
         }
     }
-    return slot;
+    return slot < 0 ? start : slot;
 }
 
 void Game::autosave() {
@@ -2624,7 +2628,7 @@ void Game::sendSpeaker(const std::string& speaker, const std::string& name) {
     if (sjisToUtf8(sjis) != name) sjis = name;
     const int32_t id = nameId(speaker);
     if (player_.log && std::getenv("NYAN_FES_TRACE"))
-        player_.log("name " + std::to_string(id) + " " + speaker + " @" + std::to_string(player_.frame()));
+        player_.log("name " + std::to_string(id) + " " + speaker + " @" + std::to_string(player_.framesRun()));
     window_->setName(id, sjis);
 }
 
@@ -2688,6 +2692,7 @@ bool Game::openExtraButton(int32_t n) {
 
 bool Game::quickSave() {
     if (quickStart_ < 0 || quickCount_ <= 0) return false;
+    if (sceneRunning_) player_.closeEffects();
     auto f = captureSave(false);
     if (!f) return false;
     int32_t slot = rotatingSlot(quickStart_, quickCount_);
@@ -2751,8 +2756,8 @@ void Game::stepFade() {
     }
 }
 
-float Game::screenFade() const {
-    float t = static_cast<float>(fadeFrame_) / static_cast<float>(kLoadFadeFrames);
+float Game::screenFade(float part) const {
+    const float t = (static_cast<float>(fadeFrame_) + part) / static_cast<float>(kLoadFadeFrames);
     switch (fadeStep_) {
     case FadeStep::Out: return t;
     case FadeStep::In: return 1.0f - t;
@@ -2781,7 +2786,7 @@ void Game::syncWindowEvents() {
         if (!currentKey_.empty()) markRead(currentKey_);
         currentKey_ = key;
         currentRead_ = !key.empty() && isRead(key);
-        if (player_.log && std::getenv("NYAN_READ_TRACE")) player_.log("message " + key + (currentRead_ ? " read" : " new") + " @" + std::to_string(player_.frame()));
+        if (player_.log && std::getenv("NYAN_READ_TRACE")) player_.log("message " + key + (currentRead_ ? " read" : " new") + " @" + std::to_string(player_.framesRun()));
         if (!key.empty() && sceneRunning_) {
             sendSpeaker();
             bool colour = currentRead_ && conf("enable_readcol", 0) != 0;
@@ -2796,6 +2801,7 @@ void Game::syncWindowEvents() {
 }
 
 void Game::tick() {
+    menusAhead_.reset(), menusBefore_.reset();
     // The glossary's handle is the engine's: restored variables (global data, a save) never take
     // it away.
     if (dictionaryVar_ >= 0 && dictionary_.loaded() && vars_.get(dictionaryVar_) != 1) vars_.set(dictionaryVar_, 1);
@@ -2811,12 +2817,13 @@ void Game::tick() {
     player_.setSceneAnimations(conf("enable_sceneanm", 1) != 0);
     stepFade();
     stepMenu();
+    player_.setLinesHeld(menuStep_ != MenuStep::None);
     player_.tick();
     // The load and the returns hide it too (MES_SHOW 0) until their step runs (ScenePlayer::retypeStep).
     window_->setDramaHidden(player_.dramaVoice() || player_.rerunPending());
     stepTouch();
     // The scene's own auto mode (`auto on`) runs whatever the player's auto button says.
-    if (player_.sceneAuto() && !systemScreen_ && !selectScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
+    if (player_.sceneAuto() && !systemScreen_ && menuStep_ == MenuStep::None && !selectScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
     if (sceneRunning_ && player_.state() == ScenePlayer::State::Ended) {
         // The story returned to the title (`title` command or end of the route).
         sceneRunning_ = false;

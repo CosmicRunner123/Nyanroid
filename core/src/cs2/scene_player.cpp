@@ -27,15 +27,44 @@ namespace {
 
 constexpr uint32_t kMaxLinesPerTick = 200000;
 
-std::vector<std::string> splitArgs(std::string_view text) {
+// A line's words, as native 519 splits them (Nekopara's cs2.exe 0x6a57c0, Hatsumira's 0x648eb0, Fruit's 0x5560f0): at
+// spaces, a `( ... )` whole with its spaces and the brackets inside it (0x6a5330), and one right after a letter a word
+// of its own. `(:text)` is the text alone (`inner`: not in the engines before 2.6.1.72, read in Fruit's).
+std::vector<std::string> splitArgs(std::string_view text, bool inner = true) {
     std::vector<std::string> out;
-    size_t i = 0;
-    while (i < text.size()) {
-        while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) ++i;
-        size_t start = i;
-        while (i < text.size() && text[i] != ' ' && text[i] != '\t') ++i;
-        if (i > start) out.emplace_back(text.substr(start, i - start));
+    std::string word;
+    char before = 0;  // the word's last character outside brackets
+    auto end = [&] {
+        if (!word.empty()) out.push_back(std::move(word));
+        word.clear();
+        before = 0;
+    };
+    for (size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == ' ' || c == '\t') {
+            end();
+            ++i;
+        } else if (c == '(') {
+            if ((before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z')) end();
+            const size_t from = i;
+            int depth = 0;
+            while (i < text.size()) {
+                if (text[i] == '(') ++depth;
+                else if (text[i] == ')' && --depth == 0) break;
+                ++i;
+            }
+            const bool closed = i < text.size();
+            if (closed) ++i;
+            std::string_view group = text.substr(from, i - from);
+            if (inner && closed && group.size() > 2 && group[1] == ':') group = group.substr(2, group.size() - 3);
+            word += group;
+        } else {
+            word += c;
+            before = c;
+            ++i;
+        }
     }
+    end();
     return out;
 }
 
@@ -57,7 +86,7 @@ size_t countChars(std::string_view raw, bool utf8) {
 
 bool isNumberLike(const std::string& s) {
     return !s.empty() && (std::isdigit(static_cast<unsigned char>(s[0])) || s[0] == '-' || s[0] == '#' ||
-                          s[0] == '(' || s[0] == '@');
+                          s[0] == '(' || s[0] == '@' || s[0] == '+');
 }
 
 std::optional<Layer> layerFromWord(const std::string& w) {
@@ -115,6 +144,12 @@ std::pair<int32_t, int32_t> arcEnd(const Motion& m) {
     double a0 = m.a[0] * kRad, a1 = m.a[1] * kRad;
     return {static_cast<int32_t>(std::lround(m.a[2] * (std::cos(a1) - std::cos(a0)))),
             static_cast<int32_t>(std::lround(-m.a[3] * (std::sin(a1) - std::sin(a0))))};
+}
+
+// The same for a plane's depth, the arc's sixth number (motArc rounds it too).
+int32_t arcEndZ(const Motion& m) {
+    constexpr double kRad = 3.14159265358979323846 / 180.0;
+    return static_cast<int32_t>(std::lround(m.a[4] * (std::cos(m.a[1] * kRad) - std::cos(m.a[0] * kRad))));
 }
 
 // A one-shot `arc` on an image or a plane moves the object's position to where the arc ends, at its
@@ -190,6 +225,81 @@ uint8_t moveEase(const std::string& w) {
     return 0;
 }
 
+// `stop` ends an mcfade where it is: the opacity it last set stays; an mccfade's colour too (it
+// writes the object's colour, which stays as it was last written).
+void holdMotionAlpha(Tween& alpha, const std::vector<Motion>& motions, uint64_t now, uint32_t* color = nullptr,
+                     bool* visible = nullptr) {
+    const MotionState s = evaluate(motions, now);
+    if (s.setAlpha >= 0) alpha = Tween::constant(s.setAlpha);
+    if (color && s.hasColor) *color = s.color | 0xFF000000u;
+    if (visible && s.setVisible >= 0) *visible = s.setVisible != 0;  // mcdisp's flag stays as last set
+}
+
+// `stop` (sscript 0x038e20 -> native 314 -> cs2.exe 0x789860): every motion of the object gets its
+// stop flag (0x78a5b0: the motion's +0xa0, mot.int's m[0x80000098]) and ends at its next update,
+// its delay skipped (0x78a4d0). The one-shot motions take their end values (motMove, motFade, ...:
+// "time >= frames or stopped" adds the whole change), mcMove one cycle on (it adds its whole move),
+// mcRot, mcScale, mcScaleCos, mcScaleSin and mcSpline what they add at that moment (leaveLoops), mcShake, mcArc, mcPend
+// and mcQuake nothing (back to where they started), and mcFade's opacity stays (it sets it;
+// holdMotionAlpha). Classic moves and fades are tweens here.
+void finishTween(Tween& t, uint64_t now) {
+    if (!t.done(now)) t = Tween::constant(t.value(t.start + t.frames));
+}
+
+// The loops that work out their value and then end: their last update's value stays on the object. mcRot.kcs asks for the
+// stop flag at 0x0004ce, mcScaleCos.kcs at 0x0004c8, after they have added to it; mcSpline.kcs raises its end (native 38) at
+// 0x000088 and goes on to the point (the same files in Hatsumira, Love's Sweet Garnish and Ikinari Anata; mcArc.kcs and
+// mcShake.kcs leave before adding anything). In that update no motion is left, so sscript writes the object's values
+// into its record (Cyanotype 0x08c654 -> 0x08c866: natives 311, 296, 302).
+template <class T, class Pred>
+void leaveLoops(T& o, uint64_t now, Pred stopped) {
+    std::vector<Motion> loops;
+    for (const auto& m : o.motions) {
+        using K = Motion::Kind;
+        if (m.loop && stopped(m) && (m.kind == K::Rotate || m.kind == K::ScaleCos || m.kind == K::ScaleSaw ||
+                                     m.kind == K::SwingScale || (m.kind == K::Path && m.a[0] != 0)))
+            loops.push_back(m);
+    }
+    if (loops.empty()) return;
+    const MotionState s = evaluate(loops, now);
+    if (s.hasPos) {
+        o.x = Tween::constant(static_cast<int32_t>(std::lround(s.x)));
+        o.y = Tween::constant(static_cast<int32_t>(std::lround(s.y)));
+    }
+    o.rotation += s.rotation;
+    if constexpr (std::is_same_v<T, Plane>) {
+        o.rotX += s.rotX, o.rotY += s.rotY;
+        o.scaleX = (s.setScaleX >= 0 ? s.setScaleX : o.scaleX + s.addScaleX) * s.scaleX;
+        o.scaleY = (s.setScaleY >= 0 ? s.setScaleY : o.scaleY + s.addScaleY) * s.scaleY;
+    } else {
+        auto size = [&](Tween& t, float set, float add, float times) {
+            const float own = static_cast<float>(t.value(t.start + t.frames));
+            const float v = (set >= 0 ? set * 100.0f : own + add * 100.0f) * times;
+            if (v != own) t = Tween::constant(static_cast<int32_t>(std::lround(v)));
+        };
+        size(o.scaleX, s.setScaleX, s.addScaleX, s.scaleX);
+        size(o.scaleY, s.setScaleY, s.addScaleY, s.scaleY);
+    }
+}
+
+template <class T>
+void stopMotions(T& o, uint64_t now) {
+    if constexpr (std::is_same_v<T, Plane>) holdMotionAlpha(o.alpha, o.motions, now, &o.color, &o.visible);
+    else holdMotionAlpha(o.alpha, o.motions, now, nullptr, &o.visible);
+    for (const auto& m : o.motions) {
+        if (m.kind == Motion::Kind::Move && m.loop) {
+            o.x = Tween::constant(static_cast<int32_t>(std::lround(m.a[2])));
+            o.y = Tween::constant(static_cast<int32_t>(std::lround(m.a[3])));
+        }
+    }
+    for (Tween* t : {&o.x, &o.y, &o.alpha}) finishTween(*t, now);
+    if constexpr (std::is_same_v<T, Plane>) finishTween(o.z, now);
+    leaveLoops(o, now, [](const Motion&) { return true; });
+    bakeSplines(o.motions, o.x, o.y, now, true, [](const Motion&) { return true; });
+    o.motions.clear();
+    o.delay = 0;
+}
+
 }  // namespace
 
 const char* toString(Layer layer) {
@@ -212,6 +322,8 @@ const char* toString(ScenePlayer::State s) {
     case ScenePlayer::State::WaitPcm: return "wait-pcm";
     case ScenePlayer::State::WaitMpl: return "wait-mpl";
     case ScenePlayer::State::View: return "view";
+    case ScenePlayer::State::FrameFade: return "frame-fade";
+    case ScenePlayer::State::MovieOpen: return "movie-open";
     }
     return "?";
 }
@@ -269,6 +381,8 @@ void ScenePlayer::start(const std::string& scene) {
     pending_ = Stage{};
     shown_ = Stage{};
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     collectingChoices_ = false;
     autoMode_ = false;
     forceMesDel_ = false;
@@ -299,6 +413,8 @@ void ScenePlayer::stop() {
     pending_ = Stage{};
     shown_ = Stage{};
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     closeScreen();
     endDisplayScripts();  // sscript's tasks end with it
     scene_.reset();
@@ -369,7 +485,7 @@ void ScenePlayer::setTextLanguage(const std::string& prefix, const std::string& 
 void ScenePlayer::block(State s) {
     state_ = s;
     if (log && std::getenv("NYAN_STATE_TRACE"))
-        log(std::string("block ") + toString(s) + " at " + sceneName_ + ":" + std::to_string(pc_) + " f" + std::to_string(frame_));
+        log(std::string("block ") + toString(s) + " at " + sceneName_ + ":" + std::to_string(pc_) + " f" + std::to_string(framesRun()));
     // The engine updates at least once before the script goes on, so what a `pos` replaced in this
     // block is no longer "the value the last update left" for the next one (a skip runs several
     // blocks in one of our frames).
@@ -543,6 +659,8 @@ std::optional<ScenePlayer::Resume> ScenePlayer::capture() const {
     r.state = atScreen ? State::Running : state_;
     r.pending = pending_;
     r.shown = shown_;
+    r.shown.transition.from.reset();  // no load takes a transition up again: no old stages kept for the backlog
+    r.shown.planeFades.clear();
     r.shown.window.revealed = r.shown.window.revealTotal();
     r.title = title_;
     r.bgm = bgm_;
@@ -889,7 +1007,11 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     }
     rereadSways();
     shown_.transition = Transition{};
+    shown_.planeFades.clear();
+    pending_.planeFades.clear();
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     title_ = r.title;
     collectingChoices_ = false;
     state_ = r.state;
@@ -1021,6 +1143,7 @@ void ScenePlayer::tick() {
         return a.second.player.expired() || (!has(shown_) && !has(pending_));
     });
     ++frame_;
+    if (endedAt_ && endedAt_ < frame_) oldAgain_.reset(), endedAt_ = 0;  // (a click's is given the frame to come)
     endSoundMotions(frame_);  // the last frame's sound update
     dropFinishedArcs(pending_, frame_);
     dropFinishedArcs(shown_, frame_);
@@ -1088,50 +1211,38 @@ void ScenePlayer::tick() {
 
     if (held_) return;
     // The click's skip flag: a render transition up ends (on PC a click during one of Nekopara's
-    // `rwipe` transitions showed the next screen at once).
-    if (skipFlag_) {
-        // While the flag is up, sscript's per-frame skip (0x08a765 -> 0x0b79e1) closes each running
-        // render transition, effect kinds 2-8 (0x0b7101: natives 528 and 67, the record cleared):
-        // `rdraw`, `rwipe` / `rwipe2`, `rwmos`, `rfmos`, `wbreak`, `rpflip`, `rcflip`. The 2D ones
-        // (`draw`, `wipe`, `wipe2`) are not in that table and run on.
-        for (Stage* st : {&shown_, &pending_}) {
-            if (st->transition.active(frame_) && st->transition.render) st->transition.frames = 0;
+    // `rwipe` transitions showed the next screen at once). Skip mode and the held key raise it each frame
+    // (0x08a670: the flag |= the skip test 0x016081; Fruit 0x064c0c, Nekopara 0x086f2e, Amakano 2 0x089bda).
+    // The classic motions and the planes' effects end with it (sscript's per-frame update, Nekopara 0x0888aa,
+    // Cyanotype 0x08c213).
+    // The scene's step comes before that check. In a `wait N` or a bare `wait` it finds the flag up first: its first use is
+    // the window's drawing (MES_ISDRAW: its fade, the text still coming), which ends and takes the flag with it (0x0020aa /
+    // 0x002422: MES_DRAW, MES_SKIP), so the effects run on; `wait N` is over with that. With nothing drawing but something
+    // running the step still waits, the update ends that, and the lines go on in the next frame (Nekopara 0x085dd6;
+    // Cyanotype's bare wait 0x0896b0, `wait N` 0x08a4e8, Fruit's 0x064098 / 0x064aa6).
+    const bool flag = skipFlag_ && keySkip_ != 0;
+    bool waits = false;
+    if (flag && !linesHeld_ && (state_ == State::WaitFrames || state_ == State::WaitAnimation)) {
+        if (windowDrawing()) {
+            finishWindowDrawing();
+            setSkipFlag(false, state_ == State::WaitFrames ? "window drawing (wait N)" : "window drawing (wait)");
+        } else {
+            waits = !animationsDone();
         }
     }
-    // Skipping and the skip flag: the classic motions end at once (setSkipping; sscript's per-frame
-    // update 0x0888aa calls 0x08a765 while the flag is up), unless a render transition holds them
-    // (0x0b984d reads only the render effects' records, kinds 2-8, by their phase; fitted: any
-    // part of one while it runs). A 2D `draw` / `wipe` does not.
-    if (((skipping_ && keySkip_ != 0 && skipsNow()) || skipFlag_) && !(shown_.transition.active(frame_) && shown_.transition.render)) {
-        finishClassicMotions(pending_);
-        finishClassicMotions(shown_);
-    }
-    // The waits with the flag up (Nekopara's per-frame checks 0x085dd6): its first use is the
-    // window's drawing (MES_ISDRAW: its fade, the text still coming), which ends and takes the
-    // flag with it (0x0020aa / 0x002422: MES_DRAW, MES_SKIP).
-    const bool flag = skipFlag_ && keySkip_ != 0;
+    if (skips()) endEffects(frame_);
+    if (waits && endedAt_ == frame_) ++endedAt_;  // for the lines of the frame they go on in
+    // The 2D transitions over by now (0x09ca3e clears their marks on the plane).
+    for (Stage* st : {&shown_, &pending_}) std::erase_if(st->planeFades, [&](const Transition& f) { return !f.active(frame_); });
+    if (linesHeld_) return;
     switch (state_) {
     case State::WaitFrames:
-        // `wait N` (0x086da6): with the flag through once nothing is drawing or moving, else at its frame.
-        if (flag) {
-            if (windowDrawing()) {
-                finishWindowDrawing();
-                setSkipFlag(false, "window drawing (wait N)");
-                state_ = State::Running;
-            } else if (animationsDone()) {
-                state_ = State::Running;
-            }
-        } else if (frame_ >= waitUntil_) {
-            state_ = State::Running;
-        }
+        // `wait N` (0x086da6): with the flag through once nothing is moving, else at its frame.
+        if (flag ? !waits : frame_ >= waitUntil_) state_ = State::Running;
         break;
     case State::WaitAnimation:
         // A bare `wait` (0x085efc): until no transition or classic motion runs.
-        if (flag && windowDrawing()) {
-            finishWindowDrawing();
-            setSkipFlag(false, "window drawing (wait)");
-        }
-        if (animationsDone()) state_ = State::Running;
+        if (!waits && animationsDone()) state_ = State::Running;
         break;
     case State::WaitSe:
     case State::WaitPcm:
@@ -1140,6 +1251,12 @@ void ScenePlayer::tick() {
         break;
     case State::View:
         stepView();
+        break;
+    case State::FrameFade:
+        stepFrameFade();
+        break;
+    case State::MovieOpen:
+        stepMovieOpen();
         break;
     case State::WaitMpl:
         // The first check only moves code -17 on to -18 (0x086aed), so at least two frames. The
@@ -1163,12 +1280,88 @@ void ScenePlayer::tick() {
         break;
     }
     if (state_ == State::Running && !rerunAt_) run();  // not while a load fades back
+    // The `motcut` setting: with the skip flag down the update after the lines ends everything, set up or not (setMotionCut).
+    if (motionCut_ && !skips()) endEffects(frame_ + 1, true);
+}
+
+bool ScenePlayer::skips() const {
+    return skipFlag_ || (skipping_ && keySkip_ != 0 && skipsNow());
+}
+
+bool ScenePlayer::startsRender() {
+    // What `rdraw`, `rwipe`, `rwmos`, `rfmos`, `wbreak`, `rpflip` and `rcflip` ask first (Cyanotype `rdraw` 0x07ad05,
+    // Nekopara 0x078ad1; every game's the same): nothing while the scene jumps, with the skip flag up or the skip
+    // test true, or while another render transition is up (0x0bce46: asked for this frame or running).
+    if (jumping_ || skips()) return false;
+    if (!renderTransitionUp()) return true;
+    // Then the keyword does nothing itself, but the look-ahead before these lines has found it and drawn the old
+    // picture again: the stage as it was, without the running transition (see Transition::pictured). `rdraw`, `wbreak`,
+    // `rpflip` and `rcflip` draw from that one picture (Cyanotype 0x501be5, 0x507999, 0x508849, 0x509dac); `rwipe` and
+    // the mosaics keep copies of their own (0x501c80, 0x5032f0). Fitted: a keyword behind an `if` counts as reached
+    // when the `if` holds, and one the lines stop short of does not.
+    const Transition& tr = shown_.transition;
+    using Kind = Transition::Kind;
+    if (!oldAgain_ && tr.render && tr.active(frame_) &&
+        (tr.kind == Kind::Fade || tr.kind == Kind::Break || tr.kind == Kind::PageFlip || tr.kind == Kind::CellFlip))
+        oldAgain_ = oldPicture();
+    return false;
+}
+
+void ScenePlayer::endEffects(uint64_t step, bool always) {
+    // What a page that is left (a click, auto, skipping: the scene step's end, Cyanotype 0x08a5da) and the skip flag
+    // end, in one call (Cyanotype 0x08e1d1, Nekopara 0x08a765, Fruit 0x067d78): each object's group 0 motions, its 2D
+    // effects (`draw`, `wipe`, `wipe2`, `wipe3`: the mark at +292, Cyanotype 0x0a0b7f, their tasks closed by 0x09feba) and
+    // the render transition (effect kinds 2-8: Cyanotype 0x0bcdbd, Nekopara 0x0b79e1). All of it or, while the
+    // transition is still being set up (Cyanotype 0x0bec29, Nekopara 0x0b984d, by its record's phase), nothing: the keyword's own update
+    // and that of its frame take the first two steps (0x0bd061), so in the frame after only `rwipe` (phases 1-3) and
+    // `rwmos` (1-4, another frame) are. (Fruit's and Ikinari's hold `rwipe` in the phases 0-1 only, which those two steps are:
+    // 0x08cafd, 0x089602; see setWipeSetup.) `always`: without that check.
+    const Transition& tr = shown_.transition;
+    if (!always && tr.up(frame_)) {
+        const uint64_t setup = tr.kind == Transition::Kind::Wipe ? wipeSetup_ : tr.kind == Transition::Kind::Mosaic ? 2 : 0;
+        if (step <= tr.start + setup) return;
+    }
+    const bool running = tr.up(frame_) || !animationsDone();
+    for (Stage* st : {&pending_, &shown_}) {
+        if (st->transition.render) st->transition.frames = 0;
+        st->planeFades.clear();
+        finishClassicMotions(*st);
+    }
+    // The next transition's old picture is drawn from this (see Transition::pictured), not from what was on screen.
+    if (running) oldAgain_ = oldPicture(), endedAt_ = step;
+}
+
+std::shared_ptr<const Stage> ScenePlayer::oldPicture() const {
+    auto from = std::make_shared<Stage>(shown_);
+    from->transition = Transition{};
+    return from;
+}
+
+void ScenePlayer::renderDepths(const std::vector<std::string>& args, size_t at) {
+    if (args.size() > at) nextTransition_.depthFrom = static_cast<float>(argNum(args, at, 0));
+    if (args.size() > at + 1) nextTransition_.depthTo = static_cast<float>(argNum(args, at + 1, 0));
+}
+
+void ScenePlayer::planeEffect(Transition t) {
+    // A 2D effect's mark on its plane keeps a second one off (Cyanotype `draw` 0x071780: bit 4; `wipe` 0x072069,
+    // `wipe2` 0x073762, `wipe3` 0x0741ee: bits 1 and 2, which `wipe` alone sets). Fitted: another kind started on
+    // a plane that has one takes its place (the engine runs both).
+    const bool fade = t.kind == Transition::Kind::Fade;
+    auto same = [&](const Transition& f) {
+        return f.plane == t.plane && (fade ? f.kind == Transition::Kind::Fade : f.kind == Transition::Kind::Wipe && !f.hard);
+    };
+    for (const auto& f : shown_.planeFades) {
+        if (f.active(frame_) && same(f)) return;
+    }
+    if (std::any_of(nextPlaneFades_.begin(), nextPlaneFades_.end(), same)) return;
+    std::erase_if(nextPlaneFades_, [&](const Transition& f) { return f.plane == t.plane; });
+    nextPlaneFades_.push_back(std::move(t));
 }
 
 bool ScenePlayer::renderTransitionUp() const {
     // sscript 0x0bce46 (Cyanotype): any of the effect records 2-8 (the render transitions) holds
     // a task, from its keyword on until the task ends; one asked for this frame counts too.
-    return (shown_.transition.render && shown_.transition.active(frame_)) ||
+    return shown_.transition.up(frame_) ||
            (nextTransition_.render && nextTransition_.kind != Transition::Kind::Cut);
 }
 
@@ -1200,7 +1393,7 @@ void ScenePlayer::stepView() {
         viewStep_ = 1;
         break;
     case 1:
-        if (skipFlag_ || now > viewSince_ + 30) {
+        if (skips() || now > viewSince_ + 30) {
             fade(0, 0, now, 0);
             viewStep_ = 2;
         }
@@ -1223,7 +1416,7 @@ void ScenePlayer::stepView() {
         viewStep_ = 5;
         break;
     case 5:
-        if (skipFlag_ || now > viewSince_ + 30) {
+        if (skips() || now > viewSince_ + 30) {
             fade(255, 255, now, 0);
             viewStep_ = 6;
         }
@@ -1238,11 +1431,76 @@ void ScenePlayer::stepView() {
     }
 }
 
+void ScenePlayer::stepFrameFade() {
+    // Main state 18 (Cyanotype 0x0def0d), one step a frame from the frame after `frameoff fade` / `frameon fade`: 0
+    // notes the time t0; 1 sets the window's opacity, (now - t0) x 255 / N of the way, until now >= t0 + N or the skip
+    // flag; 2 puts the window away or leaves it whole and hands back to the story, whose next line runs the
+    // frame after. So N frames hold the scene for N + 3 (0 as 1).
+    const uint64_t now = frame_;
+    switch (viewStep_) {
+    case 0:
+        viewSince_ = now;
+        for (Stage* st : {&pending_, &shown_}) {
+            auto& w = st->window;
+            if (frameFadeOn_) w.visible = true;
+            if (w.visible) w.alpha = {frameFadeOn_ ? 0 : 255, frameFadeOn_ ? 255 : 0, now, frameFadeFrames_};
+        }
+        viewStep_ = 1;
+        break;
+    case 1:
+        if (!skips() && now < viewSince_ + frameFadeFrames_) break;
+        for (Stage* st : {&pending_, &shown_}) {
+            if (st->window.visible) st->window.alpha = Tween::constant(frameFadeOn_ ? 255 : 0);
+        }
+        viewStep_ = 2;
+        break;
+    case 2:
+        for (Stage* st : {&pending_, &shown_}) {
+            st->window.visible = frameFadeOn_;
+            st->window.alpha = Tween::constant(frameFadeOn_ ? 255 : 0);
+        }
+        viewStep_ = 3;
+        break;
+    default:
+        viewStep_ = 0;
+        state_ = State::Running;
+        break;
+    }
+}
+
+void ScenePlayer::stepMovieOpen() {
+    // Main state 8 (Cyanotype 0x0d54b1): the frame after `movie` every object's motions stop (native 314), the 2D
+    // effects end (0x09fe4f), the render transitions close (0x0bcd52) and all 23 sound channels stop; 60 frames
+    // later it opens the file. One that is not there, or no name at all, hands back to the story two frames after
+    // that; the movie plays from the third.
+    const uint64_t in = frame_ - viewSince_;
+    if (in == 1) {
+        for (Stage* st : {&pending_, &shown_}) {
+            for (auto& layer : st->layers) {
+                for (auto& [i, img] : layer) stopMotions(img, frame_);
+            }
+            for (auto& [i, p] : st->planes) stopMotions(p, frame_);
+            st->transition.frames = 0;
+            st->planeFades.clear();
+        }
+        for (const char* kind : {"bgm", "se", "pcm"}) soundCommand(kind, {kind});
+        return;
+    }
+    if (in < 63) return;
+    if (!movie_ || !movieRef(assets_, movie_->name)) {
+        movie_.reset();
+        state_ = State::Running;
+    } else if (in >= 64) {
+        media_.push_back(*std::exchange(movie_, std::nullopt));
+        block(State::Movie);
+    }
+}
+
 void ScenePlayer::setSkipFlag(bool on, const char* why) {
     if (skipFlag_ == on) return;
     skipFlag_ = on;
     if (log && std::getenv("NYAN_SKIP_TRACE"))
-        log(std::string("skip flag ") + (on ? "up" : "down") + " (" + why + ") at line " + std::to_string(pc_) + " frame " + std::to_string(frame_));
+        log(std::string("skip flag ") + (on ? "up" : "down") + " (" + why + ") at line " + std::to_string(pc_) + " frame " + std::to_string(framesRun()));
 }
 
 bool ScenePlayer::windowDrawing() const {
@@ -1338,18 +1596,14 @@ void ScenePlayer::advance() {
             dramaVoice_ = false;  // the advance's resets (Cyanotype 0x0cfe50: m[0x2ba54])
             // The advance (a click, auto or skip) ends the scene step there (Amakano 1 0x0827a3,
             // states -6 / -9: local 24), and the step's end stops every object's group 0 motions
-            // (0x082eb4 -> 0x086747: native 310, then native 313 with 0) unless a render transition
-            // holds them (0x0b4c5d: effect records 2-8 by their phase). The main loop then runs the
-            // update (0x0c0354 -> 0x082f11), where they take their end values, before any later
-            // line. Every sscript has it (Fruit 0x064741, Nekopara 0x086776, Amakano 2 0x089422).
+            // (0x082eb4 -> 0x086747: native 310, then native 313 with 0), and what else runs (endEffects).
+            // The main loop then runs the update (0x0c0354 -> 0x082f11), where they take their end
+            // values, before any later line. Every sscript has it (Fruit 0x064741, Nekopara 0x086776, Amakano 2 0x089422).
             // So `pl <n> stop` and a bare `pl <n>` after the click find nothing running and put the
             // planes back whole: in Amakano 1 a 6-second pan clicked through ends at once at the
             // click and the reset brings the backdrop home, as on PC; kept running, it held its end
             // through the reset, the backdrop high.
-            if (!(shown_.transition.active(frame_) && shown_.transition.render)) {
-                finishClassicMotions(pending_);
-                finishClassicMotions(shown_);
-            }
+            endEffects(frame_ + 1);  // the click is this step's, before its tick
             // The window hears the click before the next lines run (see WindowEvent).
             windowEvents_.push_back({WindowEvent::Kind::Click, inputClears_, {}, {}});
             state_ = State::Running;
@@ -1388,6 +1642,12 @@ void ScenePlayer::advance() {
         state_ = State::Running;
         run();
         break;
+    case State::View:
+    case State::FrameFade:
+        // The click handlers of main states 17 and 18 (Cyanotype 0x0f3b39 / 0x0f3be2) raise the flag with key skip
+        // on, whatever the window; skip mode has it up anyway (skips()).
+        if (keySkip_ == 1 && !skipping_) setSkipFlag(true, "click");
+        break;
     default:
         break;
     }
@@ -1417,6 +1677,7 @@ void ScenePlayer::movieFinished() {
 
 void ScenePlayer::hurry(Stage& st) {
     st.transition.frames = 0;
+    st.planeFades.clear();
     for (auto& layer : st.layers) {
         for (auto& [i, img] : layer) {
             img.x.frames = img.y.frames = img.alpha.frames = 0;
@@ -1465,10 +1726,11 @@ void ScenePlayer::skipEmotes() {
 
 bool ScenePlayer::animationsDone(uint64_t at) const {
     // A bare `wait` (sscript's code -1, checked each frame at 0x08963e): a transition still up
-    // (0x0bce46), or a slot with a group-0 motion running (0x08de04: native 310 with group 0). The
-    // mc* (looping) and m2* motions are group 1 and do not hold it: Cyanotype pans its background
+    // (0x0bce46), or a slot with a group-0 motion or a 2D effect running (0x08de04: native 310 with group 0,
+    // 0x0a0b7f the slot's effect marks). The mc* (looping) and m2* motions are group 1 and do not hold it: Cyanotype pans its background
     // with `m2move 1800` and goes on at once.
-    if (shown_.transition.active(at)) return false;
+    if (shown_.transition.up(at)) return false;
+    if (std::any_of(shown_.planeFades.begin(), shown_.planeFades.end(), [&](const Transition& f) { return f.active(at); })) return false;
     if (!shown_.window.alpha.done(at)) return false;
     auto oneShotRunning = [&](const std::vector<Motion>& ms) {
         for (const auto& m : ms) {
@@ -1493,28 +1755,87 @@ bool ScenePlayer::animationsDone(uint64_t at) const {
     return true;
 }
 
+bool ScenePlayer::busy() const {
+    if (nextTransition_.render || !animationsDone()) return true;
+    // Every bank, the window's faces too (Cyanotype 0x0c73cd: objects 67-78, native 909).
+    const auto& banks = shown_.layer(Layer::Mpl);
+    return std::any_of(banks.begin(), banks.end(),
+                       [](const auto& b) { return b.first >= 0 && b.first < 12 && b.second.emotePlayer && b.second.emotePlayer->animating(); });
+}
+
 bool ScenePlayer::mayCommitNext() const {
-    if (skipFlag_ || rerunAt_ || overlay_ || sceneAuto()) return true;
+    if (overlay_ && state_ == State::Fes) return false;
+    if (skipFlag_ || rerunAt_ || (sceneAuto() && (state_ == State::Input || state_ == State::WaitKey))) return true;
     switch (state_) {
     case State::Input:
     case State::WaitKey:
     case State::Choice: return false;  // until a click or a pick
     case State::WaitFrames: return frame_ + 1 >= waitUntil_;
     case State::WaitAnimation: return animationsDone(frame_ + 1);
+    // While the window fades no line runs (stepView, stepFrameFade: the step the next frame takes).
+    case State::View: return viewStep_ != 0 && viewStep_ != 1 && viewStep_ != 5;
+    case State::FrameFade: return viewStep_ != 1 && (viewStep_ != 0 || frameFadeOn_);
     default: return true;
     }
+}
+
+bool ScenePlayer::mayRevealAllNext(bool wipeEnds) const {
+    const auto& w = shown_.window;
+    if (w.revealed >= w.revealTotal() || held_ || rerunAt_) return false;
+    if (wipe_) return wipeEnds;
+    if (textInstant_ || strframeTenths_ * textFrame_ <= 0 || revealText_ != w.wipeStart || revealFrame_ != textFrame_ || revealStrframe_ != strframeTenths_) return true;
+    // (updateReveal: the time counted goes on by mag / 10 a frame.)
+    uint32_t last = 0;
+    for (const auto* due : {&w.due, &w.subDue})
+        for (const uint32_t t : *due) last = std::max(last, t);
+    return w.dueNow + static_cast<uint32_t>(std::max(0, textMag_)) / 10 + 1 >= last;
 }
 
 void ScenePlayer::commit() {
     // Tweens are expressed against the frame they were scheduled on; keep them running.
     Transition t = nextTransition_;
-    t.start = frame_;
-    t.id = shown_.transition.id + 1;
-    if (t.plane >= 0 && t.kind != Transition::Kind::Cut) {
-        // A plane fade starts from the plane as it is now.
+    const Transition& running = shown_.transition;
+    const uint64_t id = running.id + 1;
+    if (t.kind == Transition::Kind::Cut && running.up(frame_)) {
+        // A render transition goes on while the stage under it changes (see Transition).
+        t = running;
+        if (oldAgain_) {
+            t.from = oldAgain_;
+            t.redrawn = true;
+            t.fromFrame = frame_ > 0 ? frame_ - 1 : 0;
+            t.pictured = id;
+        }
+    } else {
+        t.start = frame_;
+        t.pictured = id;
+        // Its record is made in the keyword's frame F and goes one step a frame (Cyanotype 0x0bd061; the keyword calls it
+        // once itself): the task starts in F + 1, `rwmos` and `rcflip`, whose new picture is taken in between (natives 859 and
+        // 854 / 970 in F + 1), in F + 3 (native 855 / 972; `rfmos` has its 857 in the third step). Its time counts from
+        // there, `rdraw`'s in the newer exes from its third picture. Until then its callback draws the old picture.
+        using Kind = Transition::Kind;
+        t.delay = !t.render ? 0 : t.kind == Kind::Fade ? drawDelay_ : t.kind == Kind::Mosaic || t.kind == Kind::CellFlip ? 3 : 1;
+        if (t.render && (oldAgain_ || drawsOutside(shown_, t.depthFrom, t.depthTo, layout_.mplFaceFrom))) {
+            // What was on screen holds layers this one leaves out, or what has just been ended (endEffects).
+            t.from = oldAgain_ ? oldAgain_ : oldPicture();
+            t.redrawn = true;
+            t.fromFrame = frame_ > 0 ? frame_ - 1 : 0;
+        }
+    }
+    t.id = id;
+    std::vector<Transition> planeFades = std::move(shown_.planeFades);
+    shown_.planeFades.clear();
+    // With the skip flag up the update that would start a 2D effect drops it (0x09cae9; Fruit 0x073540, Nekopara 0x098802).
+    if (skips()) nextPlaneFades_.clear();
+    if (!nextPlaneFades_.empty()) {
+        // Each starts from its plane as it is now.
         auto from = std::make_shared<Stage>(shown_);
         from->transition = Transition{};
-        t.from = std::move(from);
+        for (auto& f : nextPlaneFades_) {
+            f.start = frame_;
+            f.from = from;
+            std::erase_if(planeFades, [&](const Transition& o) { return o.plane == f.plane; });
+            planeFades.push_back(std::move(f));
+        }
     }
     // `mode`: sscript's per-frame step converts a marked image's pixels or loads it again (see
     // stepImageMode; only sscripts after Fruit's mark them).
@@ -1540,7 +1861,8 @@ void ScenePlayer::commit() {
     auto due = std::move(shown_.window.due), subDue = std::move(shown_.window.subDue);
     const uint32_t dueNow = shown_.window.dueNow;
     shown_ = pending_;
-    shown_.transition = t;
+    shown_.transition = std::move(t);
+    shown_.planeFades = std::move(planeFades);
     shown_.window.revealed = keeps ? std::min(revealed, shown_.window.revealTotal()) : 0;
     if (sameText) {
         shown_.window.wipeStart = wipeStart;
@@ -1558,6 +1880,8 @@ void ScenePlayer::commit() {
         if (!wipe_ && !held_) updateReveal();
     }
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     dirty_ = false;
 }
 
@@ -1681,7 +2005,7 @@ std::vector<std::string> ScenePlayer::choiceSourceTexts() {
         if (from == 0) return out;
         const CstLine& line = lines[from - 1];
         if (line.type == CstLineType::Command) {
-            const auto words = splitArgs(line.text);
+            const auto words = splitArgs(line.text, !olderSound_);
             if (!words.empty() && words[0] == "fselect") break;
         }
         if (!isChoiceOption(line)) return out;
@@ -1710,7 +2034,7 @@ void ScenePlayer::rereadChoices() {
         // fselect first: `fselect <screen> <n>` has an option's three words too. Its reader runs
         // again in the replay too, so its third word gives the choice's autosave again.
         if (line.type == CstLineType::Command) {
-            const auto words = splitArgs(line.text);
+            const auto words = splitArgs(line.text, !olderSound_);
             if (!words.empty() && words[0] == "fselect") {
                 choiceAutosave_ = words.size() < 3 || engineCalc(words[2], vars_, calcPrivate_) != 0;
                 break;
@@ -1739,7 +2063,7 @@ void ScenePlayer::rereadSways() {
         if (m == motions.end()) return;
         for (size_t i = std::min(pc_, lines.size()); i-- > 0;) {
             if (lines[i].type != CstLineType::Command) continue;
-            const auto words = splitArgs(lines[i].text);
+            const auto words = splitArgs(lines[i].text, !olderSound_);
             if (words.size() < 4 || words[0] != type || words[2] != "mcshake") continue;
             const auto slots = slotList(words[1], vars_, calcPrivate_);
             if (std::find(slots.begin(), slots.end(), index) == slots.end()) continue;
@@ -1955,7 +2279,7 @@ void ScenePlayer::execute(const CstLine& line) {
     }
     case CstLineType::Command:
         lineUtf8_ = line.utf8;
-        if (log && std::getenv("NYAN_LINE_TRACE")) log("line " + std::to_string(pc_ - 1) + " frame " + std::to_string(frame_) + ": " + line.text);
+        if (log && std::getenv("NYAN_LINE_TRACE")) log("line " + std::to_string(pc_ - 1) + " frame " + std::to_string(framesRun()) + ": " + line.text);
         // Language placeholders in asset names (`eva70_%LANG_M%`).
         if (line.text.find('%') != std::string::npos) command(assets_.expand(line.text));
         else command(line.text);
@@ -1965,6 +2289,20 @@ void ScenePlayer::execute(const CstLine& line) {
     case CstLineType::LineNumber:
         break;
     }
+}
+
+std::optional<AssetRef> movieRef(const AssetIndex& assets, const std::string& name, std::string* ext) {
+    static constexpr const char* kKinds[] = {"mpg", "mpa", "mpv", "dat", "avi", "mov", "wav", "wmv", "webm", "ogv", "hap"};
+    std::optional<AssetRef> ref;
+    if (size_t dot = name.rfind('.'); dot != std::string::npos && dot + 1 < name.size()) {
+        ref = assets.find(name);
+        if (ext) *ext = toLowerAscii(name.substr(dot + 1));
+    }
+    for (const char* k : kKinds) {
+        if (ref) break;
+        if ((ref = assets.find(name + "." + k)) && ext) *ext = k;
+    }
+    return ref;
 }
 
 std::string ScenePlayer::expandStrings(const std::string& text) const {
@@ -2145,11 +2483,17 @@ std::array<int16_t, 3> ScenePlayer::toneArgs(const std::vector<std::string>& arg
 
 int32_t ScenePlayer::argNum(const std::vector<std::string>& args, size_t i, int32_t fallback, int32_t current) {
     if (i >= args.size() || !isNumberLike(args[i])) return fallback;
+    // A number written with a `+` in front goes through native 213 like any other: the calculator (engineCalc).
+    if (args[i][0] == '+') return engineCalc(args[i], vars_, calcPrivate_, current);
     try {
         return num(args[i], current);
     } catch (const Error&) {
         return fallback;
     }
+}
+
+int32_t ScenePlayer::renderFrames(const std::vector<std::string>& args) {
+    return args.size() > 1 ? argNum(args, 1, 0) : drawDefFrames_;
 }
 
 void ScenePlayer::unhandled(const std::string& what) {
@@ -2202,7 +2546,7 @@ void ScenePlayer::command(const std::string& text) {
     if (collectingChoices_ && text[0] != '%') {
         // fselect reads the lines after it itself (isChoiceOption), so an id that looks like an
         // assignment or a parenthesis is still an id: Happiness 2 has `#<n> <scene> <text>` options.
-        const auto words = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text));
+        const auto words = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text), !olderSound_);
         if (words.size() >= 3) {
             chooseOption(words);
             return;
@@ -2242,7 +2586,7 @@ void ScenePlayer::command(const std::string& text) {
 
     // `$strN` anywhere in a command is the string variable's text (Himawari's `fg <n> $str<m>`,
     // Amakano 2's face parts `fw 0 <face>,b,a,$str<n>,...`).
-    auto args = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text));
+    auto args = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text), !olderSound_);
     if (args.empty()) return;
     const std::string& cmd = args[0];
     // `%command`: a line the authors switched off (no window script or engine command answers it).
@@ -2280,11 +2624,11 @@ void ScenePlayer::command(const std::string& text) {
             }
             if (found) {
                 if (log && std::getenv("NYAN_TAG_TRACE"))
-                    log("wait tag " + args[2] + ": " + voice + " from f" + std::to_string(start) + " -> f" + std::to_string(until));
+                    log("wait tag " + args[2] + ": " + voice + " from f" + std::to_string(start - clockStart_) + " -> f" + std::to_string(until - clockStart_));
                 break;
             }
         }
-        if (log && std::getenv("NYAN_TAG_TRACE")) log("wait tag " + args[2] + " at f" + std::to_string(frame_) + " until f" + std::to_string(until));
+        if (log && std::getenv("NYAN_TAG_TRACE")) log("wait tag " + args[2] + " at f" + std::to_string(framesRun()) + " until f" + std::to_string(until - clockStart_));
         waitUntil_ = std::max(until, frame_);
         block(State::WaitFrames);
         return;
@@ -2378,32 +2722,39 @@ void ScenePlayer::command(const std::string& text) {
         // `draw [frames] [plane]` (sscript -> Task_Eff2D_Fade on that plane): that plane's images
         // cross-fade over frames - 2 (none at all from 3 frames down), counted at the `effspd` speed
         // like the 2D wipes; everything else changes at once.
-        int32_t frames = (args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_) - 2;
-        nextTransition_.plane = std::clamp(args.size() > 2 ? argNum(args, 2, drawDefPlane_) : drawDefPlane_, 0, 31);
+        int32_t frames = (args.size() > 1 ? argNum(args, 1, 0) : drawDefFrames_) - 2;  // (a word is 0)
+        // Nothing while the scene jumps (0x089279).
+        if (frames <= 1 || jumping_) return;
+        Transition t;
+        t.plane = args.size() > 2 ? argNum(args, 2, 0) : drawDefPlane_;
+        if (t.plane < 0 || t.plane > 31) return;  // (0x071714)
         static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
-        nextTransition_.kind = frames > 1 ? Transition::Kind::Fade : Transition::Kind::Cut;
-        nextTransition_.frames = frames > 1 ? static_cast<uint32_t>(std::ceil(static_cast<float>(frames) / kSpeed[std::clamp(effectSpeed_, 0, 4)])) : 0;
+        t.kind = Transition::Kind::Fade;
+        t.frames = static_cast<uint32_t>(std::ceil(static_cast<float>(frames) / kSpeed[std::clamp(effectSpeed_, 0, 4)]));
+        planeEffect(std::move(t));
         return;
     }
     if (cmd == "rdraw") {
-        if (skipFlag_) return;  // the skip flag up: no effect (Nekopara's `rdraw` 0x078ad1)
-        // Another render transition up (asked for this frame or running): this one does nothing
-        // (every render keyword tests 0x0bce46 first, Cyanotype `rdraw` 0x07ad94; see renderTransitionUp).
-        if (renderTransitionUp()) return;
-        uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 1, 0)));
-        nextTransition_.kind = frames ? Transition::Kind::Fade : Transition::Kind::Cut;
-        nextTransition_.frames = frames;
+        if (!startsRender()) return;
+        // `rdraw [frames] [from] [to]`: without a number `drawdef`'s (Cyanotype 0x07adc2: m[0x2b5dc], 20 from
+        // 0x0088f3 on); at 2 or fewer it does nothing (0x07ae26), else the fade runs frames - 2
+        // (0x07ae54). from / to (0, 45000): the depths it works on (Transition::depthFrom). The same in every
+        // game's sscript.
+        const int32_t given = renderFrames(args);
+        if (given <= 2) return;
+        nextTransition_.kind = Transition::Kind::Fade;
+        nextTransition_.frames = static_cast<uint32_t>(given - 2);
         nextTransition_.render = true;
+        renderDepths(args, 2);
         return;
     }
     if (cmd == "rpflip") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
-        // `rpflip <frames> [angle] [radius] [fold]` (Amakano's sscript 0x0830f0, transition 7):
-        // ignored unless frames > 2; it runs over frames - 2 when the next screen is drawn. The
-        // angles are degrees (sscript's builtin 62: x pi / 180), defaults 0, 0 and 90; two more
-        // numbers (default 0 and 45000) only set where the effect sits among the layers.
-        int32_t frames = argNum(args, 1, 0);
+        if (!startsRender()) return;  // as `rdraw`
+        // `rpflip <frames> [angle] [radius] [fold] [from] [to]` (Amakano's sscript 0x0830f0, transition 7):
+        // ignored unless frames > 2 (`drawdef`'s without a number, Cyanotype 0x083b3d); it runs over
+        // frames - 2 when the next screen is drawn. The angles are degrees (sscript's builtin 62: x pi /
+        // 180), defaults 0, 0 and 90; from / to as `rdraw`'s.
+        const int32_t frames = renderFrames(args);
         if (frames <= 2) return;
         const float kRad = 3.14159274f / 180.0f;
         nextTransition_.kind = Transition::Kind::PageFlip;
@@ -2412,18 +2763,17 @@ void ScenePlayer::command(const std::string& text) {
         nextTransition_.flipAngle = static_cast<float>(argNum(args, 2, 0)) * kRad;
         nextTransition_.flipRadius = static_cast<float>(argNum(args, 3, 0));
         nextTransition_.flipFold = static_cast<float>(argNum(args, 4, 90)) * kRad;
+        renderDepths(args, 5);
         return;
     }
     if (cmd == "rcflip") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
+        if (!startsRender()) return;  // as `rdraw`
         // `rcflip [frames] [w] [h] [angle] [band] [axis] [colour] [from] [to]` (Amakano+'s sscript
         // 0x07fc96, transition 8): frames default to drawdef's, nothing at 2 or fewer, the effect
         // runs frames - 2; cells w x h (256 x 256); angle 270 and axis 340 (degrees, builtin 62: x pi
-        // / 180), band 200, colour $ff000000; from / to (0, 45000) only set where the effect sits
-        // among the layers. Native 971 hands them to kcTaskRenderCFlip (Amakano 2 0x592ea0, message
-        // 400) when the next screen is drawn. See StageRenderer::drawCellFlip.
-        const int32_t given = args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_;
+        // / 180), band 200, colour $ff000000; from / to as `rdraw`'s. Native 971 hands them to
+        // kcTaskRenderCFlip (Amakano 2 0x592ea0, message 400) when the next screen is drawn. See StageRenderer::drawCellFlip.
+        const int32_t given = renderFrames(args);
         if (given <= 2) return;
         const float kRad = 3.14159274f / 180.0f;
         nextTransition_.kind = Transition::Kind::CellFlip;
@@ -2435,19 +2785,18 @@ void ScenePlayer::command(const std::string& text) {
         nextTransition_.flipBand = static_cast<float>(argNum(args, 5, 200));
         nextTransition_.flipAxis = static_cast<float>(argNum(args, 6, 340)) * kRad;
         nextTransition_.flipColor = static_cast<uint32_t>(argNum(args, 7, static_cast<int32_t>(0xFF000000u)));
+        renderDepths(args, 8);
         return;
     }
     if (cmd == "wbreak") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
+        if (!startsRender()) return;  // as `rdraw`
         // `wbreak [frames] [w] [h] [speed] [spin] [from] [to]` (Yukikoi's sscript 0x0817c5,
         // transition 6; a draw like rdraw, the same ending 0x0bb2fb / 0x0bc401): frames default to
         // drawdef's (m[0x2b5cc]), nothing at 2 or fewer, the effect runs frames - 2. The cell is w x h
-        // pixels (default 32 x 32); speed and spin are tenths (defaults 30.0 and 6.0); from / to
-        // (0, 45000) only set where the effect sits among the layers (from is never read). The
-        // engine side is cs2.exe kcTaskRenderWBreak (message 0x209 0x5fe510, cells 0x5fda00, each
+        // pixels (default 32 x 32); speed and spin are tenths (defaults 30.0 and 6.0); from / to as
+        // `rdraw`'s. The engine side is cs2.exe kcTaskRenderWBreak (message 0x209 0x5fe510, cells 0x5fda00, each
         // frame 0x5fe640); see StageRenderer::drawBreak.
-        const int32_t given = args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_;
+        const int32_t given = renderFrames(args);
         if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::Break;
         nextTransition_.render = true;
@@ -2456,64 +2805,77 @@ void ScenePlayer::command(const std::string& text) {
         nextTransition_.breakCellH = std::max(1, argNum(args, 3, 32));
         nextTransition_.breakSpeed = args.size() > 4 ? static_cast<float>(argNum(args, 4, 0)) * 0.1f : 30.0f;
         nextTransition_.breakSpin = args.size() > 5 ? static_cast<float>(argNum(args, 5, 0)) * 0.1f : 6.0f;
+        renderDepths(args, 6);
         return;
     }
     if (cmd == "rwmos") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
-        // `rwmos <frames> <size> <mode>` (the engine's kcTaskRenderWMosaic): over the first half the
+        if (!startsRender()) return;  // as `rdraw`
+        // `rwmos [frames] [size] [mode] [from] [to]` (Cyanotype 0x081989, transition 4; the engine's
+        // kcTaskRenderWMosaic): frames default to drawdef's, nothing at 2 or fewer, the effect runs
+        // frames - 2 (0x081a3f); the block size defaults to 32 (0x08199b). Over the first half the
         // old screen breaks into blocks growing from 1 to <size> pixels, over the second half the new
-        // one resolves from <size> back to 1. (<mode> 0 is the variant every game here uses.)
+        // one resolves from <size> back to 1 (cs2::mosaicLevels). <mode> not 0 (most lines' 1): blended
+        // between the blocks' colours instead of square (0x504320 for 0x504500; Fruit 0x4ca2f0 for 0x4ca4d0).
+        const int32_t given = renderFrames(args);
+        if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::Mosaic;
         nextTransition_.render = true;
-        nextTransition_.frames = static_cast<uint32_t>(std::max(0, argNum(args, 1, 30)));
-        nextTransition_.mosaic = std::max(1, argNum(args, 2, 10));
+        nextTransition_.frames = static_cast<uint32_t>(given - 2);
+        nextTransition_.mosaic = std::max(1, argNum(args, 2, 32));
+        nextTransition_.mosaicSoft = argNum(args, 3, 0) != 0;
+        renderDepths(args, 4);
         return;
     }
     if (cmd == "rfmos") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
+        if (!startsRender()) return;  // as `rdraw`
         // `rfmos [frames] [size] [mode] [n] [from] [to]` (Happiness 2's sscript 0x081d42, transition
         // 5; the engine's kcTaskRenderFMosaic, cs2.exe 0x5050d0 / 0x504a30 / 0x505200): frames
         // default to drawdef's, nothing at 2 or fewer, the effect runs frames - 2; the block size
         // defaults to 32; from / to (0, 45000) set where it sits among the layers. The old screen
-        // breaks into ever larger blocks while it fades out over the new one (StageRenderer).
-        const int32_t given = args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_;
+        // breaks into ever larger blocks while it fades out over the new one; <mode> as `rwmos`'s
+        // (0x505be0 for 0x505dc0).
+        const int32_t given = renderFrames(args);
         if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::FadeMosaic;
         nextTransition_.render = true;
         nextTransition_.frames = static_cast<uint32_t>(given - 2);
         nextTransition_.mosaic = std::max(1, args.size() > 2 ? argNum(args, 2, 32) : 32);
+        nextTransition_.mosaicSoft = argNum(args, 3, 0) != 0;
+        renderDepths(args, 5);
         return;
     }
     if (cmd == "wipe" || cmd == "rwipe" || cmd == "wipe2" || cmd == "wipe3") {
-        if (cmd == "rwipe" && skipFlag_) return;  // as `rdraw` (0x078e35); the 2D wipes start (`draw` too)
-        if (cmd == "rwipe" && renderTransitionUp()) return;  // as `rdraw` (Cyanotype 0x07b0e2)
+        const bool render = cmd == "rwipe";
+        if (render && !startsRender()) return;  // as `rdraw` (0x078e35, Cyanotype 0x07b0e2)
         // `<wipe> <mask> [frames] ...` (sscript: rwipe 0x07b04d, wipe 0x071def, wipe2 0x0734e2; the
         // same in every game's script): without frames, `wipedef`'s; the wipe runs frames - 2
         // (rwipe: none at 2 or fewer; the 2D wipes: none at 3 or fewer, as `draw`).
-        if (args.size() >= 2) {
-            const int32_t given = args.size() >= 3 ? argNum(args, 2, wipeDefFrames_) : wipeDefFrames_;
-            const int32_t frames = given - 2;
-            if (cmd == "rwipe" ? given <= 2 : frames <= 1) return;
-            nextTransition_.kind = Transition::Kind::Wipe;
-            nextTransition_.mask = args[1];
-            nextTransition_.frames = static_cast<uint32_t>(frames);
-            nextTransition_.hard = cmd == "wipe2";
-            nextTransition_.render = cmd == "rwipe";
-            if (cmd != "rwipe") {
-                // A 2D wipe is one plane's (`<frames> <plane>`, `wipedef`'s plane without it): that
-                // plane's images wipe, the rest of the screen changes at once (as `draw`).
-                const size_t at = cmd == "wipe3" ? 4 : 3;  // wipe3 has two lengths (0x073f4a)
-                nextTransition_.plane = std::clamp(args.size() > at ? argNum(args, at, wipeDefPlane_) : wipeDefPlane_, 0, 31);
-                // The 2D-effect wipes count elapsed time times the `effspd` factor (x1, 1.5, 2, 3, 4)
-                // and end once that reaches their length.
-                static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
-                float speed = kSpeed[std::clamp(effectSpeed_, 0, 4)];
-                nextTransition_.frames = static_cast<uint32_t>(std::ceil(static_cast<float>(nextTransition_.frames) / speed));
-            }
-            if (!assets_.find(args[1] + ".hg3")) missing(args[1] + ".hg3");
+        if (args.size() < 2) return;
+        const int32_t given = args.size() >= 3 ? argNum(args, 2, 0) : wipeDefFrames_;
+        const int32_t frames = given - 2;
+        if (render ? given <= 2 : frames <= 1) return;
+        if (!assets_.find(args[1] + ".hg3")) missing(args[1] + ".hg3");
+        Transition t;
+        t.kind = Transition::Kind::Wipe;
+        t.mask = args[1];
+        t.frames = static_cast<uint32_t>(frames);
+        t.hard = cmd == "wipe2";
+        t.render = render;
+        if (render) {
+            nextTransition_ = std::move(t);
+            renderDepths(args, 3);  // `rwipe <mask> [frames] [from] [to]` (0x07b36a), as `rdraw`'s
+            return;
         }
+        // A 2D wipe is one plane's (`<frames> <plane>`, `wipedef`'s plane without it): that
+        // plane's images wipe, the rest of the screen changes at once (as `draw`).
+        const size_t at = cmd == "wipe3" ? 4 : 3;  // wipe3 has two lengths (0x073f4a)
+        t.plane = args.size() > at ? argNum(args, at, 0) : wipeDefPlane_;
+        if (t.plane < 0 || t.plane > 31) return;  // (0x071ffd)
+        // The 2D-effect wipes count elapsed time times the `effspd` factor (x1, 1.5, 2, 3, 4)
+        // and end once that reaches their length.
+        static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
+        t.frames = static_cast<uint32_t>(std::ceil(static_cast<float>(frames) / kSpeed[std::clamp(effectSpeed_, 0, 4)]));
+        planeEffect(std::move(t));
         return;
     }
     if (cmd == "forcemesdel") {
@@ -2527,11 +2889,21 @@ void ScenePlayer::command(const std::string& text) {
     if (cmd == "frameon" || cmd == "frameoff") {
         bool on = cmd == "frameon";
         frameoffHidden_ = !on;  // m[0x2866c] (Nekopara 0x06e690 / 0x06e848)
-        uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 2, 0)));
+        // `frameoff fade [frames]` (Cyanotype 0x07085d, `frameon` 0x0709e9; every game's the same): 30 frames
+        // without a number, and the scene waits for the fade (return -11, main state 18: stepFrameFade). Any
+        // other second word, none, or a jump: at once.
+        if (args.size() > 1 && args[1] == "fade" && !jumping_) {
+            commit();
+            frameFadeOn_ = on;
+            frameFadeFrames_ = static_cast<uint32_t>(std::max(0, args.size() > 2 ? argNum(args, 2, 0) : 30));
+            viewStep_ = 0;
+            block(State::FrameFade);
+            return;
+        }
         auto& w = pending_.window;
         int32_t from = shown_.window.alpha.value(frame_);
         // `visible` is the logical state (a message re-shows a hidden window); `alpha` animates it.
-        w.alpha = {from, on ? 255 : 0, frame_, frames};
+        w.alpha = {from, on ? 255 : 0, frame_, 0};
         w.visible = on;
         return;
     }
@@ -2542,7 +2914,7 @@ void ScenePlayer::command(const std::string& text) {
         // config.int/<window xml>/<style>/mes/...). So a bare `view 0` puts the default window back
         // (Amakano 1 and 2 go back to the default window this way).
         const std::string style = args.size() >= 3 ? args[2] : "default";
-        // The second word (through the calculator, 1 without it) says how. 1, or a jump (Skip
+        // The second word (through the calculator, 1 without it; a word is 0) says how. 1, or a jump (Skip
         // to Next Option, 0x089279), changes the window at once (Cyanotype 0x07d65b: "clear 2").
         // Anything else hands over to main state 17 (0x07d6cb, return -11; every sscript the
         // same): the script waits while the window fades out over 30 frames (MES_ALPHA, 0x0dec2a),
@@ -2550,7 +2922,7 @@ void ScenePlayer::command(const std::string& text) {
         // over 30 frames (0x0dedd7); the click's skip flag ends either fade at once. In Cyanotype a
         // `view 0 default` after a letterbox `rwipe` and its `wait` so holds the script until that
         // wipe is over, and the next `rwipe` then runs.
-        if (argNum(args, 1, 1) == 1 || jumping_) {
+        if (args.size() < 2 || argNum(args, 1, 0) == 1 || jumping_) {
             applyViewStyle(style);
             return;
         }
@@ -2670,17 +3042,13 @@ void ScenePlayer::command(const std::string& text) {
         return;
     }
     if (cmd == "scene") {
-        std::string t;
-        for (size_t i = 1; i < args.size(); ++i) t += (i > 1 ? " " : "") + args[i];
-        title_ = cleanLabel(t);
+        // The second word alone (Cyanotype 0x079568, Nekopara 0x0772b3, Fruit 0x05947c).
+        title_ = cleanLabel(args.size() > 1 ? args[1] : std::string());
         return;
     }
     if (cmd == "str") {
-        if (args.size() >= 2) {
-            std::string v;
-            for (size_t i = 2; i < args.size(); ++i) v += (i > 2 ? " " : "") + args[i];
-            vars_.setStr(argNum(args, 1, 0), v);
-        }
+        // The third word alone, a text with spaces written `(:text)` (Cyanotype 0x076fbc, Fruit 0x05712b).
+        if (args.size() >= 2) vars_.setStr(argNum(args, 1, 0), args.size() > 2 ? args[2] : std::string());
         return;
     }
     if (cmd == "bgm" || cmd == "se" || cmd == "pcm") {
@@ -2743,15 +3111,18 @@ void ScenePlayer::command(const std::string& text) {
         return;
     }
     if (cmd == "movie") {
+        // `movie [name] [mode] [volume]` (Cyanotype 0x07779b): mode bit 2 lets a left click end it, bit 1
+        // a right click (default 2); volume in percent (default 100). Skip mode goes off (m[0x80000098] = 0) and
+        // the scene stops for main state 8 (stepMovieOpen), with no name too.
+        commit();
+        skipStop_ = true;
+        movie_.reset();
         if (args.size() >= 2) {
-            commit();
-            // `movie <name> [mode] [volume]` (sscript): mode bit 2 lets a left click end it, bit 1
-            // a right click (default 2); volume in percent (default 100).
-            MediaCommand m{MediaCommand::Kind::PlayMovie, std::clamp(args.size() > 2 ? argNum(args, 2, 2) : 2, 0, 3), args[1]};
-            m.volume = std::clamp(args.size() > 3 ? argNum(args, 3, 100) : 100, 0, 100);
-            media_.push_back(m);
-            block(State::Movie);
+            movie_.emplace(MediaCommand{MediaCommand::Kind::PlayMovie, std::clamp(args.size() > 2 ? argNum(args, 2, 2) : 2, 0, 3), args[1]});
+            movie_->volume = std::clamp(args.size() > 3 ? argNum(args, 3, 100) : 100, 0, 100);
         }
+        viewSince_ = frame_;
+        block(State::MovieOpen);
         return;
     }
     if (cmd == "fesds" && args.size() >= 5) {
@@ -2984,6 +3355,7 @@ void ScenePlayer::command(const std::string& text) {
                 st->window.visible = false;
                 st->window.alpha = Tween::constant(0);
                 st->transition.frames = 0;
+                st->planeFades.clear();
             }
             if (screenStopsVoices_) soundCommand("pcm", {"pcm"});
         }
@@ -3552,8 +3924,10 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         if (ch < 0) return;
         MediaCommand c{volumeKind, ch};
         c.fadeFrames = static_cast<uint32_t>(std::max(0, argNum(args, at + 1, 100)));
-        c.fromVolume = std::clamp(argNum(args, at + 2, 0), 0, 100);
-        c.volume = std::clamp(argNum(args, at + 3, 0), 0, 100);
+        // `@` in either is the record's stored level (0x057f3e: native 212 with +164's top byte in percent).
+        const int32_t level = storedLevel({k, ch});
+        c.fromVolume = std::clamp(argNum(args, at + 2, 0, level), 0, 100);
+        c.volume = std::clamp(argNum(args, at + 3, 0, level), 0, 100);
         media_.push_back(c);
         if (volumes) (*volumes)[ch] = c.volume;
         // The newer sscripts raise the flag without touching the stored level (see soundMots_): a
@@ -3956,42 +4330,6 @@ Motion ScenePlayer::mcDisp(const std::vector<std::string>& args, uint64_t at) {
 
 namespace {
 
-// `stop` ends an mcfade where it is: the opacity it last set stays; an mccfade's colour too (it
-// writes the object's colour, which stays as it was last written).
-void holdMotionAlpha(Tween& alpha, const std::vector<Motion>& motions, uint64_t now, uint32_t* color = nullptr,
-                     bool* visible = nullptr) {
-    const MotionState s = evaluate(motions, now);
-    if (s.setAlpha >= 0) alpha = Tween::constant(s.setAlpha);
-    if (color && s.hasColor) *color = s.color | 0xFF000000u;
-    if (visible && s.setVisible >= 0) *visible = s.setVisible != 0;  // mcdisp's flag stays as last set
-}
-
-// `stop` (sscript 0x038e20 -> native 314 -> cs2.exe 0x789860): every motion of the object gets its
-// stop flag (0x78a5b0: the motion's +0xa0, mot.int's m[0x80000098]) and ends at its next update,
-// its delay skipped (0x78a4d0). The one-shot motions take their end values (motMove, motFade, ...:
-// "time >= frames or stopped" adds the whole change), mcMove one cycle on (it adds its whole move),
-// the other loops nothing (mcShake, mcArc, mcRot, ...: back to where they started), and mcFade's
-// opacity stays (it sets it; holdMotionAlpha). Classic moves and fades are tweens here.
-void finishTween(Tween& t, uint64_t now) {
-    if (!t.done(now)) t = Tween::constant(t.value(t.start + t.frames));
-}
-
-template <class T>
-void stopMotions(T& o, uint64_t now) {
-    if constexpr (std::is_same_v<T, Plane>) holdMotionAlpha(o.alpha, o.motions, now, &o.color, &o.visible);
-    else holdMotionAlpha(o.alpha, o.motions, now, nullptr, &o.visible);
-    for (const auto& m : o.motions) {
-        if (m.kind == Motion::Kind::Move && m.loop) {
-            o.x = Tween::constant(static_cast<int32_t>(std::lround(m.a[2])));
-            o.y = Tween::constant(static_cast<int32_t>(std::lround(m.a[3])));
-        }
-    }
-    for (Tween* t : {&o.x, &o.y, &o.alpha}) finishTween(*t, now);
-    bakeSplines(o.motions, o.x, o.y, now, true, [](const Motion&) { return true; });
-    o.motions.clear();
-    o.delay = 0;
-}
-
 // A load stops the object's group 1 motions, as `stop` does, and leaves group 0 running. sscript
 // (Yukikoi 0x01baff; every game's the same, Fruit 0x015fdb / 0x017513) calls native 313 with 1 on
 // the object's motion controller (record +108) before it reads the load's arguments: for an image
@@ -4003,6 +4341,13 @@ void stopMotions(T& o, uint64_t now) {
 // (Yukikoi's 168 motion starts: mcShake, mcFade, ..., m2move 1; move, fade, shake, pos, ... 0).
 // So `cg 0 mcshake ...` sways until the next image goes into cg 0.
 bool groupOne(const Motion& m) { return m.group == 1 || m.loop; }
+
+// While a group 0 motion runs on, the object is not written into its record and what the stopped loops added is gone.
+template <class T>
+bool groupZeroRuns(const T& o, uint64_t now) {
+    return !o.x.done(now) || !o.y.done(now) || !o.alpha.done(now) ||
+           std::any_of(o.motions.begin(), o.motions.end(), [&](const Motion& m) { return !groupOne(m) && m.active(now); });
+}
 
 void stopGroupOne(StageImage& img, uint64_t now) {
     std::vector<Motion> stopped;
@@ -4019,6 +4364,7 @@ void stopGroupOne(StageImage& img, uint64_t now) {
     if (img.posGroup == 1) finishTween(img.x, now), finishTween(img.y, now);
     if (img.alphaGroup == 1) finishTween(img.alpha, now);
     if (img.scaleGroup == 1) finishTween(img.scaleX, now), finishTween(img.scaleY, now);
+    if (!groupZeroRuns(img, now) && img.scaleX.done(now) && img.scaleY.done(now)) leaveLoops(img, now, groupOne);
     bakeSplines(img.motions, img.x, img.y, now, true, groupOne);
     std::erase_if(img.motions, groupOne);
 }
@@ -4041,6 +4387,7 @@ void stopGroupOne(Plane& p, uint64_t now) {
     for (auto& v : p.valueMotions) {
         if (v.set && v.group == 1 && v.until > now) v.until = now, v.timed = false;
     }
+    if (!groupZeroRuns(p, now)) leaveLoops(p, now, groupOne);
     bakeSplines(p.motions, p.x, p.y, now, true, groupOne);
     std::erase_if(p.motions, groupOne);
 }
@@ -4341,6 +4688,8 @@ void ScenePlayer::relativeMove(int32_t object, Tween& x, Tween& y, std::vector<M
         return static_cast<int32_t>(std::lround(static_cast<float>(argNum(args, i, icur, icur)) - cur));
     };
     int32_t dx = change(4, cx, ix), dy = change(5, cy, iy);
+    notePrior(object, 0, cx);  // a second one in this frame counts from there too
+    notePrior(object, 1, cy);
     bool running = !x.done(at) || !y.done(at) ||
                    std::any_of(motions.begin(), motions.end(), [&](const Motion& m) { return m.kind == Motion::Kind::AddPos && m.active(at); });
     std::erase_if(motions, [&](const Motion& m) { return m.kind == Motion::Kind::AddPos && !m.active(at); });
@@ -4363,6 +4712,52 @@ void ScenePlayer::relativeMove(int32_t object, Tween& x, Tween& y, std::vector<M
     }
 }
 
+Motion ScenePlayer::loopMove(int32_t object, const Tween& x, const Tween& y, const std::vector<Motion>& motions,
+                             const std::vector<std::string>& args, uint64_t at) {
+    // `mcmove [frames] [x] [y]` (30 frames; Cyanotype 0x038958, Nekopara 0x036952, Fruit 0x02a011): each cycle
+    // goes the way from where the last update left the object (0x09ba14) to the target, a coordinate left out
+    // none of it, added to the position the lines of this frame gave it since. So copies loaded together and
+    // moved apart with `move 0 ...` scroll in step and tile.
+    Motion m;
+    m.kind = Motion::Kind::Move;
+    m.loop = true;
+    m.start = at;
+    m.period = static_cast<uint32_t>(std::max(1, args.size() > 3 ? argNum(args, 3, 0) : 30));
+    const Tween* now[2] = {&x, &y};
+    for (int axis = 0; axis < 2; ++axis) {
+        const auto k = static_cast<size_t>(axis);
+        const float live = prior(object, axis, static_cast<float>(now[k]->value(frame_)) + addedValue(motions, Motion::Kind::AddPos, axis, frame_));
+        const auto rounded = static_cast<int32_t>(std::lround(live));
+        const float way = args.size() > 4 + k ? static_cast<float>(argNum(args, 4 + k, 0, rounded)) - live : 0.0f;
+        m.a[k] = static_cast<float>(now[k]->value(at));
+        m.a[k + 2] = m.a[k] + way;
+    }
+    return m;
+}
+
+Motion ScenePlayer::swingScale(const std::vector<std::string>& args, uint64_t at, bool sine, float liveX, float liveY,
+                               float sizeX, float sizeY, int32_t unitX, int32_t unitY) {
+    // `mcscalecos <cycleX> <cycleY> <cycleZ> <fromX> <fromY> <fromZ> <toX> <toY> <toZ>` (Cyanotype 0x0343dd,
+    // `mcscalesin` 0x0359d4; Nekopara 0x03240f, Fruit 0x025b64): each size against the object's own (as `mscale`'s; 100%
+    // if left out) less the scale it has, which the routine adds (Motion::Kind::SwingScale).
+    Motion m;
+    m.kind = Motion::Kind::SwingScale;
+    m.loop = true;
+    m.start = at;
+    m.period = static_cast<uint32_t>(std::max(0, argNum(args, 3, 0)));
+    auto target = [&](size_t i, float size, int32_t unit, float live) {
+        if (i >= args.size() || !isNumberLike(args[i])) return 1.0f - live;
+        return scaleArg(args[i], unit, size, static_cast<int32_t>(std::lround(live * size))) - live;
+    };
+    m.a[0] = target(6, sizeX, unitX, liveX);
+    m.a[1] = target(7, sizeY, unitY, liveY);
+    m.a[2] = target(9, sizeX, unitX, liveX);
+    m.a[3] = target(10, sizeY, unitY, liveY);
+    m.a[4] = static_cast<float>(std::max(0, argNum(args, 4, 0)));
+    m.a[5] = sine ? 1.0f : 0.0f;
+    return m;
+}
+
 void ScenePlayer::cameraCommand(const std::vector<std::string>& args) {
     // `cam [0] ...` (Happiness 2 sscript keyword 21 -> 0x0714d6): the image command (0x01b28f) on
     // slot 79, the one slot of its group: the plane subcommands on the camera (kCameraPlane). Bare
@@ -4374,9 +4769,7 @@ void ScenePlayer::cameraCommand(const std::vector<std::string>& args) {
     }
     if (args[1] == "stop") {
         if (auto it = pending_.planes.find(kCameraPlane); it != pending_.planes.end()) {
-            holdMotionAlpha(it->second.alpha, it->second.motions, frame_, &it->second.color);
-            it->second.motions.clear();
-            it->second.delay = 0;
+            stopMotions(it->second, frame_);
         }
         return;
     }
@@ -4422,10 +4815,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
     }
     if (args[1] == "stop") {
         for (auto& [i, p] : pending_.planes) {
-            if (i == kCameraPlane) continue;
-            holdMotionAlpha(p.alpha, p.motions, frame_, &p.color);
-            p.motions.clear();
-            p.delay = 0;
+            if (i != kCameraPlane) stopMotions(p, frame_);  // as `pl <n> stop` (Cyanotype 0x03ae26)
         }
         return;
     }
@@ -4573,9 +4963,11 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         // sscript's `blur` (0x045670) sets the blur of image slots only: for a plane (slot 27 on)
         // it returns 0 at once, and the scene loop drops the result (0x014096). Nothing happens.
     } else if (what == "fade" || what == "fade2") {
+        // `fade [frames] [from] [to]`: 30, 0 and 0 without them (every sscript, planes and images alike: Cyanotype
+        // 0x026090, Nekopara 0x0247e8, Fruit 0x01e007).
         int32_t cur = p.alpha.value(at);
-        p.alpha = {std::clamp(argNum(args, 4, cur, cur), 0, 255), std::clamp(argNum(args, 5, 255, cur), 0, 255),
-                   at, static_cast<uint32_t>(std::max(0, argNum(args, 3, 0))), static_cast<uint8_t>(what == "fade2" ? 4 : 0)};
+        p.alpha = {std::clamp(argNum(args, 4, 0, cur), 0, 255), std::clamp(argNum(args, 5, 0, cur), 0, 255), at,
+                   static_cast<uint32_t>(std::max(0, args.size() > 3 ? argNum(args, 3, 0) : 30)), static_cast<uint8_t>(what == "fade2" ? 4 : 0)};
     } else if (what == "disp") {
         // `disp <n>`; a bare `disp` puts back vram.xml's (sscript 0x0387cd: planes from their record
         // table at m[0x80003e94] +28, images 1).
@@ -4609,6 +5001,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         const int32_t dy = d != layout_.planes.end() ? d->second.posY : table ? 0 : layout_.planePosY;
         p.x = {cx, argNum(args, 3, dx, lastX), at, 0};
         p.y = {cy, argNum(args, 4, dy, lastY), at, 0};
+        p.z = {p.z.value(at), 0, at, 0};  // pPos sets it as well (the scripts write no z here)
     } else if (what == "base") {
         p.depth = std::numeric_limits<float>::quiet_NaN();  // `base` puts z back at the default depth
         p.baseX = argNum(args, 3, p.baseX, p.baseX);
@@ -4662,10 +5055,12 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         m.a[1] = static_cast<float>(argNum(args, 5, 0));  // end angle 0 if left out (sscript 0x0253c7)
         m.a[2] = static_cast<float>(argNum(args, 6, 0));
         m.a[3] = static_cast<float>(argNum(args, 7, 0));
+        m.a[4] = static_cast<float>(argNum(args, 8, 0));  // the depth's radius (0x025b23; Fruit 0x01da9a, Nekopara 0x02427b)
         p.motions.push_back(m);
         if (!m.loop) {
             auto [ex, ey] = arcEnd(m);
             uint64_t end = m.start + m.period;
+            if (const int32_t ez = arcEndZ(m)) p.z = {p.z.value(end), p.z.value(end) + ez, end, 0};
             int32_t x = p.x.value(end), y = p.y.value(end);
             if (ex) p.x = {x, x + ex, end, 0};
             if (ey) p.y = {y, y + ey, end, 0};
@@ -4695,13 +5090,7 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         p.scaleX = sx;
         p.scaleY = sy;
     } else if (what == "mcmove") {
-        // Continuous: travel from the current position to the target every `period` frames.
-        Motion m = motion(Motion::Kind::Move, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        m.a[0] = static_cast<float>(p.x.value(at));
-        m.a[1] = static_cast<float>(p.y.value(at));
-        m.a[2] = static_cast<float>(argNum(args, 4, static_cast<int32_t>(m.a[0]), static_cast<int32_t>(m.a[0])));
-        m.a[3] = static_cast<float>(argNum(args, 5, static_cast<int32_t>(m.a[1]), static_cast<int32_t>(m.a[1])));
-        p.motions.push_back(m);
+        p.motions.push_back(loopMove(-1 - index, p.x, p.y, p.motions, args, at));
     } else if (what == "mcrot") {
         // `mcrot px py pz`: a turn every |p| frames about each axis.
         Motion m = motion(Motion::Kind::Rotate, true, 1);
@@ -4714,13 +5103,13 @@ void ScenePlayer::planeCommand(const std::vector<std::string>& args) {
         std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Disp; });
         p.motions.push_back(m);
     } else if (what == "mcscalecos" || what == "mcscalesin") {
-        // `mcscalecos px py pz fromX fromY fromZ toX toY toZ`
-        Motion m = motion(Motion::Kind::ScaleCos, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        m.a[0] = percent(args.size() > 6 ? args[6] : "", 100);
-        m.a[1] = percent(args.size() > 7 ? args[7] : "", 100);
-        m.a[2] = percent(args.size() > 9 ? args[9] : "", 100);
-        m.a[3] = percent(args.size() > 10 ? args[10] : "", 100);
-        p.motions.push_back(m);
+        const int32_t obj = -1 - index;
+        const float w = static_cast<float>(p.width > 0 ? p.width : layout_.screenWidth);
+        const float h = static_cast<float>(p.height > 0 ? p.height : layout_.screenHeight);
+        p.motions.push_back(swingScale(args, at, what == "mcscalesin",
+                                       prior(obj, 2, p.scaleX + addedValue(p.motions, Motion::Kind::AddScale, 0, frame_)),
+                                       prior(obj, 3, p.scaleY + addedValue(p.motions, Motion::Kind::AddScale, 1, frame_)), w, h,
+                                       static_cast<int32_t>(std::lround(w)), static_cast<int32_t>(std::lround(h))));
     } else if ((what == "spline_s" || what == "m2spline_s" || what == "mcspline_s") && args.size() > 3) {
         std::erase_if(p.motions, [](const Motion& o) { return o.kind == Motion::Kind::Path && o.a[3] == 1; });
         p.motions.push_back(scaleSpline(args, 3, p.scaleX * 100, p.scaleY * 100, at, what == "mcspline_s"));
@@ -4972,7 +5361,7 @@ void ScenePlayer::markImageGroups(Layer layer, int32_t index, const std::string&
 }
 
 void ScenePlayer::finishClassicMotions(Stage& st) {
-    // 0x08a765 -> native 313 with 0: the stop flag on group 0, so the classic one-shots take their
+    // Nekopara 0x08a765 -> native 313 with 0: the stop flag on group 0, so the classic one-shots take their
     // end values at their next update (see `stop`); the group 1 ones are left running. sscript's
     // main loop (Amakano 1 0x0c0022) runs the scene step (0x081e26), whose end raises the flag
     // (0x082ed7 -> 0x086747), and then the update (0x082f11), whose motions (native 307) end there.
@@ -5056,6 +5445,8 @@ void ScenePlayer::resetAfterScreen() {
     emoteCommand({"mpl"});
     for (int32_t i = 0; i < 32; ++i) resetPlane(i);
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     commit();
 }
 
@@ -5475,7 +5866,7 @@ void ScenePlayer::stepAnimations() {
         }
         mouths[slot] = level >= link.limit ? 1 : 0;
         if (log && std::getenv("NYAN_ANM_TRACE")) {
-            log("anm lip " + std::string(toString(slot.first)) + " " + std::to_string(slot.second) + " f" + std::to_string(frame_) +
+            log("anm lip " + std::string(toString(slot.first)) + " " + std::to_string(slot.second) + " f" + std::to_string(framesRun()) +
                 " level " + std::to_string(level) + " -> " + std::to_string(mouths[slot]));
         }
     }
@@ -5513,7 +5904,7 @@ void ScenePlayer::stepAnimations() {
                     const int32_t before = p->frame();
                     p->advance(frame_);
                     if (log && p->frame() != before && std::getenv("NYAN_ANM_TRACE")) {
-                        log("anm " + std::string(toString(layer)) + " " + std::to_string(i) + " " + a.parts[k] + " f" + std::to_string(frame_) +
+                        log("anm " + std::string(toString(layer)) + " " + std::to_string(i) + " " + a.parts[k] + " f" + std::to_string(framesRun()) +
                             " frame " + std::to_string(p->frame()));
                     }
                 }
@@ -6190,7 +6581,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
         img->emoteFadeScaleOffY = img->emoteScaleOffY;
         img->emoteFadeStart = frame_;
         img->emoteFadeFrames = fade;
-        if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote fade " + std::to_string(n) + " f" + std::to_string(frame_) + " " + std::to_string(fade) + " " + img->spec + " -> " + what);
+        if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote fade " + std::to_string(n) + " f" + std::to_string(framesRun()) + " " + std::to_string(fade) + " " + img->spec + " -> " + what);
     }
     auto newModelOf = [](const StageImage& i, const EmoteProfiles::Resolved& r) {
         return i.emote != r.model || !i.emotePlayer;
@@ -6249,7 +6640,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
             const std::string a = first(oldSpec), b = first(what);
             if (a != b && emoteProfiles_.sameGroup(resolved->bodyDif, a, b)) {
                 img->emoteInertia->nudge(emoteProfiles_.groupInertia(resolved->bodyDif));
-                if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote group nudge " + std::to_string(n) + " f" + std::to_string(frame_) + " " + a + " -> " + b);
+                if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote group nudge " + std::to_string(n) + " f" + std::to_string(framesRun()) + " " + a + " -> " + b);
             }
         }
     } else {
@@ -6300,8 +6691,7 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
     const std::string& a1 = args[1];
     if (a1 == "stop") {
         for (auto& [i, img] : slots) {
-            holdMotionAlpha(img.alpha, img.motions, frame_);
-            img.motions.clear();
+            stopMotions(img, frame_);  // as `cg <n> stop` (Cyanotype 0x03ae26)
         }
         return;
     }
@@ -6537,8 +6927,6 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         int32_t nx = argNum(args, 3, dx, lastX), ny = argNum(args, 4, dy, lastY);
         img->x = {cx, nx, at, 0};
         img->y = {cy, ny, at, 0};
-        img->loadX = nx;  // a placement, like loading: later `mcmove` targets count from here
-        img->loadY = ny;
         std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Move; });
     } else if (what == "base") {
         // `base <x> <y>`: anchor the image at this point of its canvas (pBase); `@` keeps a value.
@@ -6555,23 +6943,14 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         std::erase_if(img->motions, [](const Motion& m) { return m.kind == Motion::Kind::Fade; });
         img->motions.push_back(mcFade(args, at, img->alpha.value(at)));
     } else if (what == "fade" || what == "fade2") {
-        uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 3, 0)));
+        // The defaults as a plane's: 30 frames, from 0, to 0.
+        uint32_t frames = static_cast<uint32_t>(std::max(0, args.size() > 3 ? argNum(args, 3, 0) : 30));
         int32_t cur = img->alpha.value(at);
         // fade2 (motFade2) goes to the target and back over the time.
-        img->alpha = {std::clamp(argNum(args, 4, cur, cur), 0, 255), std::clamp(argNum(args, 5, 255, cur), 0, 255),
+        img->alpha = {std::clamp(argNum(args, 4, 0, cur), 0, 255), std::clamp(argNum(args, 5, 0, cur), 0, 255),
                       at, frames, static_cast<uint8_t>(what == "fade2" ? 4 : 0)};
     } else if (what == "mcmove") {
-        // The target is where the image would go from where it was loaded; from where it is now it
-        // travels the same distance. Copies loaded together and then shifted with `move 0 ...` scroll
-        // in step and tile (Hatsumira's cloud layers: eg 3-5 at 0/-1280/-2560, all `mcmove ... 2560`).
-        Motion m = motion(Motion::Kind::Move, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        int32_t cx = img->x.value(at), cy = img->y.value(at);
-        int32_t lx = img->loadX == INT32_MIN ? cx : img->loadX, ly = img->loadY == INT32_MIN ? cy : img->loadY;
-        m.a[0] = static_cast<float>(cx);
-        m.a[1] = static_cast<float>(cy);
-        m.a[2] = static_cast<float>(cx + argNum(args, 4, lx, lx) - lx);
-        m.a[3] = static_cast<float>(cy + argNum(args, 5, ly, ly) - ly);
-        img->motions.push_back(m);
+        img->motions.push_back(loopMove(obj, img->x, img->y, img->motions, args, at));
     } else if (what == "vmove" || what == "m2vmove") {
         uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 3, 0)));
         int32_t cx = img->x.value(at), cy = img->y.value(at);
@@ -6671,12 +7050,11 @@ void ScenePlayer::imageCommand(Layer layer, const std::vector<std::string>& args
         std::erase_if(img->motions, [](const Motion& o) { return o.kind == Motion::Kind::Disp; });
         img->motions.push_back(m);
     } else if (what == "mcscalecos" || what == "mcscalesin") {
-        Motion m = motion(Motion::Kind::ScaleCos, true, static_cast<uint32_t>(argNum(args, 3, 60)));
-        m.a[0] = percent(args.size() > 6 ? args[6] : "", 100);
-        m.a[1] = percent(args.size() > 7 ? args[7] : "", 100);
-        m.a[2] = percent(args.size() > 9 ? args[9] : "", 100);
-        m.a[3] = percent(args.size() > 10 ? args[10] : "", 100);
-        img->motions.push_back(m);
+        const int32_t unit = layer == Layer::Mpl ? 100 : 1;  // as `mscale`
+        const float live[2] = {
+            prior(obj, 2, img->scaleX.value(frame_) / 100.0f + addedValue(img->motions, Motion::Kind::AddScale, 0, frame_)),
+            prior(obj, 3, img->scaleY.value(frame_) / 100.0f + addedValue(img->motions, Motion::Kind::AddScale, 1, frame_))};
+        img->motions.push_back(swingScale(args, at, what == "mcscalesin", live[0], live[1], 100.0f, 100.0f, unit, unit));
     } else if ((what == "quake" || what == "mcquake" || what == "spline" || what == "mcspline" || what == "m2spline" ||
                 what == "m2quake") &&
                args.size() > 3 && args[3].find(',') != std::string::npos) {
@@ -6932,8 +7310,6 @@ void ScenePlayer::setImage(Layer layer, int32_t index, const std::string& spec, 
     // position and the motions running on it (fw 0 alone goes back to its default).
     if (layer == Layer::Fw && index == 0) img->x = Tween::constant(px), img->y = Tween::constant(py);
     loadPosition(layer, index, *img, args, a);
-    img->loadX = img->x.value(frame_);
-    img->loadY = img->y.value(frame_);
     // The numbers after the name (sscript's load, Fruit 0x016af1 / 0x016cff): `<x> <y> <plane>` with
     // three (z 0), `<x> <y> <z> <plane>` with four (Fruit's `cg 3 <name> x y 1 0` puts the character
     // on plane 0 although slot cg3 defaults to 3; Amakano's `bg 1 <name> -300 -200 6` on plane 6).
@@ -6993,7 +7369,6 @@ void ScenePlayer::cloneImage(Layer layer, int32_t index, StageImage& img, const 
     c.alpha = Tween::constant(c.alpha.done(frame_) ? c.alpha.value(frame_) : c.alpha.from);
     c.scaleX = Tween::constant(c.scaleX.value(frame_));
     c.scaleY = Tween::constant(c.scaleY.value(frame_));
-    c.loadX = c.x.value(frame_), c.loadY = c.y.value(frame_);
     c.motions = std::move(img.motions);
     c.posGroup = img.posGroup, c.alphaGroup = img.alphaGroup, c.scaleGroup = img.scaleGroup;
     c.depth = img.depth;
@@ -7143,7 +7518,7 @@ void ScenePlayer::particleCommand(const std::vector<std::string>& args) {
         std::string fs;
         for (float v : p.f) fs += " " + std::to_string(v);
         log(cmd + " " + std::to_string(slot) + " " + p.plugin + " " + p.texture + " n" + std::to_string(p.count) + " depth " +
-            std::to_string(p.depth) + " plane " + std::to_string(p.plane) + " @" + std::to_string(frame_) + fs.substr(0, 120));
+            std::to_string(p.depth) + " plane " + std::to_string(p.plane) + " @" + std::to_string(framesRun()) + fs.substr(0, 120));
     }
     both([&](Stage& st) { st.particles[slot] = p; });
 }
@@ -7234,7 +7609,7 @@ void ScenePlayer::stepParticles() {
                 const auto at = particlePlanePos(p.plane);
                 p.effect->setPlanePos(at[0], at[1]);
                 if (particleEvery_ <= 1) p.effect->advance(1);
-                else if (frame_ % static_cast<uint64_t>(particleEvery_) == 0) p.effect->advance(particleEvery_);
+                else if (framesRun() % static_cast<uint64_t>(particleEvery_) == 0) p.effect->advance(particleEvery_);
             }
         }
     }

@@ -375,6 +375,7 @@ MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
             float a = (m.a[0] + (m.a[1] - m.a[0]) * p) * kPi / 180.0f;
             s.dx += m.a[2] * (std::cos(a) - std::cos(a0));
             s.dy -= m.a[3] * (std::sin(a) - std::sin(a0));
+            s.dz += m.a[4] * (std::cos(a) - std::cos(a0));  // motArc.kcs 0x0002f7, mcArc.kcs 0x0002b6
             break;
         }
         case Motion::Kind::ScaleCos: {
@@ -384,6 +385,22 @@ MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
             const float k = swing(part, [&](uint64_t on) { return (1.0f - std::cos(2.0f * kPi * m.phase(now + on))) / 2.0f; });
             s.scaleX *= (m.a[0] + (m.a[2] - m.a[0]) * k) / 100.0f;
             s.scaleY *= (m.a[1] + (m.a[3] - m.a[1]) * k) / 100.0f;
+            break;
+        }
+        case Motion::Kind::SwingScale: {
+            // mcScaleCos.kcs: from + (to - from) (cos(2 pi t / P + pi) + 1) / 2, from -> to -> from; mcScaleSin.kcs the
+            // same with sin(2 pi t / P), from halfway up to `to`, down to `from` and back. Each axis has its own P
+            // (none, 0: it stays at `from`; fitted, the scripts then divide by 0). Added to the scale.
+            auto wave = [&](float cycle) {
+                const auto n = static_cast<uint64_t>(std::max(0.0f, cycle));
+                if (n == 0) return 0.0f;
+                return swing(part, [&](uint64_t on) {
+                    const float a = 2.0f * kPi * static_cast<float>((now + on - m.start) % n) / static_cast<float>(n);
+                    return ((m.a[5] != 0 ? std::sin(a) : -std::cos(a)) + 1.0f) / 2.0f;
+                });
+            };
+            s.addScaleX += m.a[0] + (m.a[2] - m.a[0]) * wave(static_cast<float>(m.period));
+            s.addScaleY += m.a[1] + (m.a[3] - m.a[1]) * wave(m.a[4]);
             break;
         }
         case Motion::Kind::Rotate: {
@@ -608,9 +625,6 @@ MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
     return s;
 }
 
-namespace {
-// Whether a motion moves the object on the way from this frame to the next. `turns`: it is drawn with
-// its motions' turns and scales (a plane, an E-mote bank; an image slot's picture is not).
 bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
     if (frame < m.start || !m.active(frame)) return false;
     switch (m.kind) {
@@ -618,6 +632,7 @@ bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
     case Motion::Kind::Disp: return false;
     case Motion::Kind::Path: return m.a[0] != 0 && (turns || m.a[3] == 0);  // (a quake only jumps)
     case Motion::Kind::ScaleCos:
+    case Motion::Kind::SwingScale:
     case Motion::Kind::ScaleSaw:
     case Motion::Kind::AddScale:
     case Motion::Kind::Settle:
@@ -627,11 +642,68 @@ bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
     default: return true;
     }
 }
-}  // namespace
+
+bool drawsOutside(const Stage& stage, float from, float to, int32_t mplFaceFrom) {
+    auto out = [&](float depth) { return depth < from || depth >= to; };
+    auto plane = [&](int32_t n) {
+        auto p = stage.planes.find(n);
+        if (p != stage.planes.end() && !p->second.visible && p->second.motions.empty()) return false;
+        return out(p != stage.planes.end() && !std::isnan(p->second.depth) ? p->second.depth : defaultPlaneDepth(n));
+    };
+    for (const auto& [n, p] : stage.planes) {
+        if (n != kCameraPlane && plane(n)) return true;
+    }
+    for (size_t l = 0; l < stage.layers.size(); ++l) {
+        const bool bank = l == static_cast<size_t>(Layer::Mpl);
+        for (const auto& [i, img] : stage.layers[l]) {
+            if (!bank ? plane(img.plane) : i < mplFaceFrom && out(std::isnan(img.depth) ? defaultDepth(Layer::Mpl, i, mplFaceFrom) : img.depth))
+                return true;
+        }
+    }
+    return std::any_of(stage.particles.begin(), stage.particles.end(), [&](const auto& p) { return p.second.effect && out(p.second.depth); });
+}
+
+std::vector<MosaicLevel> mosaicLevels(const Transition& tr, int32_t width, int32_t height) {
+    const bool there = tr.kind == Transition::Kind::FadeMosaic;
+    const uint32_t n = there ? tr.frames : tr.frames / 2;
+    std::vector<MosaicLevel> out{{1, 0, 0, 255, width, height}};
+    for (uint32_t i = 1; i < n; ++i) {
+        const float at = static_cast<float>(i) / static_cast<float>(n);
+        const auto block = static_cast<int32_t>(at * (static_cast<float>(tr.mosaic) - 1.0f) + 1.0f);
+        if (block == out.back().block) continue;
+        out.push_back({block, i, 0, there ? 255 - static_cast<int32_t>(at * 255.0f) : 255, (width - 1 + block) / block + 1,
+                       (height - 1 + block) / block + 1});
+    }
+    if (there) return out;
+    // The way back, last first: each takes the mirrored one's time after the first half. The two change places in
+    // pairs, so the middle one of an odd count keeps the time it had, and comes as soon as the one before it would.
+    const size_t count = out.size();
+    std::vector<MosaicLevel> back = out;
+    for (size_t k = 0; k < count / 2; ++k) {
+        back[k].time = out[count - 1 - k].time + n;
+        back[count - 1 - k].time = out[k].time + n;
+    }
+    for (size_t k = count; k-- > 0;) {
+        back[k].picture = 1;
+        out.push_back(back[k]);
+    }
+    return out;
+}
+
+int32_t mosaicLevelAt(const std::vector<MosaicLevel>& levels, uint32_t t) {
+    for (size_t k = 0; k < levels.size(); ++k) {
+        if (t < levels[k].time) return static_cast<int32_t>(k == 0 ? 0 : k - 1);
+    }
+    // Past the last: `rwmos` keeps showing what it showed, `rfmos` nothing of the old screen.
+    if (levels.empty() || levels.back().picture == 0) return -1;
+    return static_cast<int32_t>(levels.size()) - 2;
+}
 
 bool moves(const Stage& stage, uint64_t frame) {
     const Transition& tr = stage.transition;
-    if (tr.active(frame) && tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic) return true;
+    if (tr.active(frame) && frame >= tr.start + tr.delay && tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic && tr.kind != Transition::Kind::Mosaic) return true;
+    if (std::any_of(stage.planeFades.begin(), stage.planeFades.end(), [&](const Transition& f) { return f.active(frame) && f.frames > 1; }))
+        return true;
     auto any = [&](const auto& object, uint64_t at, bool turns) {
         return object.x.moves(at) || object.y.moves(at) || object.alpha.moves(at) ||
                std::any_of(object.motions.begin(), object.motions.end(), [&](const Motion& m) { return motionMoves(m, at, turns); });

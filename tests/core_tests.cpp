@@ -19,10 +19,13 @@
 #include <vector>
 
 #include <zlib.h>
+#include <csignal>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include "../core/src/cs2/emote_points.hpp"
 #include "emote_file.hpp"
+#include "tone_ogg.hpp"
 #include "nyan/audio/mixer.hpp"
 #include "nyan/common/engine.hpp"
 #include "nyan/common/load_ahead.hpp"
@@ -32,6 +35,7 @@
 #include "nyan/cs2/cursor_image.hpp"
 #include "nyan/cs2/asset_index.hpp"
 #include "nyan/cs2/expr.hpp"
+#include "nyan/cs2/fes_ahead.hpp"
 #include "nyan/cs2/fes_runtime.hpp"
 #include "nyan/cs2/fes_script.hpp"
 #include "nyan/cs2/game.hpp"
@@ -3580,6 +3584,7 @@ void testSaveRoundTrip() {
     Plane pl;
     pl.valueMotions[0] = {true, 1, 1030, true};   // an m2move, 20 frames to go
     pl.valueMotions[1] = {true, 0, 1010, false};  // a `blend` given on the save frame
+    pl.z = {-3, 40, 1000, 30};
     s.resume.shown.planes[2] = pl;
     s.resume.shown.window.text.spans.push_back({"line", TextSize::Large, 0xFF00FF00, 12, 0, 1});
     s.resume.shown.choices.push_back({"next", "Go"});
@@ -3620,6 +3625,9 @@ void testSaveRoundTrip() {
     CHECK_EQ(dp.valueMotions[1].running(10), true);  // still to be applied, as on the save frame
     CHECK_EQ(dp.valueMotions[1].running(11), false);
     CHECK_EQ(dp.valueMotions[2].set, false);
+    CHECK_EQ(dp.z.from, -3);
+    CHECK_EQ(dp.z.to, 40);
+    CHECK_EQ(dp.z.frames, uint32_t{30});
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).text, std::string("line"));
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).size, TextSize::Large);
     CHECK_EQ(d.resume.shown.window.text.spans.at(0).px, int16_t{12});
@@ -3666,8 +3674,8 @@ void testSaveRoundTrip() {
             b.erase(at, at + static_cast<std::ptrdiff_t>(n));
         };
         cut(le(bits(7.625f), 4), 2);                // group, marked
-        cut(le(bits(12.375f), 4), 3 + 4);           // position, opacity and scale groups; the default plane (44)
-        cut(le(0x0123456789abcdefull, 8), 7 * 11 + 4);  // 7 x (set, group, until, timed); the afterimage's dz (41)
+        cut(le(bits(12.375f), 4), 3 + 4);           // position, opacity and scale groups; the default plane (45)
+        cut(le(0x0123456789abcdefull, 8), 7 * 11 + 4 + 21);  // 7 x (set, group, until, timed); the afterimage's dz (41), the plane's z (44)
         cut(le(0x1122334455667788ull, 8), 16);      // the counts of `fesds` slot records, loop positions and delays (0; 40),
                                                     // once-played sounds (42)
         b[4] = 38;  // the version word's low byte (a later version's own fields must be cut too)
@@ -5366,66 +5374,6 @@ void testSoundChannels() {
     fs::remove_all(dir);
 }
 
-// A tenth of a second of a 1 kHz tone, mono at 8000 Hz (Ogg Vorbis, made with ffmpeg).
-const char* const kToneOggHex =
-        "4f67675300020000000000000000f237569e000000006db73152011e01766f726269730000000001401f000000000000b036000000000000"
-        "99014f67675300000000000000000000f237569e01000000eb60f3020b3fffffffffffffffffffb503766f726269730c0000004c61766636"
-        "322e332e313030010000001f000000656e636f6465723d4c61766336322e31312e313030206c6962766f726269730105766f726269731242"
-        "435601000001000c5214212519534a630895525229051d63505b471d63d4394621641053884919a57b4f2a95584ac811525829451d534c53"
-        "4995529629451d631453482153d63165a173144b864909256c4dae74164be899639631461d63ce5a4a9d63d631451d63525249a173183a66"
-        "2564143a46c5e8627c303a95a24228bec7de52e92d858a5b8abdd71a53eb2d84184b69c1086173edb5d5dc4a6ac518638c31c6c5e2532882"
-        "d09055000001000040040142435601000a0000c2500c455180d0905500400600800014457114c7711c479224cb0242435601004000000200"
-        "00288ee12892234992645996655996a67996a8b9aa2ffbae2eebaeedeaba0e8486ac0400c8000018862187de49cc90539049262955cc3908"
-        "a1f50e39e51464d252c698628c51ce90530c31053186d0298510d44e39a50c220843489d64ce204b3de8e062e738101ab22200880200008c"
-        "418c21c690730c4a0621728e49c82044ce39299d944c4a28adb49649092d95d622e79c944e4a26a5b41652cba494d6422b05000004380000"
-        "0458088586ac0800a20000108390524829c494624e318794528e29c79052cc39c598728c31e82054cc31c81c844829c518734e39e620640c"
-        "2ae61c840c32010000010e0000011642a1212b02803801008324699aa569a268699a287aa6a8aaa228aaaae579a6e999a6aa7aa2a9aaa6aa"
-        "baaea9aaae6c799e697aa6a8aa9e29aaaaa9aaae6baaaaeb8aaa6acba6abdab6e9aab6eccab26ebbb2acdb9eaacab6a9bab26eaaae6dbbb2"
-        "6cebae2cdbbae479aaea99a6eb7aa6e9baaaebdab2eabab2ed99a6eb8aaa2bdba6ebcab2ebcab6adcab2ae6ba6e9baa2abdaaea9bab2edca"
-        "ae6dbbb2acfba6ebeab6eacabaaecab2eedbb6aefbb2ad0bbbe8bab6aecaaeaeabb2acebb22debb66cdb42c9f354d5334dd7f54cd37555d7"
-        "b56dd5756d5b334dd7355d579645d57565d595755d75655bf74cd3754d579565d35565599565dd7665579745d7b56d55967d5d75655f976d"
-        "ddf76559d77dd375755b9565db576559f7655df78559b77ddd53555b375d57d74dd7d57d5bd77d61b66ddf175d57d755d9d685559675dfd6"
-        "7d6598759d30baaeaeabb6ecebaa2cebbeaeebc630ebba30acba6dfcaead0bc3abebc6b1ebbeaedcbe8f6adbbef0eab631bcba6e1cbbb01b"
-        "bfedfbc6b1a9aa6d9baeabeba62bebba6cebbe6febba718caeabebaa2cfbbaeacabe6febbaf0ebbe2f0ca3ebeaba2acbbab0dab2afcbba2e"
-        "0cbbae1bc36adbc2eedaba70ccb22e0cb7ef2bc7af0b43d5b685e1d575a3abdbc66f0bc3d23776be000080010700800013ca40a1212b0280"
-        "3801000621081563102ac6208410520a21a454310621630e4ac61c94104a492194d22ac620648e49c81c93104a68a994d04a28a5a5504a4b"
-        "a194d6526a2da6d45a0ca1b4144a69ad94d25a6a29b6d4526c15631032e7a4648e4928a5b4564a6929734c4ac6a0a40e422aa5a4d24a49ad"
-        "65ce49c9a0a3d23948a9a4d25249a9b5504a6ba194d64a4ab1a5d24a6dadc51a4a692da4d25a49a9b5d4526dadb55a23c620648c41c99c93"
-        "524a49a994d25ae69c940e3a2a9983924a29a9959252ac9893d2412825838c4a49a5b5924a2ba194d64a4ab185525a6badd598524b359492"
-        "5a49a9c5504a6badb51a532b358550520ba5b4164a69adb5566b6a2db650426ba1a4164b2a31b516636dadc5184a69ada4125b29a9c5165b"
-        "8dadb558534b359692626cadd5d84a2d39d65a6b4a2dd6d2528cadb5985b4cb9c5586b0d25b4164a69ad94d25a4aadc5d65aada194d64a2a"
-        "b195925a6cadd5d85a8c3594d2622929b5904a6cadb5585b6c35a696626cb1d558528b31c658734bb5d5945a8badb5584b2b35c6186b6e35"
-        "e5520000c080030040800965a0d090950040140000600c638c41681472cc39298d52ce392725730e42082965ce410821a5ce3908a5b4d439"
-        "07a19494422929a5145b2825a5d65a2c0000a0c0010020c0064d89c5010a0d59090044010020c628c51884c620a51883d018a31463102aa5"
-        "18730e42a51463ce41c81873ce41291963ce41272584104229a584104228a5940200000a1c0000026cd094581ca0d090150140140000600c"
-        "620c31862074523a2911844c4a27a591125a0b2965964a8a25c6cc5a89adc4d84809ad85d6326b25c6d26246adc458622a0000ecc00100ec"
-        "c04228346425009007004018a31463ce39671062cc390821340831e61c84102ac69c730e42081563ce39072184ce39e720841042e79c7310"
-        "4208a183104208a594d241082184524ae92084104229a574104208a194520a00002a70000008b05164738291a0424356020079000080314a"
-        "392725a54629c620a4145ba3146310526aad620c424aadc558310621a5d662ec20a4d45a8cb57610526a2dc65a434aadc5586bce21a5d662"
-        "ac35d7d45a8cb5e6dc7b6a2dc65a73ceb90000dc050700b0031b45362718092a346425009007004020a414638c398794628c31e79c434a31"
-        "c69873ce29c61873ce39e714638c39e79c738c31e79c73ce39c69873ce39e79c73ce39e7a0839039e79c73d041e89c73ce39082174ce39e7"
-        "1c84100a00002a70000008b05164738291a04243560200e10000803194524a29a594524aa8a394524a29a594520221a594524a29a594524a"
-        "29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29"
-        "a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a29a594524a2995524a29a594524a29a594524a29a500"
-        "20df0a0700ff071b6758493a2b1c0d2e34642500100e000018c318848c392725a5863108a5744e4a4925358c4128a57312524a2983d05a6a"
-        "a5a4d2524a198494620b2195945a0aa5b4566b29a9b594522829c51a4b4aa9a5d632e724a4925a4badb6983907a5a4d65a6aadc510424ab1"
-        "b5d6526bb175525249adb5d65a6d2da4945a6b2dc6d6626c25a5965a6ba9c5d65a4ca9b5165b4b2dc6d6624badc5d8628b31c61a0b00e06e"
-        "70008048b0718695a4b3c2d1e0424356020021010004324a39e79c8310420821528a31e7a08310420821444a31e69c8310420821848c31e7"
-        "2084104208a1949031e61c841042082184523ae72084504a09a594524ae71c84104208a594524a092184104228a594524a292184104a29a5"
-        "94524a292584104228a594524a29a584104228a594524a29a594104228a594524a29a594124208a194524a29a594524208a594524a29a594"
-        "524a282184524a29a594524a092594524a29a594524a292194524a29a594524a29a5000080030700800023e824a3ca226c34e1c203100000"
-        "000200024c008101828251080284110800000000000800f80000480a80888868e60c0e10121416181a1c1e20222400000000000000000000"
-        "0000044f67675300042003000000000000f237569e02000000c7887ae0050f1010150f9ede13c96e121a00300300f85f0500a6dfeba51d05"
-        "f0cc00000000506f0900a6dfeba51d05f0cc00000000506f0900a2deeb779b02782d808b020000bc813d2f9f0000008e48ad2a3121d30200"
-        "00fbd7530000";
-
-nyan::Bytes toneOgg() {
-    const std::string h = kToneOggHex;
-    nyan::Bytes b;
-    for (size_t i = 0; i + 1 < h.size(); i += 2) b.push_back(static_cast<uint8_t>(std::stoi(h.substr(i, 2), nullptr, 16)));
-    return b;
-}
-
 // The sound records' start delay (+240), what a save keeps of a loop (its position and delay; the
 // load starts it again from the top) and `end`'s fade-out.
 void testSoundDelayAndSave() {
@@ -5657,6 +5605,773 @@ void testSoundDelayAndSave() {
         }
     }
     fs::remove_all(dir);
+}
+
+// How long the transitions of the whole screen run (every sscript, Cyanotype's `rdraw` 0x07adc2): `drawdef`'s 20
+// frames without a number of their own (the wipes `wipedef`'s), the length less 2, none at 2 or fewer; a word is 0.
+void testRenderTransitionFrames() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    struct Case {
+        const char* line;
+        uint32_t frames;  // 0: none starts
+        const char* before = "";
+    };
+    const std::vector<Case> cases = {
+        {"rdraw", 18}, {"rdraw 30", 28}, {"rdraw 3", 1}, {"rdraw 2", 0}, {"rdraw 0", 0}, {"rdraw name 30", 0},
+        {"rdraw", 38, "drawdef 40"}, {"rdraw 10", 8, "drawdef 40"}, {"rdraw", 0, "drawdef 2"}, {"rdraw", 18, "wipedef 40"},
+        {"rwmos", 18}, {"rwmos 60 50 1", 58}, {"rwmos 2", 0}, {"rfmos", 18}, {"wbreak", 18}, {"rpflip", 18},
+        {"rpflip 60 290 256 180", 58}, {"rcflip", 18}, {"rwipe mask", 18}, {"rwipe mask", 38, "wipedef 40"},
+        {"rwipe mask 60", 58}, {"rwipe mask 2", 0}, {"rwipe mask name", 0},
+    };
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-transitions-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::vector<std::pair<std::string, std::string>> scenes;
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const Case& c = cases[i];
+        scenes.push_back({"t" + std::to_string(i) + ".cst", cstFile({{T::Command, c.before[0] ? c.before : "wait 1"},
+                                                                    {T::Command, "eg 0 $ff0000ff 10 10 0 0"},
+                                                                    {T::Command, c.line},
+                                                                    {T::Command, "wait"},
+                                                                    {T::Input, ""}})});
+    }
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(scenes);
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        for (size_t i = 0; i < cases.size(); ++i) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("t" + std::to_string(i));
+            uint32_t frames = 0;
+            for (int k = 0; k < 100 && p.state() != ScenePlayer::State::Input; ++k) {
+                p.tick();
+                const Transition& t = p.stage().transition;
+                if (t.kind != Transition::Kind::Cut && t.render) frames = std::max(frames, t.frames);
+            }
+            CHECK_EQ(p.state(), ScenePlayer::State::Input);
+            if (frames != cases[i].frames) std::fprintf(stderr, "%s after '%s'\n", cases[i].line, cases[i].before);
+            CHECK_EQ(frames, cases[i].frames);
+        }
+    }
+    fs::remove_all(dir);
+}
+
+// When a render transition's time counts, how long the scene finds it up, and what a click, skipping and auto mode
+// do with it and with the planes' effects.
+void testTransitionsLeft() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using State = ScenePlayer::State;
+    using Kind = Transition::Kind;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-left-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::vector<std::string> keywords = {"rdraw 30", "rwipe mask 30", "rwmos 30", "rfmos 30", "wbreak 30", "rpflip 30", "rcflip 30"};
+    std::vector<std::pair<std::string, std::string>> files;
+    auto scene = [&](const std::string& name, const std::vector<std::string>& lines) {
+        std::vector<std::pair<T, std::string>> all;
+        for (const auto& l : lines) {
+            if (l.empty()) all.push_back({T::Message, "One"}), all.push_back({T::Input, ""});
+            else if (l == "\x01") all.push_back({T::Message, "A line that takes its time"});
+            else all.push_back({T::Command, l});
+        }
+        files.push_back({name + ".cst", cstFile(all)});
+    };
+    for (size_t i = 0; i < keywords.size(); ++i) {
+        const std::string n = std::to_string(i);
+        scene("bare" + n, {"eg 0 $ff0000ff 10 10 0 0", keywords[i], "wait", "#1 = 1", ""});
+        scene("page" + n, {"wait 1", "eg 0 $ff0000ff 10 10 0 0", keywords[i], "", "eg 1 $ff00ff00 10 10 0 0", "rdraw 20", ""});
+        scene("skip" + n, {"wait 1", "eg 0 $ff0000ff 10 10 0 0", keywords[i], "wait 60", ""});
+    }
+    scene("effects", {"pl 1 $ff0000ff 10 10", "wait 1", "pl 1 $ff00ff00 10 10", "draw 60 1", "pl 2 $ff0000ff 10 10", "pl 2 pos 0 0", "pl 2 move 60 100 0", "",
+                      "pl 3 $ff0000ff 10 10", "rdraw 30", ""});
+    const std::string text = "\x01";  // a line of text without a stop
+    for (const std::string wait : {"wait", "wait 100"})
+        scene("typing" + wait, {"wait 1", "pl 1 $ff0000ff 10 10", "pl 1 move 60 100 0", "eg 0 $ff0000ff 10 10 0 0", "rdraw 40", text, wait, "#1 = 1", "wait 30", ""});
+    scene("auto", {"auto on 0 0", "eg 0 $ff0000ff 10 10 0 0", "rdraw 200", "", ""});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        for (size_t i = 0; i < keywords.size(); ++i) {
+            const std::string n = std::to_string(i);
+            const uint64_t longer = i == 2 || i == 6 ? 2 : 0;
+            for (const uint32_t draw : {1u, 3u}) {
+                VarStore vars;
+                ScenePlayer p(assets, vars);
+                p.setDrawDelay(draw);
+                p.start("bare" + n);
+                while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+                const Transition t = p.stage().transition;
+                CHECK_EQ(t.delay, i == 0 ? draw : static_cast<uint32_t>(1 + longer));
+                while (vars.get(1) == 0 && p.frame() < 200) p.tick();
+                CHECK_EQ(p.frame() - t.start, 30 + (i == 0 ? draw : 1 + longer));
+            }
+            // A click ends it, but in the frames it is set up in, and the page's own then starts.
+            for (uint64_t age = 0; age < 5; ++age) {
+                VarStore vars;
+                ScenePlayer p(assets, vars);
+                p.start("page" + n);
+                while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+                const uint64_t start = p.stage().transition.start;
+                while (p.frame() < start + age) p.tick();
+                CHECK_EQ(p.state(), State::Input);
+                p.revealAll();
+                p.advance();
+                p.tick();
+                const Transition& t = p.stage().transition;
+                const bool held = (i == 1 && age < 1) || (i == 2 && age < 2);
+                CHECK_EQ(t.frames, held ? 28u : 18u);
+                CHECK_EQ(t.kind, held ? (i == 1 ? Kind::Wipe : Kind::Mosaic) : Kind::Fade);
+                if (!held) CHECK_EQ((t.redrawn && t.from && t.from->layer(Layer::Eg).count(0) == 1 && t.from->layer(Layer::Eg).count(1) == 0), true);
+            }
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("skip" + n);
+            while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+            const uint64_t start = p.stage().transition.start;
+            p.setSkipping(true);
+            while (p.stage().transition.active(p.frame()) && p.frame() < start + 40) p.tick();
+            CHECK_EQ(p.frame() - start, i == 1 ? uint64_t{2} : i == 2 ? uint64_t{3} : uint64_t{1});
+        }
+        {
+            // The planes' effects and moves end with the click, and the next old picture has them ended.
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.start("effects");
+            for (int k = 0; k < 10; ++k) p.tick();
+            CHECK_EQ(p.state(), State::Input);
+            CHECK_EQ(p.stage().planeFades.size(), size_t{1});
+            const auto end = p.stage().planes.at(2).x.to;
+            CHECK_EQ(p.stage().planes.at(2).x.done(p.frame()), false);
+            p.revealAll();
+            p.advance();
+            CHECK_EQ(p.stage().planeFades.empty(), true);
+            p.tick();
+            const Transition& t = p.stage().transition;
+            CHECK_EQ(t.kind, Kind::Fade);
+            CHECK_EQ((t.redrawn && t.from && t.from->planeFades.empty() && t.from->planes.count(3) == 0), true);
+            CHECK_EQ((t.from && t.from->planes.at(2).x.done(0) && t.from->planes.at(2).x.value(0) == end), true);
+        }
+    }
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        // A click in a wait while the text comes in ends the text alone: a bare `wait` goes on waiting for the transition,
+        // the lines after `wait N` run with it up. The next click ends what runs; the lines go on in the frame after.
+        for (const std::string wait : {"wait", "wait 100"}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setTextTiming(4, 5, false);
+            p.start("typing" + wait);
+            while (!p.stage().transition.render && p.frame() < 20) p.tick();
+            for (int k = 0; k < 8; ++k) p.tick();
+            const auto& w = p.stage().window;
+            CHECK_EQ((w.revealed > 0 && w.revealed < w.revealTotal()), true);
+            p.advance();
+            p.tick();
+            CHECK_EQ(w.revealed, w.revealTotal());
+            CHECK_EQ(p.stage().transition.up(p.frame()), true);
+            CHECK_EQ(p.stage().planes.at(1).x.done(p.frame()), false);
+            CHECK_EQ(vars.get(1), wait == "wait" ? 0 : 1);
+            p.tick();
+            CHECK_EQ(p.stage().transition.up(p.frame()), true);
+            CHECK_EQ(vars.get(1), wait == "wait" ? 0 : 1);
+            p.advance();
+            p.tick();
+            CHECK_EQ(p.stage().transition.up(p.frame()), false);
+            CHECK_EQ(p.stage().planes.at(1).x.done(p.frame()), true);
+            CHECK_EQ(p.state(), wait == "wait" ? State::WaitAnimation : State::WaitFrames);
+            p.tick();
+            CHECK_EQ(vars.get(1), 1);
+            CHECK_EQ(p.state(), wait == "wait" ? State::WaitFrames : State::Input);
+        }
+        // Fruit's `rwipe` can be ended from the frame after its keyword.
+        for (const uint32_t setup : {1u, 0u}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setWipeSetup(setup);
+            p.start("page1");
+            while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+            p.revealAll();
+            p.advance();
+            p.tick();
+            CHECK_EQ(p.stage().transition.kind, setup ? Kind::Wipe : Kind::Fade);
+        }
+        // `motcut`: what a line starts is over in its frame.
+        for (size_t i = 0; i < keywords.size(); ++i) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setMotionCut(true);
+            p.start("bare" + std::to_string(i));
+            while (p.stage().layer(Layer::Eg).empty() && p.frame() < 20) p.tick();
+            const uint64_t start = p.frame();
+            CHECK_EQ(p.stage().transition.up(start), false);
+            while (vars.get(1) == 0 && p.frame() < 200) p.tick();
+            CHECK_EQ(p.frame() - start, uint64_t{1});
+        }
+        {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setMotionCut(true);
+            p.start("effects");
+            for (int k = 0; k < 10; ++k) {
+                p.tick();
+                CHECK_EQ(p.stage().planeFades.empty(), true);
+            }
+            CHECK_EQ(p.stage().planes.at(2).x.done(p.frame()), true);
+        }
+    }
+    // The config and save screens and a quick save end what runs, one just begun too.
+    fs::create_directories(dir / "config");
+    std::ofstream(dir / "config/adv.xml") << "<document><save><quicksave><start>10</start><count>2</count></quicksave></save></document>";
+    for (const int how : {0, 1, 2}) {
+        for (const char* name : {"page2", "page0", "effects"}) {
+            Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+            auto& p = game.player();
+            game.playScene(name);
+            while (p.state() != State::Input && p.framesRun() < 20) game.tick();
+            CHECK_EQ(p.busy(), true);
+            if (how == 2) CHECK_EQ(game.quickSave(), true);
+            else if (how) game.openSaveMenu(false);
+            else game.openMenu("config");
+            CHECK_EQ(p.busy(), false);
+        }
+    }
+    {
+        // Under the menu no line runs, though what the `wait` waited for is over.
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& p = game.player();
+        game.playScene("bare0");
+        while (p.state() != State::WaitAnimation && p.framesRun() < 20) game.tick();
+        const size_t line = p.lineIndex();
+        game.openMenu("config");
+        int held = 0;
+        for (; game.menuFading() && held < 100; ++held) {
+            CHECK_EQ(p.lineIndex(), line);
+            game.tick();
+        }
+        CHECK_EQ(held, 16 + 2 + 30);  // (no such script here: the way back at once)
+        for (int k = 0; k < 40; ++k) game.tick();
+        CHECK_EQ(p.lineIndex() > line, true);
+    }
+    {
+        // Auto mode leaves the page when the transition is over, not before.
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& p = game.player();
+        game.playScene("auto");
+        game.tick();
+        const uint64_t start = p.frame();
+        const int input = p.inputIndex();
+        CHECK_EQ(p.state(), State::Input);
+        CHECK_EQ(p.stage().transition.up(start), true);
+        while (p.inputIndex() == input && p.frame() < start + 400) p.revealAll(), game.tick();
+        CHECK_EQ((p.frame() >= start + 200 && p.frame() < start + 210), true);
+    }
+    fs::remove_all(dir);
+}
+
+// A save given its comment later keeps how long its motions have run, also in a player just started; what can't be read
+// is put aside, not written over.
+void testSavesKept() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-kept-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto bytes = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    SaveFile s;
+    Plane pl;
+    pl.x = {0, 100, 1000, 400};
+    s.resume.shown.planes[1] = pl;
+    {
+        SaveStore store(dir);
+        store.put(1, s, 1300);
+        store.appendString(1, 0x400, "words");
+        const auto r = store.resume(1, 5000);
+        CHECK_EQ((r && r->shown.planes.at(1).x.start == 4700), true);
+        CHECK_EQ((r ? r->shown.planes.at(1).x.value(5000) : 0), pl.x.value(1300));
+        CHECK_EQ(store.get(1)->strings.at(0x400), std::string("words"));
+    }
+    {
+        // A Game's clock has room behind it from the start.
+        std::ofstream(dir / "scene.int", std::ios::binary) << kifFile({{"a.cst", cstFile({{CstLineType::Input, ""}})}});
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        CHECK_EQ(game.player().framesRun(), uint64_t{0});
+        SaveStore store(dir);
+        const auto r = store.resume(1, game.player().frame());
+        CHECK_EQ((r && r->shown.planes.at(1).x.start + 300 == game.player().frame()), true);
+    }
+    // A newer version's save: kept beside the one that takes its place.
+    fs::path file;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        if (e.path().extension() == ".nsv") file = e.path();
+    }
+    std::string data = bytes(file);
+    data[4] = 120;
+    std::ofstream(file, std::ios::binary) << data;
+    {
+        SaveStore store(dir);
+        CHECK_EQ(store.exists(1), false);
+        CHECK_EQ(store.unread(1), true);
+        CHECK_EQ(store.unread(2), false);
+        store.put(1, s, 1300);
+        CHECK_EQ((store.exists(1) && !store.unread(1)), true);
+        CHECK_EQ((bytes(file.string() + ".unread") == data), true);
+    }
+    // The global data, likewise; its number is its own.
+    GlobalData g;
+    g.flags[3] = 4;
+    nyan::Bytes b = encodeGlobal(g);
+    CHECK_EQ(b[4], uint8_t{43});
+    b[4] = 44;
+    CHECK_EQ(decodeGlobal(b).flags[3], 4);
+    b[4] = 45;
+    std::ofstream(dir / "global.nsv", std::ios::binary) << std::string(b.begin(), b.end());
+    {
+        SaveStore store(dir);
+        CHECK_EQ(store.loadGlobal().has_value(), false);
+        store.saveGlobal(g);
+        CHECK_EQ((bytes(dir / "global.nsv.unread") == std::string(b.begin(), b.end())), true);
+        CHECK_EQ(store.loadGlobal().has_value(), true);
+    }
+    // A write cut short, by its last bytes or sooner, leaves the good file.
+    {
+        SaveStore store(dir);
+        const std::string slot = bytes(file), global = bytes(dir / "global.nsv");
+        rlimit was{};
+        getrlimit(RLIMIT_FSIZE, &was);
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        g.flags[5] = 6;
+        s.strings[0x400] = "other words";
+        int said = 0;
+        store.log = [&](const std::string&) { ++said; };
+        for (const size_t size : {size_t{0}, size_t{20}, global.size() - 1}) {
+            rlimit now = was;
+            now.rlim_cur = size;
+            setrlimit(RLIMIT_FSIZE, &now);
+            store.saveGlobal(g);
+            store.put(1, s, 1300);
+            setrlimit(RLIMIT_FSIZE, &was);
+            CHECK_EQ((bytes(file) == slot), true);
+            CHECK_EQ((bytes(dir / "global.nsv") == global), true);
+            CHECK_EQ((fs::exists(file.string() + ".tmp") || fs::exists(dir / "global.nsv.tmp")), false);
+        }
+        std::signal(SIGXFSZ, handler);
+        CHECK_EQ(said, 6);
+        store.saveGlobal(g);
+        CHECK_EQ(store.loadGlobal()->flags[5], 6);
+    }
+    // One that can't be put aside, every name taken, stays as it is.
+    std::ofstream(file, std::ios::binary) << data;
+    std::ofstream(dir / "global.nsv", std::ios::binary) << std::string(b.begin(), b.end());
+    for (int n = 0; n < 1000; ++n) {
+        for (const std::string& name : {file.string(), (dir / "global.nsv").string()})
+            std::ofstream(name + ".unread" + (n ? std::to_string(n) : ""), std::ios::app) << "";
+    }
+    {
+        SaveStore store(dir);
+        store.put(2, s, 1300);
+        CHECK_EQ(store.loadGlobal().has_value(), false);
+        store.saveGlobal(g);
+        store.put(1, s, 1300);
+        store.copy(2, 1);
+        store.exchange(1, 2);
+        store.remove(1);
+        CHECK_EQ((store.unread(1) && !store.exists(1) && store.exists(2)), true);
+        CHECK_EQ((bytes(file) == data), true);
+        CHECK_EQ((bytes(dir / "global.nsv") == std::string(b.begin(), b.end())), true);
+        fs::remove(file.string() + ".unread7");
+        store.exchange(1, 2);
+        CHECK_EQ((bytes(file.string() + ".unread7") == data), true);
+        CHECK_EQ((store.exists(1) && !store.exists(2) && !store.unread(1)), true);
+    }
+    fs::remove_all(dir);
+}
+
+// Rules of the scene commands on made-up lines, frame by frame.
+void testSceneCommandRules() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using State = ScenePlayer::State;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-rules-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::vector<std::pair<std::string, std::vector<const char*>>> scenes = {
+        {"run", {"eg 0 $ff0000ff 10 10 0 0", "rdraw 40", "wait 5", "eg 1 $ff00ff00 10 10 0 0", "wait 5", "eg 4 $ff00ffff 10 10 0 0",
+                 "rwipe mask 90", "wait 5", "eg 2 $ff00ff00 10 10 0 0", "rwmos 90", "wait 5", "eg 3 $ffff0000 10 10 0 0"}},
+        {"wiped", {"eg 0 $ff0000ff 10 10 0 0", "rwipe mask 40", "wait 5", "eg 1 $ff00ff00 10 10 0 0", "rdraw 40", "wait 5"}},
+        {"depth", {"pl 3 $ff0000ff 10 10", "pl 3 pri 9000", "wait 1", "rdraw 20 0 8100", "wait 30", "rdraw 20 0 9100", "wait 30"}},
+        {"planes", {"pl 1 $ff0000ff 10 10", "draw 30 1", "wait 4", "pl 2 $ff0000ff 10 10", "draw 30 2", "draw 60 2", "wait 4",
+                    "pl 1 $ff00ffff 10 10", "draw 60 1", "wipe mask 50 2", "wait", "#1 = 1"}},
+        {"off", {"frameon", "wait 1", "frameoff fade 10", "#1 = 1", "wait 5", "frameon fade", "#2 = 1", "frameoff name 10", "#3 = 1", "wait 9"}},
+        {"video", {"pl 1 $ff0000ff 10 10", "pl 1 pos 0 0", "pl 1 move 500 100 0", "wait 3", "movie nothing", "#1 = 1", "wait 3", "movie", "#2 = 1"}},
+        {"film", {"wait 1", "movie clip 1 40", "#1 = 1"}},
+        {"swing", {"pl 1 $ff0000ff 100 100", "pl 1 mcscalecos 20 40 0 0 0 0 200% 50% 0", "pl 2 $ff0000ff 100 100", "pl 2 mcscalesin 20 20 0 100% 100% 0 200% 200% 0",
+                   "eg 1 $ff0000ff 10 10 0 0", "wait 200"}},
+        {"fades", {"pl 1 $ff0000ff 10 10", "pl 1 fade", "eg 1 $ff0000ff 10 10 0 0", "eg 1 fade 10", "eg 2 $ff0000ff 10 10 0 0", "eg 2 fade 10 @ 40", "wait 1"}},
+        {"arc", {"pl 1 $ff0000ff 10 10", "pl 1 pos 0 0", "pl 1 arc 10 0 180 0 0 50", "wait 40"}},
+        {"tile", {"eg 1 $ff0000ff 10 10 0 0", "wait 2", "eg 1 move 0 100 0", "eg 1 mcmove 50 300", "pl 1 $ff0000ff 10 10", "pl 1 pos 10 20", "wait 2",
+                  "pl 1 move 0 110", "pl 1 mcmove 50 -190 @", "wait 60"}},
+        {"plus", {"pl 1 $ff0000ff 10 10", "pl 1 pos 100 100", "wait 1", "pl 1 move 10 @-80 +360*3", "wait 20"}},
+        {"words", {"str 5 (:Two words (and more) here) rest", "str 6 One two", "str 7", "scene (:A title) more", "#1 = 1", "wait 1", "scene Plain title", "wait 1",
+                   "str 8 (1 + 2)", "wait 1"}},
+        {"view", {"frameon", "wait 1", "view name", "#1 = 1"}},
+        {"held", {"pl 1 $ff0000ff 10 10", "pl 1 delay 50", "pl 1 stop", "pl 1 pos 0 0", "wait 1", "pl 1 move 10 100 0", "wait 5"}},
+        {"level", {"bgm 0 vol 60", "bgm 0 fade 10 @ 20", "wait 1"}},
+        {"loops", {"pl 1 $ff0000ff 10 10", "pl 1 rot 0 0 10", "pl 1 mcrot 0 0 40", "pl 2 $ff0000ff 10 10", "pl 2 mcscalecos 40 40 0 100% 100% 0 200% 200% 0",
+                   "pl 3 $ff0000ff 10 10", "pl 3 pos 5 5", "pl 3 mcarc 40 0 360 50 50", "pl 4 $ff0000ff 10 10", "pl 4 mcrot 0 0 40",
+                   "pl 5 $ff0000ff 10 10", "pl 5 mcrot 0 0 40", "wait 10", "pl [1-3] stop", "pl 4 move 100 50 0", "pl 4 $ff00ff00 10 10", "pl 5 $ff00ff00 10 10",
+                   "wait 5"}},
+        {"skipped", {"pl 1 $ff0000ff 10 10", "draw 60 1", "wait 5", "pl 2 $ff0000ff 10 10", "draw 60 2", "wait mpl", "wait 5"}},
+        {"saved", {"pl 1 $ff0000ff 10 10", "wait 1", "pl 1 $ff00ff00 10 10", "draw 60 1"}},
+        {"nowhere", {"draw 60 40", "pl 1 $ff0000ff 10 10", "draw name 1", "wait 3"}},
+        {"spaces", {"#1 = 5", "wait (#1 * 2)", "pl 1 $ff0000ff 10 10", "pl 1 pos -(20 / 2) 0", "#2 = 1"}},
+    };
+    std::vector<std::pair<std::string, std::string>> files;
+    for (const auto& [name, lines] : scenes) {
+        std::vector<std::pair<T, std::string>> all;
+        for (const char* l : lines) all.push_back({T::Command, l});
+        all.push_back({T::Input, ""});
+        files.push_back({name + ".cst", cstFile(all)});
+    }
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    std::ofstream(dir / "movie.int", std::ios::binary) << kifFile({{"clip.mpg", "x"}});
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        struct Run {
+            VarStore vars;
+            ScenePlayer p;
+            Run(const AssetIndex& a, const char* scene) : p(a, vars) { p.start(scene); }
+            void ticks(int n) {
+                while (n-- > 0) p.tick();
+            }
+            // Ticks until the variable is set.
+            int until(int32_t var, int most = 300) {
+                int n = 0;
+                while (vars.get(var) == 0 && n < most) p.tick(), ++n;
+                return n;
+            }
+        };
+        {
+            // A render transition goes on over later commits; `rdraw`'s old picture is drawn again when a later run
+            // of lines has another transition keyword (which itself does nothing).
+            Run r(assets, "run");
+            uint64_t start = 0, first = 0, again = 0;
+            bool redrawn[3] = {};
+            size_t commits = 0;
+            uint64_t last = 0;
+            for (int k = 0; k < 30; ++k) {
+                r.p.tick();
+                const Transition& t = r.p.stage().transition;
+                if (t.kind == Transition::Kind::Cut) continue;
+                CHECK_EQ(t.kind, Transition::Kind::Fade);
+                CHECK_EQ(t.frames, uint32_t{38});
+                if (!start) start = t.start, first = t.pictured, last = 0;
+                CHECK_EQ(t.start, start);
+                if (t.id == last) continue;
+                last = t.id;
+                if (commits < 3) redrawn[commits] = t.redrawn;
+                if (commits == 1) CHECK_EQ(t.pictured, first);
+                if (commits == 2) {
+                    again = t.pictured;
+                    CHECK_EQ(again, t.id);
+                    CHECK_EQ((t.from && t.from->transition.kind == Transition::Kind::Cut), true);
+                    CHECK_EQ((t.from && t.from->layer(Layer::Eg).count(4) == 0 && r.p.stage().layer(Layer::Eg).count(4) == 1), true);
+                }
+                ++commits;
+            }
+            CHECK_EQ((commits >= 3), true);
+            CHECK_EQ((!redrawn[0] && !redrawn[1] && redrawn[2]), true);
+            // `rwipe` keeps the copy it made.
+            Run w(assets, "wiped");
+            w.ticks(12);
+            CHECK_EQ(w.p.stage().transition.kind, Transition::Kind::Wipe);
+            CHECK_EQ(w.p.stage().transition.redrawn, false);
+            CHECK_EQ(w.p.stage().layer(Layer::Eg).count(1), size_t{1});
+        }
+        {
+            // Skip mode ends it as the click's flag does.
+            Run r(assets, "run");
+            r.ticks(4);
+            CHECK_EQ((r.p.stage().transition.kind == Transition::Kind::Fade && r.p.stage().transition.frames > 0), true);
+            r.p.setSkipping(true);
+            r.ticks(1);
+            CHECK_EQ((r.p.stage().transition.kind == Transition::Kind::Cut || r.p.stage().transition.frames == 0), true);
+        }
+        {
+            Run r(assets, "depth");
+            r.ticks(4);
+            const Transition t = r.p.stage().transition;
+            CHECK_EQ(t.depthTo, 8100.0f);
+            CHECK_EQ(t.redrawn, true);  // the old picture without the plane at 9000
+            CHECK_EQ((drawsOutside(r.p.stage(), 0, 8100, 256) && drawsOutside(r.p.stage(), 9001, 45000, 256) && !drawsOutside(r.p.stage(), 0, 9001, 256)), true);
+            r.ticks(31);
+            CHECK_EQ(r.p.stage().transition.depthTo, 9100.0f);
+            CHECK_EQ(r.p.stage().transition.redrawn, false);
+        }
+        {
+            // Each plane's effect runs beside the others; a second on a plane that has one does nothing; a bare
+            // `wait` waits for the last.
+            Run r(assets, "planes");
+            r.ticks(3);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+            CHECK_EQ(r.p.stage().transition.kind, Transition::Kind::Cut);
+            r.ticks(4);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{2});
+            for (const auto& f : r.p.stage().planeFades) CHECK_EQ(f.frames, uint32_t{28});
+            CHECK_EQ(r.p.stage().planeFades.at(0).from->planes.count(1), size_t{0});
+            const uint64_t start = r.p.stage().planeFades.at(0).start;
+            r.ticks(5);
+            uint32_t wipe = 0;
+            for (const auto& f : r.p.stage().planeFades) {
+                if (f.plane == 1) CHECK_EQ(f.start, start);
+                if (f.kind == Transition::Kind::Wipe) wipe = f.frames;
+            }
+            CHECK_EQ(wipe, uint32_t{48});  // `wipe` asks for the wipes only, not the `draw`
+            const int n = r.until(1);
+            CHECK_EQ((n > 40 && n < 55), true);
+            CHECK_EQ(r.p.stage().planeFades.empty(), true);
+        }
+        {
+            Run r(assets, "off");
+            while (r.p.state() != State::FrameFade) r.ticks(1);
+            CHECK_EQ(r.until(1), 13);  // 10 + 3
+            CHECK_EQ(r.p.stage().window.visible, false);
+            while (r.p.state() != State::FrameFade) r.ticks(1);
+            const uint64_t from = r.p.frame();
+            r.ticks(16);
+            const int32_t alpha = r.p.stage().window.alpha.value(r.p.frame());
+            CHECK_EQ(alpha, 127);  // 15 of 30 frames
+            CHECK_EQ(r.until(2), 33 - 16);
+            CHECK_EQ(r.p.frame() - from, uint64_t{33});
+            CHECK_EQ(r.vars.get(3), 1);  // any other word: at once
+            // A click ends it.
+            Run c(assets, "off");
+            while (c.p.state() != State::FrameFade) c.ticks(1);
+            c.ticks(3);
+            c.p.advance();
+            CHECK_EQ((c.until(1) <= 4), true);
+        }
+        {
+            Run r(assets, "video");
+            while (r.p.state() != State::MovieOpen) r.ticks(1);
+            r.ticks(1);
+            CHECK_EQ(r.p.stage().planes.at(1).x.done(r.p.frame()), true);  // every motion ended
+            CHECK_EQ(r.until(1), 62);
+            r.p.takeMedia();
+            while (r.p.state() != State::MovieOpen) r.ticks(1);
+            CHECK_EQ(r.until(2), 63);  // without a name too
+            for (const auto& m : r.p.takeMedia()) CHECK_EQ((m.kind != MediaCommand::Kind::PlayMovie), true);
+            Run f(assets, "film");
+            while (f.p.state() != State::MovieOpen) f.ticks(1);
+            f.p.takeMedia();
+            int n = 0;
+            while (f.p.state() == State::MovieOpen && n < 200) f.ticks(1), ++n;
+            CHECK_EQ(n, 64);
+            CHECK_EQ(f.p.state(), State::Movie);
+            const auto media = f.p.takeMedia();
+            CHECK_EQ(media.empty(), false);
+            CHECK_EQ(media.back().name, std::string("clip"));
+            CHECK_EQ(media.back().channel, 1);
+            CHECK_EQ(media.back().volume, 40);
+            f.p.movieFinished();
+            CHECK_EQ((f.until(1) <= 1), true);
+        }
+        {
+            Run r(assets, "swing");
+            r.ticks(3);
+            const auto& c = r.p.stage().planes.at(1).motions.at(0);
+            const auto& n = r.p.stage().planes.at(2).motions.at(0);
+            auto at = [](const Motion& m, uint64_t f) { return evaluate(std::vector<Motion>{m}, m.start + f); };
+            auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+            CHECK_EQ((near(1 + at(c, 0).addScaleX, 0) && near(1 + at(c, 10).addScaleX, 2) && near(1 + at(c, 20).addScaleX, 0)), true);
+            CHECK_EQ((near(1 + at(c, 0).addScaleY, 0) && near(1 + at(c, 20).addScaleY, 0.5f) && near(1 + at(c, 10).addScaleY, 0.25f)), true);
+            CHECK_EQ((near(1 + at(n, 0).addScaleX, 1.5f) && near(1 + at(n, 5).addScaleX, 2) && near(1 + at(n, 15).addScaleX, 1)), true);
+        }
+        {
+            Run r(assets, "fades");
+            r.ticks(1);
+            const Tween& p = r.p.stage().planes.at(1).alpha;
+            CHECK_EQ((p.from == 0 && p.to == 0 && p.frames == 30), true);
+            const Tween& i = r.p.stage().layer(Layer::Eg).at(1).alpha;
+            CHECK_EQ((i.from == 0 && i.to == 0 && i.frames == 10), true);
+            const Tween& j = r.p.stage().layer(Layer::Eg).at(2).alpha;
+            CHECK_EQ((j.from == 255 && j.to == 40), true);
+        }
+        {
+            Run r(assets, "arc");
+            r.ticks(1);
+            const Plane p = r.p.stage().planes.at(1);
+            const uint64_t t = p.motions.at(0).start;
+            CHECK_EQ((std::abs(evaluate(p.motions, t + 5).dz + 50) < 1e-3f), true);
+            CHECK_EQ(p.z.value(t + 5), 0);
+            r.ticks(30);
+            const Plane q = r.p.stage().planes.at(1);
+            CHECK_EQ(q.z.value(r.p.frame()), -100);  // left where it ended
+            CHECK_EQ((std::abs(evaluate(q.motions, r.p.frame()).dz) < 1e-3f), true);
+        }
+        {
+            Run r(assets, "tile");
+            r.ticks(3);
+            const auto& m = r.p.stage().layer(Layer::Eg).at(1).motions.back();
+            // 0 to 300 a cycle, from where `move 0` put it; no y: none of it.
+            CHECK_EQ((m.kind == Motion::Kind::Move && m.loop && m.period == 50), true);
+            CHECK_EQ((m.a[0] == 100 && m.a[2] == 400 && m.a[1] == m.a[3]), true);
+            r.ticks(2);
+            const auto& q = r.p.stage().planes.at(1).motions.back();
+            CHECK_EQ((q.a[0] == 110 && q.a[2] == 110 - 200 && q.a[1] == 20 && q.a[3] == 20), true);
+        }
+        {
+            Run r(assets, "plus");
+            r.ticks(18);
+            const Plane& p = r.p.stage().planes.at(1);
+            CHECK_EQ(p.x.value(r.p.frame()), 20);
+            CHECK_EQ(p.y.value(r.p.frame()), 1080);
+        }
+        {
+            Run r(assets, "words");
+            r.until(1);
+            CHECK_EQ(r.vars.str(5), std::string("Two words (and more) here"));
+            CHECK_EQ(r.vars.str(6), std::string("One"));
+            CHECK_EQ(r.vars.str(7), std::string());
+            CHECK_EQ(r.p.sceneTitle(), std::string("A title"));
+            r.ticks(4);
+            CHECK_EQ(r.p.sceneTitle(), std::string("Plain"));
+            CHECK_EQ(r.vars.str(8), std::string("(1 + 2)"));
+        }
+        {
+            Run r(assets, "view");
+            while (r.p.state() != State::View && r.p.state() != State::Input) r.ticks(1);
+            CHECK_EQ(r.p.state(), State::View);  // a word is 0: it fades
+        }
+        {
+            Run r(assets, "held");
+            r.ticks(2);
+            const Tween& x = r.p.stage().planes.at(1).x;
+            CHECK_EQ(x.to, 100);
+            CHECK_EQ(x.start, uint64_t{2});  // `stop` takes the delay too
+        }
+        {
+            // `stop` leaves a turn or a size where the loop had it, a circle back at its start; a load the same, unless a
+            // classic motion still runs on the object.
+            Run r(assets, "loops");
+            const float angle = [&] {
+                float a = 0;
+                while (r.p.stage().planes.count(5) == 0 || !r.p.stage().planes.at(5).motions.empty()) {
+                    r.ticks(1);
+                    if (!r.p.stage().planes.at(5).motions.empty()) a = evaluate(r.p.stage().planes.at(5).motions, r.p.frame() + 1).rotation;
+                }
+                return a;
+            }();
+            auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+            const auto& planes = r.p.stage().planes;
+            CHECK_EQ(near(angle, 90), true);
+            CHECK_EQ((near(planes.at(1).rotation, 100) && planes.at(1).motions.empty()), true);
+            CHECK_EQ((near(planes.at(2).scaleX, 1.5f) && near(planes.at(2).scaleY, 1.5f)), true);
+            CHECK_EQ((planes.at(3).x.value(r.p.frame()) == 5 && planes.at(3).y.value(r.p.frame()) == 5), true);
+            CHECK_EQ(near(planes.at(4).rotation, 0), true);
+            CHECK_EQ(near(planes.at(5).rotation, 90), true);
+        }
+        {
+            // The skip flag up: a 2D effect that would start is dropped, one that runs goes on.
+            Run r(assets, "skipped");
+            r.ticks(3);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+            r.p.setSkipping(true);
+            for (int k = 0; k < 20 && r.p.stage().planes.count(2) == 0; ++k) r.ticks(1);
+            CHECK_EQ(r.p.stage().planes.count(2), size_t{1});
+            for (const auto& f : r.p.stage().planeFades) CHECK_EQ(f.plane, 1);
+        }
+        {
+            // Skip mode ends the window's fades at once; a movie's opening frames it leaves alone.
+            Run r(assets, "off");
+            r.p.setSkipping(true);
+            CHECK_EQ((r.until(3) < 25), true);
+            Run m(assets, "video");
+            m.p.setSkipping(true);
+            CHECK_EQ((m.until(2) < 150), true);
+        }
+        {
+            // A save while a plane fades keeps neither the fade nor the old stage.
+            Run r(assets, "saved");
+            for (int k = 0; k < 20 && r.p.state() != State::Input; ++k) r.ticks(1);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+            const auto kept = r.p.capture();
+            CHECK_EQ(kept.has_value(), true);
+            if (kept) CHECK_EQ((kept->shown.planeFades.empty() && !kept->shown.transition.from && kept->shown.planes.count(1) == 1), true);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+        }
+        {
+            Run r(assets, "nowhere");  // no such plane; a word for the length
+            for (int k = 0; k < 4; ++k) {
+                r.ticks(1);
+                CHECK_EQ(r.p.stage().planeFades.empty(), true);
+            }
+        }
+        {
+            Run r(assets, "spaces");
+            CHECK_EQ(r.until(2), 11);
+            r.ticks(1);
+            CHECK_EQ(r.p.stage().planes.at(1).x.value(r.p.frame()), -10);
+        }
+        {
+            Run r(assets, "level");
+            r.ticks(1);
+            bool seen = false;
+            for (const auto& m : r.p.takeMedia()) {
+                if (m.fadeFrames != 10) continue;
+                seen = true;
+                CHECK_EQ(m.fromVolume, 60);
+                CHECK_EQ(m.volume, 20);
+            }
+            CHECK_EQ(seen, true);
+        }
+    }
+    fs::remove_all(dir);
+}
+
+void testMosaicLevels() {
+    using namespace nyan::cs2;
+    Transition t;
+    t.kind = Transition::Kind::Mosaic;
+    t.frames = 8, t.mosaic = 5;
+    // (int)(i / 4 x 4 + 1): 1, 2, 3, 4; back at 4 + 1, + 2, + 3, and the screen itself, which never comes.
+    auto l = mosaicLevels(t, 100, 50);
+    CHECK_EQ(l.size(), size_t{8});
+    const int32_t blocks[] = {1, 2, 3, 4, 4, 3, 2, 1};
+    const uint32_t times[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    for (size_t k = 0; k < l.size() && k < 8; ++k) {
+        CHECK_EQ(l[k].block, blocks[k]);
+        CHECK_EQ(l[k].time, times[k]);
+        CHECK_EQ(l[k].picture, k < 4 ? 0 : 1);
+    }
+    CHECK_EQ((l[1].w == (99 + 2) / 2 + 1 && l[1].h == (49 + 2) / 2 + 1), true);
+    CHECK_EQ(mosaicLevelAt(l, 0), 0);
+    CHECK_EQ(mosaicLevelAt(l, 3), 3);
+    CHECK_EQ(mosaicLevelAt(l, 6), 6);
+    CHECK_EQ(mosaicLevelAt(l, 7), 6);
+    // An odd count of levels: the middle one keeps its first time.
+    t.frames = 6, t.mosaic = 4;
+    l = mosaicLevels(t, 100, 50);
+    CHECK_EQ(l.size(), size_t{6});
+    CHECK_EQ(l[4].time, uint32_t{1});
+    t.kind = Transition::Kind::FadeMosaic;
+    t.frames = 4, t.mosaic = 5;
+    l = mosaicLevels(t, 100, 50);
+    CHECK_EQ(l.size(), size_t{4});
+    CHECK_EQ(l[2].alpha, 255 - 127);
+    CHECK_EQ(mosaicLevelAt(l, 2), 2);
+    CHECK_EQ(mosaicLevelAt(l, 3), -1);
 }
 
 void testSceneFlow() {
@@ -6376,6 +7091,275 @@ void testChoiceScreenSaveAndTexts() {
         CHECK_EQ(v.get(701), 2);
         CHECK_EQ(v.str(0), std::string("A"));
         CHECK_EQ(v.str(1), std::string("X"));
+    }
+    fs::remove_all(dir);
+}
+
+// A screen started with `execfes` runs its start in the same update, also where it takes the place of one that
+// `endfes` has just ended (the new one may then lie at the very address of the old).
+void testExecfesInPlace() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-execfes-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"top.fes", fesFile("#DEFINE\nPLANE pl\n#START\nnext A\n#A\nendfes\nexecfes sub\nwait 1\nnext A\n#END\n")},
+        {"sub.fes", fesFile("#DEFINE\nPLANE pl\n#START\n$5 += 1\nnext A\n#A\nwait 1000\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = AssetIndex::load(folder);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "top", 0);
+        CHECK_EQ(fes != nullptr, true);
+        for (uint64_t f = 1; fes && f <= 40; ++f) {
+            fes->tick(f);
+            CHECK_EQ(vars.get(5), static_cast<int32_t>(f));
+        }
+    }
+    fs::remove_all(dir);
+}
+
+// Smooth motion of what the scripts draw (fes_ahead.hpp): each frame's way to the next, foreseen by a copy, ends where
+// the next one really is, its middle lies between, and what jumps, changes or is moved by statements waits. The script
+// that was copied, its variables and the random numbers are those of one that never was.
+void testFesAhead() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-fesahead-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string kMotions = "#SUBCOMMAND\noneshot move motMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n"
+                                 "oneshot fade motFade p[30] p[0] p[0] : [0] [1] [2]\n"
+                                 "continue mcmove mcMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n";
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"top.fes", fesFile(kMotions + "#DEFINE\nCPLANE slide\nCPLANE loop\nCPLANE fade\nCPLANE hand\nCPLANE tint\nCPLANE jump\nCPLANE rand\nPLANE pl\nCIMAGE on\n"
+                            "#OBJECT POS SIZE COLOR PRI DISP\nslide 10,10 50,50 0xffff0000 10 1\nloop 0,100 50,50 0xff00ff00 20 1\n"
+                            "fade 0,200 50,50 0x000000ff 30 1\nhand 0,300 50,50 0xffffffff 40 1\ntint 0,400 50,50 0xff101010 50 1\n"
+                            "jump 0,500 50,50 0xff202020 60 1\nrand 0,600 50,50 0xff303030 65 1\npl 500,0 100,100 0xff505050 70 1\n"
+                            "#OBJECT PL POS SIZE COLOR PRI DISP\non pl 5,5 20,20 0xff404040 1 1\n"
+                            "#START\nslide move 40 410 90\nloop mcmove 10 200 100\nfade fade 30 0 255\ntint move 60 300 400\n"
+                            "pl move 50 800 100\nexecfes sub\n\\1 = 0\nnext A\n"
+                            "#A\n\\1 += 1\nhand pos \\1*7 300\nif (\\1 == 15)\ntint color 0xff909090\nendif\n"
+                            "if (\\1 == 20)\njump pos 700 500\nendif\nif (\\1 == 25)\nrand 9 1 1000\nendif\nif (\\1 == 30)\nse stop\nendif\n"
+                            "$7 += \\1\nwait 1\nnext A\n#END\n")},
+        {"sub.fes", fesFile(kMotions + "#DEFINE\nCPLANE under\n#OBJECT POS SIZE COLOR PRI DISP\nunder 900,0 50,50 0xff0000ff 15 1\n"
+                            "#START\nunder move 35 300 50\n$8 = 3\nwait 1000\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = AssetIndex::load(folder);
+        struct Quiet final : FesInstance::Host {
+            void execKcs(const std::string&) override {}
+            void endKcs(const std::string&) override {}
+            int32_t kcsExitCode(const std::string&) override { return -1; }
+            void retTitle() override {}
+            void changeCursor(const std::string&) override {}
+            void baseImage(std::vector<FesQuad>) override {}
+        };
+        Quiet host;
+        VarStore vars, plainVars;
+        auto fes = FesInstance::load(assets, vars, "top", 0, nullptr, &host);
+        auto plain = FesInstance::load(assets, plainVars, "top", 0, nullptr, &host);
+        CHECK_EQ(fes != nullptr && plain != nullptr, true);
+        DryHost dry(host);
+        const auto close = [](float a, float b) { return std::fabs(a - b) <= 0.02f; };
+        const auto place = [](const FesQuad& q) { return std::array<float, 9>{q.x[0], q.x[1], q.x[2], q.x[3], q.y[0], q.y[1], q.y[2], q.y[3], q.alpha}; };
+        const auto sameList = [&](const std::vector<FesQuad>& a, const std::vector<FesQuad>& b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (place(a[i]) != place(b[i]) || a[i].color != b[i].color || a[i].layer != b[i].layer) return false;
+            }
+            return true;
+        };
+        // Which quad it is: its plane's PRI, 71 for what is on the last plane.
+        const auto which = [](const FesQuad& q) { return q.color == 0xff404040 ? 71 : q.layer; };
+        const auto find = [&](const std::vector<FesQuad>& l, int n) {
+            for (const auto& q : l) {
+                if (which(q) == n) return &q;
+            }
+            return static_cast<const FesQuad*>(nullptr);
+        };
+        int stops = 0;
+        std::map<int, int> goes;  // frames the middle picture had it on its way
+        for (uint64_t f = 1; f <= 70; ++f) {
+            fixRandomSeed(static_cast<uint32_t>(f));
+            fes->tick(f);
+            const int32_t drawn = randomBetween(0, 1 << 20);
+            fixRandomSeed(static_cast<uint32_t>(f));
+            plain->tick(f);
+            CHECK_EQ(randomBetween(0, 1 << 20), drawn);
+            const auto now = fes->draw(f);
+            CHECK_EQ((sameList(now, plain->draw(f))), true);
+            for (int32_t v : {7, 8, 9}) CHECK_EQ(vars.get(v), plainVars.get(v));
+            CHECK_EQ(fes->local(1), plain->local(1));
+
+            // The next update foreseen, on a copy of the variables.
+            fixRandomSeed(77);
+            const int32_t next = randomBetween(0, 1 << 20);
+            fixRandomSeed(77);
+            const bool on = fes->goesOn(f);
+            FesWay way(*fes, f);
+            VarStore kept = vars;
+            bool stopped = false;
+            {
+                const auto copy = fes->lookAhead(dry);
+                try {
+                    copy->tick(f + 1);
+                } catch (const FesInstance::Unforeseen&) {
+                    stopped = true;
+                }
+                ParticleEffect::GlobalsAhead particles;
+                if (!stopped) way.meet(*copy, particles);
+            }
+            vars = kept;
+            CHECK_EQ(randomBetween(0, 1 << 20), next);  // no number drawn
+            CHECK_EQ((sameList(fes->draw(f), now)), true);
+            CHECK_EQ((sameList(way.at(0), now)), true);
+            stops += stopped;
+            CHECK_EQ(stopped, f == 24);  // the random number of the 25th update
+            CHECK_EQ(way.moves() && !on, false);
+
+            // (The plain one is a frame ahead for a look, then the same again next time round.)
+            const auto half = way.at(0.5f);
+            auto real = FesInstance::load(assets, kept, "top", 0, nullptr, &host);
+            for (uint64_t k = 1; k <= f + 1; ++k) real->tick(k);
+            const auto then = real->draw(f + 1);
+            for (const FesQuad& q : half) {
+                const FesQuad *a = find(now, which(q)), *b = find(then, which(q));
+                if (!a) {  // the first step of a fade in
+                    CHECK_EQ((b && q.alpha > 0 && q.alpha < b->alpha), true);
+                    continue;
+                }
+                if (place(q) == place(*a)) continue;
+                CHECK_EQ((b != nullptr), true);
+                if (!b) continue;
+                ++goes[which(q)];
+                const auto pa = place(*a), pb = place(*b), pq = place(q);
+                for (size_t k = 0; k < 8; ++k) CHECK_EQ((close(pq[k], (pa[k] + pb[k]) / 2)), true);
+                CHECK_EQ((std::fabs(pq[8] - (pa[8] + pb[8]) / 2) < 0.002f), true);
+            }
+        }
+        CHECK_EQ(stops, 1);
+        // Each on all its steps but the one a copy could not tell.
+        CHECK_EQ(goes[10], 39);  // the slide of 40
+        CHECK_EQ(goes[15], 34);  // the screen it started, 35
+        CHECK_EQ(goes[30], 28);  // the fade of 30 (its first step is looked at above)
+        CHECK_EQ(goes[70], 49);  // a plane of 50, and what is on it
+        CHECK_EQ(goes[71], 49);
+        CHECK_EQ(goes[50], 58);  // 60, not where its colour changes
+        CHECK_EQ(goes[20], 62);  // a loop of ten: not the way back
+        CHECK_EQ(goes[40], 0);   // set by a statement each frame: no motion of its own
+        CHECK_EQ(goes[60], 0);   // a jump
+        CHECK_EQ(goes[65], 0);
+    }
+    fs::remove_all(dir);
+}
+
+// What waits and what goes on (FesWay): a piece whose opacity jumps keeps its place on the way, one an input has not
+// touched goes on where its script's next update can no longer be told. Looking asks for the config's font without the
+// engine's side of it changing (it is saved once a string has it), and knows a sound whose end the script acts on.
+void testFesAheadHolds() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-fesholds-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "fes.int", std::ios::binary) << kifFile({
+        {"top.fes", fesFile("#SUBCOMMAND\noneshot move motMove p[30] px[0] py[0] pz[0] : [0] 0 0 0 [1] [2] [3]\n"
+                            "oneshot fade motFade p[30] p[0] p[0] : [0] [1] [2]\n"
+                            "#DEFINE\nCPLANE rows\nCPLANE last\nCPLANE lit\nCPLANE calm\nPLANE pl\nBUTTON go\nSTRING say\n"
+                            "SOUND ends\nSOUND told\nSOUND plain\n"
+                            "#OBJECT POS SIZE COLOR PRI DISP\nrows 0,100 50,50 0xffff0000 10 1\nlast 0,0 50,50 0xff00ff00 20 1\n"
+                            "lit 0,200 50,50 0xff0000ff 30 1\ncalm 0,300 50,50 0xff00ffff 35 1\n#OBJECT POS SIZE PRI DISP\npl 600,0 100,100 40 1\nsay 0,400 600,80 50 1\n"
+                            "#OBJECT PL POS SIZE PRI DISP ENABLE\ngo pl 0,0 100,100 5 1 1\n"
+                            "#OBJECT GROUP STYPE CHANNEL\nends se 1 1\ntold se 1 2\nplain se 1 3\n"
+                            "#START\nsay str Text\nsay draw\nsay fade 1 0 0\nrows move 60 600 100\nlast move 60 600 0\nlit move 60 600 200\ncalm move 60 600 300\n\\1 = 0\nnext A\n"
+                            "#A\n\\1 += 1\nif (\\1 == 10)\nlast fade 1 255 0\nendif\nif (\\2 == 1)\nrand 9 1 1000\nendif\nif (\\1 == 40)\nsay fade 1 255 255\nendif\n"
+                            "if (\\1 == 50)\nplain load a\nplain play 1\nendif\nif (\\1 == 51)\ntold load a\ntold play 1\nendif\n"
+                            "if (\\1 == 52)\ntold stop\nends load a\nends play 1\nendif\nif (\\1 == 100)\nwait told\nendif\nwait 1\nnext A\n"
+                            "#go.FOCUS\nlit color 0xffffffff\nrows stop\n\\2 = 1\n#ends.STOP\n$3 = 1\n#END\n")},
+    });
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const auto assets = AssetIndex::load(folder);
+        struct Asked final : FesInstance::Host {
+            void execKcs(const std::string&) override {}
+            void endKcs(const std::string&) override {}
+            int32_t kcsExitCode(const std::string&) override { return -1; }
+            void retTitle() override {}
+            void changeCursor(const std::string&) override {}
+            void baseImage(std::vector<FesQuad>) override {}
+            bool soundPlaying(int, int32_t) override { return true; }
+            std::string configFont() override { return ++asked, "Face"; }
+            std::string configFontNow() override { return "Face"; }
+            int asked = 0;
+        };
+        Asked host;
+        DryHost dry(host);
+        VarStore vars;
+        auto fes = FesInstance::load(assets, vars, "top", 0, nullptr, &host);
+        CHECK_EQ(fes != nullptr, true);
+        const auto told = [&](FesWay& way, uint64_t f) {
+            const VarStore kept = vars;
+            const auto copy = fes->lookAhead(dry);
+            bool stopped = false;
+            try {
+                copy->tick(f + 1);
+            } catch (const FesInstance::Unforeseen&) {
+                stopped = true;
+            }
+            ParticleEffect::GlobalsAhead particles;
+            if (!stopped) way.meet(*copy, particles);
+            vars = kept;
+            return !stopped;
+        };
+        const auto find = [](const std::vector<FesQuad>& l, int32_t layer) {
+            for (const auto& q : l) {
+                if (q.layer == layer) return q;
+            }
+            return FesQuad{};
+        };
+        for (uint64_t f = 1; f <= 55; ++f) {
+            fes->tick(f);
+            CHECK_EQ(fes->actsOnSoundEnd(), f >= 51);  // not the one it neither waits for nor has a `.STOP` of
+            fes->goesOn(f);
+            FesWay way(*fes, f);
+            const bool loads = f >= 49 && f <= 51;  // (a file: no copy reads one)
+            CHECK_EQ(told(way, f), !loads);
+            CHECK_EQ(host.asked > 0, f >= 40);  // the text is seen from then on
+            const auto now = fes->draw(f), half = way.at(0.5f);
+            const FesQuad row = find(half, 10), last = find(half, 20);
+            if (!loads) CHECK_EQ((std::fabs(row.x[0] - find(now, 10).x[0] - 5) <= 0.51f), true);  // (whole pixels)
+            if (f <= 10) {
+                // (In the tenth frame it is there, in the next it is not.)
+                CHECK_EQ(last.alpha, 1.0f);
+                CHECK_EQ(last.x[0], row.x[0]);
+            } else {
+                CHECK_EQ(last.layer, 0);  // not in the list
+            }
+        }
+        // The pointer comes over the button: one piece has another colour, one stops, the next update cannot be told.
+        FesWay before(*fes, 55);
+        CHECK_EQ(told(before, 55), true);
+        const auto was = before.at(0.4f);
+        CHECK_EQ((find(was, 30).x[0] > find(fes->draw(55), 30).x[0]), true);
+        FesWay same(*fes, 55);
+        same.keep(before);
+        CHECK_EQ(same.moves(), true);
+        CHECK_EQ(find(same.at(0.4f), 10).x[0], find(was, 10).x[0]);
+        CHECK_EQ(find(same.at(0.4f), 30).x[0], find(was, 30).x[0]);
+        fes->pointerMove(650, 50);
+        FesWay after(*fes, 55);
+        CHECK_EQ(told(after, 55), false);
+        after.keep(before);
+        const auto now = fes->draw(55), then = after.at(0.4f);
+        for (int32_t layer : {10, 30}) CHECK_EQ(find(then, layer).x[0], find(now, layer).x[0]);
+        CHECK_EQ(find(then, 30).color, 0xffffffffu);
+        CHECK_EQ(find(then, 35).x[0], find(was, 35).x[0]);
+        CHECK_EQ((find(then, 35).x[0] > find(now, 35).x[0]), true);
+        fes->pointerMove(0, 700);
     }
     fs::remove_all(dir);
 }
@@ -8791,6 +9775,11 @@ int main() {
     testCgKey();
     testSceneTranslation();
     testSceneTranslationJoins();
+    testRenderTransitionFrames();
+    testTransitionsLeft();
+    testSavesKept();
+    testSceneCommandRules();
+    testMosaicLevels();
     testSceneFlow();
     testDisplaySlots();
     testWindowTheme();
@@ -8874,6 +9863,9 @@ int main() {
     testFesPictures();
     testFesPlaneDraw();
     testFesMayWipe();
+    testExecfesInPlace();
+    testFesAhead();
+    testFesAheadHolds();
     testUndrawnObjects();
     testPeFileVersion();
     testHiddenPlaneThroughParent();

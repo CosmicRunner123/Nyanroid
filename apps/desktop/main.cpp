@@ -482,7 +482,7 @@ int main(int argc, char** argv) {
         }
         for (auto& c : opt.clicks) c.frame += session->frameNumber();  // relative to the skip's end
         std::printf("skipped to %s input %d at frame %llu\n", player.sceneName().c_str(), player.inputIndex(),
-                    static_cast<unsigned long long>(player.frame()));
+                    static_cast<unsigned long long>(player.framesRun()));
     }
     if (catSystem2 && opt.skipTo) {
         // Skip quickly to the requested line, then continue normally (captures start from there).
@@ -501,7 +501,7 @@ int main(int argc, char** argv) {
         }
         session->setForceSkip(false);
         std::printf("skipped to %s:%zu at frame %llu\n", player.sceneName().c_str(), player.lineIndex(),
-                    static_cast<unsigned long long>(player.frame()));
+                    static_cast<unsigned long long>(player.framesRun()));
         if (std::getenv("NYAN_STAGE_TRACE")) {
             for (const auto& [n, p] : player.stage().planes) {
                 std::printf("  plane %d: visible %d alpha %d pos %d,%d\n", n, p.visible, p.alpha.value(player.frame()),

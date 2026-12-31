@@ -82,9 +82,10 @@ class ScenePlayer {
 public:
     // WaitKey: `wait key`, until a click (auto: its delay; skip: at once). WaitSe / WaitPcm /
     // WaitMpl: `wait se` / `wait pcm` / `wait mpl [n]`, until the channel's sound or the bank's
-    // E-mote animation is over. Saved as their numbers.
+    // E-mote animation is over. View, FrameFade: `view 0`, `frameoff fade`, until the window has faded. MovieOpen:
+    // `movie`, before it plays. Saved as their numbers.
     enum class State : uint8_t { Running, Input, WaitFrames, WaitAnimation, Choice, Movie, Fes, Ended, WaitKey,
-                                 WaitSe, WaitPcm, WaitMpl, View };
+                                 WaitSe, WaitPcm, WaitMpl, View, FrameFade, MovieOpen };
 
     // Engine layout defaults from config/vram.xml.
     struct Layout {
@@ -138,6 +139,10 @@ public:
     // `wait tag <name>` with no frames given and no mark found: how long it waits (sscript's own
     // default: 120 in the 2.6.1.90 games' scripts, 0 in the older ones').
     void setWaitTagFrames(int32_t n) { waitTagFrames_ = n; }
+    // The frames `rdraw`'s old picture stays before its time counts (see commit): 1 or 3 by the engine's version.
+    void setDrawDelay(uint32_t n) { drawDelay_ = n; }
+    // The frames after its keyword's in which a `rwipe` is not ended yet (see endEffects): 0 in Fruit's and Ikinari's sscript.
+    void setWipeSetup(uint32_t n) { wipeSetup_ = n; }
     // The sound command of the sscripts before 2.6.1.72 (Fruit's): `end` keeps the channel's `vol`
     // level, and two or three numbers after a sound's name are its position, not a pan and a time.
     // Their line runner also drops every channel's `vol` level, looping or not (forgetChannelLevels),
@@ -177,6 +182,9 @@ public:
     // While held (touch mode: sscript leaves its story mode for mode 27), the scene's commands,
     // waits and text reveal stand still; the stage keeps moving.
     void setHeld(bool on) { held_ = on; }
+    // While a menu is up, its fades included: no wait is asked and no line runs, everything else goes on (the scene's step
+    // belongs to main state 1, Cyanotype 0x0cf741 -> 0x089518; the menus' states 7 and 19 run the update 0x08a637 alone).
+    void setLinesHeld(bool on) { linesHeld_ = on; }
 
     // Touch mode's work on the E-mote banks (Nekopara; sscript 0x0da518 and kcTaskM2Plane messages
     // 0x224-0x22a). The character banks (0 .. mplFaceFrom - 1, sscript's objects 67-74) that can be
@@ -199,11 +207,15 @@ public:
     void stopLip(int32_t bank);
     // User click/tap: completes the text reveal, or continues past a message/wait.
     void advance();
+    // The save / load and config screens and a quick save end what runs as they start, set up or not (states 7, 19 and 10,
+    // step 0: Cyanotype 0x0d431a, 0x0df344, 0x0d5a47 -> 0x08e1d1; Nekopara 0x0ca40c, 0x0d4b2e).
+    void closeEffects() { endEffects(frame_ + 1, true); }
+    // Something auto mode waits for before it turns the page (Game::autoDue).
+    bool busy() const;
     // Skipping (skip mode, the held key, Skip to Next Option): sscript's per-frame update
     // (Nekopara 0x0888aa) stops the group-0 motions of every slot each frame while the engine's
-    // skip flag m[0x8000009c] is up (0x08a765: natives 310 / 313 with 0), unless a screen
-    // transition is running (0x0b984d), so classic motions land on their end values at once and
-    // mc* / m2* ones run on.
+    // skip flag m[0x8000009c] is up (0x08a765: natives 310 / 313 with 0), so classic motions land
+    // on their end values at once and mc* / m2* ones run on (see endEffects for the rest).
     void setSkipping(bool on) { skipping_ = on; }
     // The skipping (and the text at once) comes from sscript's skip test alone: skip mode and the
     // held Force Skip key, not Skip to Next Option. sscript asks the test at each use (Nekopara
@@ -220,10 +232,17 @@ public:
     State state() const { return state_; }
     const Stage& stage() const { return shown_; }
     uint64_t frame() const { return frame_; }
+    // The frame the player counts from; before anything runs.
+    void startClock(uint64_t frame) { frame_ = clockStart_ = frame; }
+    uint64_t framesRun() const { return frame_ - clockStart_; }  // for frame counts shown to people
     // Whether the next tick may run lines of the scene, and so put up another stage (Transition::id), an
     // input's advance() apart. In doubt yes. For smooth motion: the frame up now is what a transition
-    // starts from, so it has to be drawn then even where only pictures between frames were shown.
+    // starts from, so it has to be drawn then even where only pictures between frames were shown. (Not those after
+    // a screen the scene started, overlay(): they run once it ends, which Game::foreseeMenus looks for.)
     bool mayCommitNext() const;
+    // Whether the message now coming in may be whole by the next tick. `wipeEnds`: a wipe the renderer draws is
+    // about to be through.
+    bool mayRevealAllNext(bool wipeEnds) const;
     // Smooth motion: the shown E-mote banks' way from this frame to the next (EmotePlayer::ahead), foreseen
     // by the step the next tick will give each player, on a copy. The players, their springs, random
     // numbers and all else of the game stay as they are. Lines the next tick runs are not foreseen: what
@@ -300,7 +319,12 @@ public:
     // The `effcut` setting (Cyanotype's "Transition Effects": its English ON cuts them): every
     // screen transition command does nothing, so the screen changes at once.
     void setEffectCut(bool on) { effectCut_ = on; }
-    // Drama mode (Cyanotype's `motcut`, its config's "Screen Effects", +24 of m[0x8000172c]):
+    // The `motcut` setting (Cyanotype's "Screen Effects"; +28 of m[0x8000172c], getconf 0x68d0c9): whatever endEffects
+    // ends is over in the frame it starts, every frame (sscript's update, Cyanotype 0x08c23c -> 0x08e1d1, Nekopara
+    // 0x088988, Love's Sweet Garnish 0x08920e, Yukikoi 0x08b69a, Amakano 2 0x08b7a6; the older ones have no such test).
+    void setMotionCut(bool on) { motionCut_ = on; }
+    // Drama mode (the `dorama` setting, +24 of m[0x8000172c], Cyanotype's getconf 0x68c82e; Love's Sweet Garnish's and
+    // REBELLIONS' config offer it):
     // while auto runs with it on, a line whose voice may play is shown without the message window
     // (sscript 0x0aa885 sets m[0x2ba54] at the voice, 0x08939f sends MES_SHOW 0 instead of the
     // window's usual MES_SHOW, `frameon` 0x0709bb returns at once); the advance clears it
@@ -764,6 +788,8 @@ private:
     void resetAfterScreen();
     void markImageGroups(Layer layer, int32_t index, const std::string& word, bool m2);
     void finishClassicMotions(Stage& st);
+    // Everything a click on a page, auto and skipping end, in the scene step of frame `step`.
+    void endEffects(uint64_t step, bool always = false);
     void noteValueMotion(Plane& p, const std::string& what, bool m2, uint64_t at, const std::vector<std::string>& args);
     StageImage* slot(Layer layer, int32_t index, bool create);
     // A slot's record as a clear leaves it (its default plane and position).
@@ -779,6 +805,10 @@ private:
     // `layer * 1000 + slot`, planes `-1 - plane`.
     std::map<std::pair<int32_t, int32_t>, float> priors_;
     uint64_t priorsFrame_ = UINT64_MAX;
+    Motion loopMove(int32_t object, const Tween& x, const Tween& y, const std::vector<Motion>& motions,
+                    const std::vector<std::string>& args, uint64_t at);
+    Motion swingScale(const std::vector<std::string>& args, uint64_t at, bool sine, float liveX, float liveY, float sizeX,
+                      float sizeY, int32_t unitX, int32_t unitY);
     void notePrior(int32_t object, int32_t field, float replaced);
     void loadPosition(Layer layer, int32_t index, StageImage& img, const std::vector<std::string>& args, size_t at);
     float prior(int32_t object, int32_t field, float current) const;
@@ -823,6 +853,7 @@ private:
     std::map<std::string, uint64_t> voiceLengths_;
     uint64_t voiceLength(const std::string& voice);
     int32_t waitTagFrames_ = 120;
+    uint32_t drawDelay_ = 3, wipeSetup_ = 1;
     std::string language_, subLanguage_;
     EmoteProfiles emoteProfiles_;
     std::map<std::string, std::weak_ptr<const EmoteModel>> emoteModels_;
@@ -886,14 +917,14 @@ private:
         void update(uint64_t now, EmotePlayer& p);
     };
     std::map<int32_t, ActionState> actions_;
-    bool held_ = false;
+    bool held_ = false, linesHeld_ = false;
     std::string expandStrings(const std::string& text) const;
     std::string speakerName(const std::string& raw);
     std::string stringTests(const std::string& cond) const;
     bool lineUtf8_ = false;  // the command being run comes from a translated line
     size_t pc_ = 0;
     State state_ = State::Ended;
-    uint64_t frame_ = 0;
+    uint64_t frame_ = 0, clockStart_ = 0;
     uint64_t waitUntil_ = 0;
     uint64_t waitKeyFrame_ = 0;  // `wait key` start (its auto deadline counts from here)
     bool inputClears_ = true;
@@ -914,18 +945,37 @@ private:
     Stage shown_;    // what is on screen (copied from pending_ on commit)
     bool dirty_ = false;
 
-    // Transition for the next commit (`rdraw`, `wipe`).
+    // Transitions for the next commit: the screen's (`rdraw`, `rwipe`, ...) and the planes' (`draw`, `wipe`, ...).
     Transition nextTransition_;
+    std::vector<Transition> nextPlaneFades_;
+    // The running transition's old picture, to be drawn again at the next commit (startsRender); or the stage as
+    // endEffects left it in the step of frame endedAt_, for that frame only.
+    std::shared_ptr<const Stage> oldAgain_;
+    uint64_t endedAt_ = 0;
+    std::shared_ptr<const Stage> oldPicture() const;
+    // Whether a render transition's keyword may start one now.
+    bool startsRender();
+    void renderDepths(const std::vector<std::string>& args, size_t at);
+    void planeEffect(Transition t);
     int32_t effectSpeed_ = 0;
-    bool effectCut_ = false;
+    bool effectCut_ = false, motionCut_ = false;
     bool drama_ = false, dramaVoice_ = false;
     // `view 0 <style>`: sscript's window change (main state 17), see the command.
     std::string viewStyle_;
     uint64_t viewSince_ = 0;
     int viewStep_ = 0;  // 1 the fade out, 2 the switch made, 3 the fade in
     void stepView();
+    // `frameoff fade` / `frameon fade` (main state 18), which take viewSince_ and viewStep_ too.
+    bool frameFadeOn_ = false;
+    uint32_t frameFadeFrames_ = 0;
+    void stepFrameFade();
+    // `movie` until it plays (main state 8), since viewSince_; none: no name.
+    std::optional<MediaCommand> movie_;
+    void stepMovieOpen();
     void applyViewStyle(const std::string& style);
     bool renderTransitionUp() const;
+    // The frames a render transition is given (its first number; a word is 0), or `drawdef`'s.
+    int32_t renderFrames(const std::vector<std::string>& args);
     uint64_t voiceMuted_ = 0;
     std::array<int32_t, 512> calcPrivate_{};  // the calculator's own `\n` variables (engineCalc)
     int32_t textMag_ = 10;
@@ -1023,6 +1073,7 @@ private:
     bool skipTested_ = false;  // setSkipTested
     // Skipping as the lines run now: not when it comes from the skip test alone and the test no
     // longer counts it (setSkipTested).
+    bool skips() const;  // the skip flag, or skipping that raises it each frame
     bool skipsNow() const { return !skipTested_ || !skipTest || skipTest(); }
     std::vector<CgGroup> cgList_;
     std::string cgRegLetters_;  // adv.xml etc/cgreg/r00...: first letters of names a shown image registers
@@ -1122,5 +1173,9 @@ private:
 };
 
 const char* toString(ScenePlayer::State s);
+
+// The file of a movie the scripts name without its extension: the first there is of the kinds the engine's DirectShow
+// setup knows (cs2.exe 0x6fcc40, by extension: mpg, mpa, mpv, dat, avi, mov, wav, wmv, webm, ogv, hap).
+std::optional<AssetRef> movieRef(const AssetIndex& assets, const std::string& name, std::string* ext = nullptr);
 
 }  // namespace nyan::cs2
