@@ -239,10 +239,47 @@ void holdMotionAlpha(Tween& alpha, const std::vector<Motion>& motions, uint64_t 
 // stop flag (0x78a5b0: the motion's +0xa0, mot.int's m[0x80000098]) and ends at its next update,
 // its delay skipped (0x78a4d0). The one-shot motions take their end values (motMove, motFade, ...:
 // "time >= frames or stopped" adds the whole change), mcMove one cycle on (it adds its whole move),
-// the other loops nothing (mcShake, mcArc, mcRot, ...: back to where they started), and mcFade's
-// opacity stays (it sets it; holdMotionAlpha). Classic moves and fades are tweens here.
+// mcRot, mcScale, mcScaleCos, mcScaleSin and mcSpline what they add at that moment (leaveLoops), mcShake, mcArc, mcPend
+// and mcQuake nothing (back to where they started), and mcFade's opacity stays (it sets it;
+// holdMotionAlpha). Classic moves and fades are tweens here.
 void finishTween(Tween& t, uint64_t now) {
     if (!t.done(now)) t = Tween::constant(t.value(t.start + t.frames));
+}
+
+// The loops that work out their value and then end: their last update's value stays on the object. mcRot.kcs asks for the
+// stop flag at 0x0004ce, mcScaleCos.kcs at 0x0004c8, after they have added to it; mcSpline.kcs raises its end (native 38) at
+// 0x000088 and goes on to the point (the same files in Hatsumira, Love's Sweet Garnish and Ikinari Anata; mcArc.kcs and
+// mcShake.kcs leave before adding anything). In that update no motion is left, so sscript writes the object's values
+// into its record (Cyanotype 0x08c654 -> 0x08c866: natives 311, 296, 302).
+template <class T, class Pred>
+void leaveLoops(T& o, uint64_t now, Pred stopped) {
+    std::vector<Motion> loops;
+    for (const auto& m : o.motions) {
+        using K = Motion::Kind;
+        if (m.loop && stopped(m) && (m.kind == K::Rotate || m.kind == K::ScaleCos || m.kind == K::ScaleSaw ||
+                                     m.kind == K::SwingScale || (m.kind == K::Path && m.a[0] != 0)))
+            loops.push_back(m);
+    }
+    if (loops.empty()) return;
+    const MotionState s = evaluate(loops, now);
+    if (s.hasPos) {
+        o.x = Tween::constant(static_cast<int32_t>(std::lround(s.x)));
+        o.y = Tween::constant(static_cast<int32_t>(std::lround(s.y)));
+    }
+    o.rotation += s.rotation;
+    if constexpr (std::is_same_v<T, Plane>) {
+        o.rotX += s.rotX, o.rotY += s.rotY;
+        o.scaleX = (s.setScaleX >= 0 ? s.setScaleX : o.scaleX + s.addScaleX) * s.scaleX;
+        o.scaleY = (s.setScaleY >= 0 ? s.setScaleY : o.scaleY + s.addScaleY) * s.scaleY;
+    } else {
+        auto size = [&](Tween& t, float set, float add, float times) {
+            const float own = static_cast<float>(t.value(t.start + t.frames));
+            const float v = (set >= 0 ? set * 100.0f : own + add * 100.0f) * times;
+            if (v != own) t = Tween::constant(static_cast<int32_t>(std::lround(v)));
+        };
+        size(o.scaleX, s.setScaleX, s.addScaleX, s.scaleX);
+        size(o.scaleY, s.setScaleY, s.addScaleY, s.scaleY);
+    }
 }
 
 template <class T>
@@ -257,6 +294,7 @@ void stopMotions(T& o, uint64_t now) {
     }
     for (Tween* t : {&o.x, &o.y, &o.alpha}) finishTween(*t, now);
     if constexpr (std::is_same_v<T, Plane>) finishTween(o.z, now);
+    leaveLoops(o, now, [](const Motion&) { return true; });
     bakeSplines(o.motions, o.x, o.y, now, true, [](const Motion&) { return true; });
     o.motions.clear();
     o.delay = 0;
@@ -621,6 +659,8 @@ std::optional<ScenePlayer::Resume> ScenePlayer::capture() const {
     r.state = atScreen ? State::Running : state_;
     r.pending = pending_;
     r.shown = shown_;
+    r.shown.transition.from.reset();  // no load takes a transition up again: no old stages kept for the backlog
+    r.shown.planeFades.clear();
     r.shown.window.revealed = r.shown.window.revealTotal();
     r.title = title_;
     r.bgm = bgm_;
@@ -1745,6 +1785,9 @@ void ScenePlayer::commit() {
     t.id = id;
     std::vector<Transition> planeFades = std::move(shown_.planeFades);
     shown_.planeFades.clear();
+    // With the skip flag up the update that would start a 2D effect drops it (0x09cae9; Fruit 0x073540, Nekopara 0x098802);
+    // one that runs already goes on.
+    if (skips()) nextPlaneFades_.clear();
     if (!nextPlaneFades_.empty()) {
         // Each starts from its plane as it is now.
         auto from = std::make_shared<Stage>(shown_);
@@ -2632,11 +2675,12 @@ void ScenePlayer::command(const std::string& text) {
         // `draw [frames] [plane]` (sscript -> Task_Eff2D_Fade on that plane): that plane's images
         // cross-fade over frames - 2 (none at all from 3 frames down), counted at the `effspd` speed
         // like the 2D wipes; everything else changes at once.
-        int32_t frames = (args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_) - 2;
+        int32_t frames = (args.size() > 1 ? argNum(args, 1, 0) : drawDefFrames_) - 2;  // (a word is 0)
         // Nothing while the scene jumps (0x089279).
         if (frames <= 1 || jumping_) return;
         Transition t;
-        t.plane = std::clamp(args.size() > 2 ? argNum(args, 2, drawDefPlane_) : drawDefPlane_, 0, 31);
+        t.plane = args.size() > 2 ? argNum(args, 2, 0) : drawDefPlane_;
+        if (t.plane < 0 || t.plane > 31) return;  // (0x071714)
         static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
         t.kind = Transition::Kind::Fade;
         t.frames = static_cast<uint32_t>(std::ceil(static_cast<float>(frames) / kSpeed[std::clamp(effectSpeed_, 0, 4)]));
@@ -2778,7 +2822,8 @@ void ScenePlayer::command(const std::string& text) {
         // A 2D wipe is one plane's (`<frames> <plane>`, `wipedef`'s plane without it): that
         // plane's images wipe, the rest of the screen changes at once (as `draw`).
         const size_t at = cmd == "wipe3" ? 4 : 3;  // wipe3 has two lengths (0x073f4a)
-        t.plane = std::clamp(args.size() > at ? argNum(args, at, wipeDefPlane_) : wipeDefPlane_, 0, 31);
+        t.plane = args.size() > at ? argNum(args, at, 0) : wipeDefPlane_;
+        if (t.plane < 0 || t.plane > 31) return;  // (0x071ffd)
         // The 2D-effect wipes count elapsed time times the `effspd` factor (x1, 1.5, 2, 3, 4)
         // and end once that reaches their length.
         static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
@@ -4238,6 +4283,13 @@ namespace {
 // So `cg 0 mcshake ...` sways until the next image goes into cg 0.
 bool groupOne(const Motion& m) { return m.group == 1 || m.loop; }
 
+// While a group 0 motion runs on, the object is not written into its record and what the stopped loops added is gone.
+template <class T>
+bool groupZeroRuns(const T& o, uint64_t now) {
+    return !o.x.done(now) || !o.y.done(now) || !o.alpha.done(now) ||
+           std::any_of(o.motions.begin(), o.motions.end(), [&](const Motion& m) { return !groupOne(m) && m.active(now); });
+}
+
 void stopGroupOne(StageImage& img, uint64_t now) {
     std::vector<Motion> stopped;
     for (const auto& m : img.motions) {
@@ -4253,6 +4305,7 @@ void stopGroupOne(StageImage& img, uint64_t now) {
     if (img.posGroup == 1) finishTween(img.x, now), finishTween(img.y, now);
     if (img.alphaGroup == 1) finishTween(img.alpha, now);
     if (img.scaleGroup == 1) finishTween(img.scaleX, now), finishTween(img.scaleY, now);
+    if (!groupZeroRuns(img, now) && img.scaleX.done(now) && img.scaleY.done(now)) leaveLoops(img, now, groupOne);
     bakeSplines(img.motions, img.x, img.y, now, true, groupOne);
     std::erase_if(img.motions, groupOne);
 }
@@ -4275,6 +4328,7 @@ void stopGroupOne(Plane& p, uint64_t now) {
     for (auto& v : p.valueMotions) {
         if (v.set && v.group == 1 && v.until > now) v.until = now, v.timed = false;
     }
+    if (!groupZeroRuns(p, now)) leaveLoops(p, now, groupOne);
     bakeSplines(p.motions, p.x, p.y, now, true, groupOne);
     std::erase_if(p.motions, groupOne);
 }

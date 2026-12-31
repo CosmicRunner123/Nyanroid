@@ -5609,6 +5609,14 @@ void testSceneCommandRules() {
         {"view", {"frameon", "wait 1", "view name", "#1 = 1"}},
         {"held", {"pl 1 $ff0000ff 10 10", "pl 1 delay 50", "pl 1 stop", "pl 1 pos 0 0", "wait 1", "pl 1 move 10 100 0", "wait 5"}},
         {"level", {"bgm 0 vol 60", "bgm 0 fade 10 @ 20", "wait 1"}},
+        {"loops", {"pl 1 $ff0000ff 10 10", "pl 1 rot 0 0 10", "pl 1 mcrot 0 0 40", "pl 2 $ff0000ff 10 10", "pl 2 mcscalecos 40 40 0 100% 100% 0 200% 200% 0",
+                   "pl 3 $ff0000ff 10 10", "pl 3 pos 5 5", "pl 3 mcarc 40 0 360 50 50", "pl 4 $ff0000ff 10 10", "pl 4 mcrot 0 0 40",
+                   "pl 5 $ff0000ff 10 10", "pl 5 mcrot 0 0 40", "wait 10", "pl [1-3] stop", "pl 4 move 100 50 0", "pl 4 $ff00ff00 10 10", "pl 5 $ff00ff00 10 10",
+                   "wait 5"}},
+        {"skipped", {"pl 1 $ff0000ff 10 10", "draw 60 1", "wait 5", "pl 2 $ff0000ff 10 10", "draw 60 2", "wait mpl", "wait 5"}},
+        {"saved", {"pl 1 $ff0000ff 10 10", "wait 1", "pl 1 $ff00ff00 10 10", "draw 60 1"}},
+        {"nowhere", {"draw 60 40", "pl 1 $ff0000ff 10 10", "draw name 1", "wait 3"}},
+        {"spaces", {"#1 = 5", "wait (#1 * 2)", "pl 1 $ff0000ff 10 10", "pl 1 pos -(20 / 2) 0", "#2 = 1"}},
     };
     std::vector<std::pair<std::string, std::string>> files;
     for (const auto& [name, lines] : scenes) {
@@ -5834,6 +5842,69 @@ void testSceneCommandRules() {
             const Tween& x = r.p.stage().planes.at(1).x;
             CHECK_EQ(x.to, 100);
             CHECK_EQ(x.start, uint64_t{2});  // `stop` takes the delay too
+        }
+        {
+            // `stop` leaves a turn or a size where the loop had it, a circle back at its start; a load the same, unless a
+            // classic motion still runs on the object.
+            Run r(assets, "loops");
+            const float angle = [&] {
+                float a = 0;
+                while (r.p.stage().planes.count(5) == 0 || !r.p.stage().planes.at(5).motions.empty()) {
+                    r.ticks(1);
+                    if (!r.p.stage().planes.at(5).motions.empty()) a = evaluate(r.p.stage().planes.at(5).motions, r.p.frame() + 1).rotation;
+                }
+                return a;
+            }();
+            auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+            const auto& planes = r.p.stage().planes;
+            CHECK_EQ(near(angle, 90), true);
+            CHECK_EQ((near(planes.at(1).rotation, 100) && planes.at(1).motions.empty()), true);
+            CHECK_EQ((near(planes.at(2).scaleX, 1.5f) && near(planes.at(2).scaleY, 1.5f)), true);
+            CHECK_EQ((planes.at(3).x.value(r.p.frame()) == 5 && planes.at(3).y.value(r.p.frame()) == 5), true);
+            CHECK_EQ(near(planes.at(4).rotation, 0), true);
+            CHECK_EQ(near(planes.at(5).rotation, 90), true);
+        }
+        {
+            // The skip flag up: a 2D effect that would start is dropped, one that runs goes on.
+            Run r(assets, "skipped");
+            r.ticks(3);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+            r.p.setSkipping(true);
+            for (int k = 0; k < 20 && r.p.stage().planes.count(2) == 0; ++k) r.ticks(1);
+            CHECK_EQ(r.p.stage().planes.count(2), size_t{1});
+            for (const auto& f : r.p.stage().planeFades) CHECK_EQ(f.plane, 1);
+        }
+        {
+            // Skip mode ends the window's fades at once; a movie's opening frames it leaves alone.
+            Run r(assets, "off");
+            r.p.setSkipping(true);
+            CHECK_EQ((r.until(3) < 25), true);
+            Run m(assets, "video");
+            m.p.setSkipping(true);
+            CHECK_EQ((m.until(2) < 150), true);
+        }
+        {
+            // A save while a plane fades keeps neither the fade nor the old stage.
+            Run r(assets, "saved");
+            for (int k = 0; k < 20 && r.p.state() != State::Input; ++k) r.ticks(1);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+            const auto kept = r.p.capture();
+            CHECK_EQ(kept.has_value(), true);
+            if (kept) CHECK_EQ((kept->shown.planeFades.empty() && !kept->shown.transition.from && kept->shown.planes.count(1) == 1), true);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+        }
+        {
+            Run r(assets, "nowhere");  // no such plane; a word for the length
+            for (int k = 0; k < 4; ++k) {
+                r.ticks(1);
+                CHECK_EQ(r.p.stage().planeFades.empty(), true);
+            }
+        }
+        {
+            Run r(assets, "spaces");
+            CHECK_EQ(r.until(2), 11);
+            r.ticks(1);
+            CHECK_EQ(r.p.stage().planes.at(1).x.value(r.p.frame()), -10);
         }
         {
             Run r(assets, "level");
