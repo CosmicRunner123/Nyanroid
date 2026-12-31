@@ -82,9 +82,10 @@ class ScenePlayer {
 public:
     // WaitKey: `wait key`, until a click (auto: its delay; skip: at once). WaitSe / WaitPcm /
     // WaitMpl: `wait se` / `wait pcm` / `wait mpl [n]`, until the channel's sound or the bank's
-    // E-mote animation is over. Saved as their numbers.
+    // E-mote animation is over. View, FrameFade: `view 0`, `frameoff fade`, until the window has faded. MovieOpen:
+    // `movie`, before it plays. Saved as their numbers.
     enum class State : uint8_t { Running, Input, WaitFrames, WaitAnimation, Choice, Movie, Fes, Ended, WaitKey,
-                                 WaitSe, WaitPcm, WaitMpl, View };
+                                 WaitSe, WaitPcm, WaitMpl, View, FrameFade, MovieOpen };
 
     // Engine layout defaults from config/vram.xml.
     struct Layout {
@@ -930,6 +931,13 @@ private:
     uint64_t viewSince_ = 0;
     int viewStep_ = 0;  // 1 the fade out, 2 the switch made, 3 the fade in
     void stepView();
+    // `frameoff fade` / `frameon fade` (main state 18), which take viewSince_ and viewStep_ too.
+    bool frameFadeOn_ = false;
+    uint32_t frameFadeFrames_ = 0;
+    void stepFrameFade();
+    // `movie` until it plays (main state 8), since viewSince_; none: no name.
+    std::optional<MediaCommand> movie_;
+    void stepMovieOpen();
     void applyViewStyle(const std::string& style);
     bool renderTransitionUp() const;
     // The frames a render transition is given (its first number; a word is 0), or `drawdef`'s.
@@ -1130,5 +1138,9 @@ private:
 };
 
 const char* toString(ScenePlayer::State s);
+
+// The file of a movie the scripts name without its extension: the first there is of the kinds the engine's DirectShow
+// setup knows (cs2.exe 0x6fcc40, by extension: mpg, mpa, mpv, dat, avi, mov, wav, wmv, webm, ogv, hap).
+std::optional<AssetRef> movieRef(const AssetIndex& assets, const std::string& name, std::string* ext = nullptr);
 
 }  // namespace nyan::cs2

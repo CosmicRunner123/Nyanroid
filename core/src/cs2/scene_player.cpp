@@ -27,15 +27,44 @@ namespace {
 
 constexpr uint32_t kMaxLinesPerTick = 200000;
 
-std::vector<std::string> splitArgs(std::string_view text) {
+// A line's words, as native 519 splits them (Nekopara's cs2.exe 0x6a57c0, Hatsumira's 0x648eb0, Fruit's 0x5560f0): at
+// spaces, a `( ... )` whole with its spaces and the brackets inside it (0x6a5330), and one right after a letter a word
+// of its own. `(:text)` is the text alone (`inner`: not in the engines before 2.6.1.72, read in Fruit's).
+std::vector<std::string> splitArgs(std::string_view text, bool inner = true) {
     std::vector<std::string> out;
-    size_t i = 0;
-    while (i < text.size()) {
-        while (i < text.size() && (text[i] == ' ' || text[i] == '\t')) ++i;
-        size_t start = i;
-        while (i < text.size() && text[i] != ' ' && text[i] != '\t') ++i;
-        if (i > start) out.emplace_back(text.substr(start, i - start));
+    std::string word;
+    char before = 0;  // the word's last character outside brackets
+    auto end = [&] {
+        if (!word.empty()) out.push_back(std::move(word));
+        word.clear();
+        before = 0;
+    };
+    for (size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == ' ' || c == '\t') {
+            end();
+            ++i;
+        } else if (c == '(') {
+            if ((before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z')) end();
+            const size_t from = i;
+            int depth = 0;
+            while (i < text.size()) {
+                if (text[i] == '(') ++depth;
+                else if (text[i] == ')' && --depth == 0) break;
+                ++i;
+            }
+            const bool closed = i < text.size();
+            if (closed) ++i;
+            std::string_view group = text.substr(from, i - from);
+            if (inner && closed && group.size() > 2 && group[1] == ':') group = group.substr(2, group.size() - 3);
+            word += group;
+        } else {
+            word += c;
+            before = c;
+            ++i;
+        }
     }
+    end();
     return out;
 }
 
@@ -57,7 +86,7 @@ size_t countChars(std::string_view raw, bool utf8) {
 
 bool isNumberLike(const std::string& s) {
     return !s.empty() && (std::isdigit(static_cast<unsigned char>(s[0])) || s[0] == '-' || s[0] == '#' ||
-                          s[0] == '(' || s[0] == '@');
+                          s[0] == '(' || s[0] == '@' || s[0] == '+');
 }
 
 std::optional<Layer> layerFromWord(const std::string& w) {
@@ -255,6 +284,8 @@ const char* toString(ScenePlayer::State s) {
     case ScenePlayer::State::WaitPcm: return "wait-pcm";
     case ScenePlayer::State::WaitMpl: return "wait-mpl";
     case ScenePlayer::State::View: return "view";
+    case ScenePlayer::State::FrameFade: return "frame-fade";
+    case ScenePlayer::State::MovieOpen: return "movie-open";
     }
     return "?";
 }
@@ -1194,6 +1225,12 @@ void ScenePlayer::tick() {
     case State::View:
         stepView();
         break;
+    case State::FrameFade:
+        stepFrameFade();
+        break;
+    case State::MovieOpen:
+        stepMovieOpen();
+        break;
     case State::WaitMpl:
         // The first check only moves code -17 on to -18 (0x086aed), so at least two frames. The
         // flag takes every bank's animation to its end (0x0868a9 -> 0x0bc5fc: native 908).
@@ -1303,7 +1340,7 @@ void ScenePlayer::stepView() {
         viewStep_ = 1;
         break;
     case 1:
-        if (skipFlag_ || now > viewSince_ + 30) {
+        if (skips() || now > viewSince_ + 30) {
             fade(0, 0, now, 0);
             viewStep_ = 2;
         }
@@ -1326,7 +1363,7 @@ void ScenePlayer::stepView() {
         viewStep_ = 5;
         break;
     case 5:
-        if (skipFlag_ || now > viewSince_ + 30) {
+        if (skips() || now > viewSince_ + 30) {
             fade(255, 255, now, 0);
             viewStep_ = 6;
         }
@@ -1338,6 +1375,71 @@ void ScenePlayer::stepView() {
         viewStep_ = 0;
         state_ = State::Running;
         break;
+    }
+}
+
+void ScenePlayer::stepFrameFade() {
+    // Main state 18 (Cyanotype 0x0def0d), one step a frame from the frame after `frameoff fade` / `frameon fade`: 0
+    // notes the time t0; 1 sets the window's opacity, (now - t0) x 255 / N of the way, until now >= t0 + N or the skip
+    // flag; 2 puts the window away or leaves it whole and hands back to the story, whose next line runs the
+    // frame after. So N frames hold the scene for N + 3 (0 as 1).
+    const uint64_t now = frame_;
+    switch (viewStep_) {
+    case 0:
+        viewSince_ = now;
+        for (Stage* st : {&pending_, &shown_}) {
+            auto& w = st->window;
+            if (frameFadeOn_) w.visible = true;
+            if (w.visible) w.alpha = {frameFadeOn_ ? 0 : 255, frameFadeOn_ ? 255 : 0, now, frameFadeFrames_};
+        }
+        viewStep_ = 1;
+        break;
+    case 1:
+        if (!skips() && now < viewSince_ + frameFadeFrames_) break;
+        for (Stage* st : {&pending_, &shown_}) {
+            if (st->window.visible) st->window.alpha = Tween::constant(frameFadeOn_ ? 255 : 0);
+        }
+        viewStep_ = 2;
+        break;
+    case 2:
+        for (Stage* st : {&pending_, &shown_}) {
+            st->window.visible = frameFadeOn_;
+            st->window.alpha = Tween::constant(frameFadeOn_ ? 255 : 0);
+        }
+        viewStep_ = 3;
+        break;
+    default:
+        viewStep_ = 0;
+        state_ = State::Running;
+        break;
+    }
+}
+
+void ScenePlayer::stepMovieOpen() {
+    // Main state 8 (Cyanotype 0x0d54b1): the frame after `movie` every object's motions stop (native 314), the 2D
+    // effects end (0x09fe4f), the render transitions close (0x0bcd52) and all 23 sound channels stop; 60 frames
+    // later it opens the file. One that is not there, or no name at all, hands back to the story two frames after
+    // that; the movie plays from the third.
+    const uint64_t in = frame_ - viewSince_;
+    if (in == 1) {
+        for (Stage* st : {&pending_, &shown_}) {
+            for (auto& layer : st->layers) {
+                for (auto& [i, img] : layer) stopMotions(img, frame_);
+            }
+            for (auto& [i, p] : st->planes) stopMotions(p, frame_);
+            st->transition.frames = 0;
+            st->planeFades.clear();
+        }
+        for (const char* kind : {"bgm", "se", "pcm"}) soundCommand(kind, {kind});
+        return;
+    }
+    if (in < 63) return;
+    if (!movie_ || !movieRef(assets_, movie_->name)) {
+        movie_.reset();
+        state_ = State::Running;
+    } else if (in >= 64) {
+        media_.push_back(*std::exchange(movie_, std::nullopt));
+        block(State::Movie);
     }
 }
 
@@ -1490,6 +1592,12 @@ void ScenePlayer::advance() {
         }
         state_ = State::Running;
         run();
+        break;
+    case State::View:
+    case State::FrameFade:
+        // The click handlers of main states 17 and 18 (Cyanotype 0x0f3b39 / 0x0f3be2) raise the flag with key skip
+        // on, whatever the window; skip mode has it up anyway (skips()).
+        if (keySkip_ == 1 && !skipping_) setSkipFlag(true, "click");
         break;
     default:
         break;
@@ -1816,7 +1924,7 @@ std::vector<std::string> ScenePlayer::choiceSourceTexts() {
         if (from == 0) return out;
         const CstLine& line = lines[from - 1];
         if (line.type == CstLineType::Command) {
-            const auto words = splitArgs(line.text);
+            const auto words = splitArgs(line.text, !olderSound_);
             if (!words.empty() && words[0] == "fselect") break;
         }
         if (!isChoiceOption(line)) return out;
@@ -1845,7 +1953,7 @@ void ScenePlayer::rereadChoices() {
         // fselect first: `fselect <screen> <n>` has an option's three words too. Its reader runs
         // again in the replay too, so its third word gives the choice's autosave again.
         if (line.type == CstLineType::Command) {
-            const auto words = splitArgs(line.text);
+            const auto words = splitArgs(line.text, !olderSound_);
             if (!words.empty() && words[0] == "fselect") {
                 choiceAutosave_ = words.size() < 3 || engineCalc(words[2], vars_, calcPrivate_) != 0;
                 break;
@@ -1874,7 +1982,7 @@ void ScenePlayer::rereadSways() {
         if (m == motions.end()) return;
         for (size_t i = std::min(pc_, lines.size()); i-- > 0;) {
             if (lines[i].type != CstLineType::Command) continue;
-            const auto words = splitArgs(lines[i].text);
+            const auto words = splitArgs(lines[i].text, !olderSound_);
             if (words.size() < 4 || words[0] != type || words[2] != "mcshake") continue;
             const auto slots = slotList(words[1], vars_, calcPrivate_);
             if (std::find(slots.begin(), slots.end(), index) == slots.end()) continue;
@@ -2093,6 +2201,20 @@ void ScenePlayer::execute(const CstLine& line) {
     }
 }
 
+std::optional<AssetRef> movieRef(const AssetIndex& assets, const std::string& name, std::string* ext) {
+    static constexpr const char* kKinds[] = {"mpg", "mpa", "mpv", "dat", "avi", "mov", "wav", "wmv", "webm", "ogv", "hap"};
+    std::optional<AssetRef> ref;
+    if (size_t dot = name.rfind('.'); dot != std::string::npos && dot + 1 < name.size()) {
+        ref = assets.find(name);
+        if (ext) *ext = toLowerAscii(name.substr(dot + 1));
+    }
+    for (const char* k : kKinds) {
+        if (ref) break;
+        if ((ref = assets.find(name + "." + k)) && ext) *ext = k;
+    }
+    return ref;
+}
+
 std::string ScenePlayer::expandStrings(const std::string& text) const {
     // `$strN` -> string variable N (Amakano 2 keeps the player's name in one and face parts in another).
     std::string out;
@@ -2271,6 +2393,8 @@ std::array<int16_t, 3> ScenePlayer::toneArgs(const std::vector<std::string>& arg
 
 int32_t ScenePlayer::argNum(const std::vector<std::string>& args, size_t i, int32_t fallback, int32_t current) {
     if (i >= args.size() || !isNumberLike(args[i])) return fallback;
+    // A number written with a `+` in front goes through native 213 like any other: the calculator (engineCalc).
+    if (args[i][0] == '+') return engineCalc(args[i], vars_, calcPrivate_, current);
     try {
         return num(args[i], current);
     } catch (const Error&) {
@@ -2332,7 +2456,7 @@ void ScenePlayer::command(const std::string& text) {
     if (collectingChoices_ && text[0] != '%') {
         // fselect reads the lines after it itself (isChoiceOption), so an id that looks like an
         // assignment or a parenthesis is still an id: Happiness 2 has `#<n> <scene> <text>` options.
-        const auto words = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text));
+        const auto words = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text), !olderSound_);
         if (words.size() >= 3) {
             chooseOption(words);
             return;
@@ -2372,7 +2496,7 @@ void ScenePlayer::command(const std::string& text) {
 
     // `$strN` anywhere in a command is the string variable's text (Himawari's `fg <n> $str<m>`,
     // Amakano 2's face parts `fw 0 <face>,b,a,$str<n>,...`).
-    auto args = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text));
+    auto args = splitArgs(text.find("$str") == std::string::npos ? text : expandStrings(text), !olderSound_);
     if (args.empty()) return;
     const std::string& cmd = args[0];
     // `%command`: a line the authors switched off (no window script or engine command answers it).
@@ -2673,11 +2797,21 @@ void ScenePlayer::command(const std::string& text) {
     if (cmd == "frameon" || cmd == "frameoff") {
         bool on = cmd == "frameon";
         frameoffHidden_ = !on;  // m[0x2866c] (Nekopara 0x06e690 / 0x06e848)
-        uint32_t frames = static_cast<uint32_t>(std::max(0, argNum(args, 2, 0)));
+        // `frameoff fade [frames]` (Cyanotype 0x07085d, `frameon` 0x0709e9; every game's the same): 30 frames
+        // without a number, and the scene waits for the fade (return -11, main state 18: stepFrameFade). Any
+        // other second word, none, or a jump: at once.
+        if (args.size() > 1 && args[1] == "fade" && !jumping_) {
+            commit();
+            frameFadeOn_ = on;
+            frameFadeFrames_ = static_cast<uint32_t>(std::max(0, args.size() > 2 ? argNum(args, 2, 0) : 30));
+            viewStep_ = 0;
+            block(State::FrameFade);
+            return;
+        }
         auto& w = pending_.window;
         int32_t from = shown_.window.alpha.value(frame_);
         // `visible` is the logical state (a message re-shows a hidden window); `alpha` animates it.
-        w.alpha = {from, on ? 255 : 0, frame_, frames};
+        w.alpha = {from, on ? 255 : 0, frame_, 0};
         w.visible = on;
         return;
     }
@@ -2688,7 +2822,7 @@ void ScenePlayer::command(const std::string& text) {
         // config.int/<window xml>/<style>/mes/...). So a bare `view 0` puts the default window back
         // (Amakano 1 and 2 go back to the default window this way).
         const std::string style = args.size() >= 3 ? args[2] : "default";
-        // The second word (through the calculator, 1 without it) says how. 1, or a jump (Skip
+        // The second word (through the calculator, 1 without it; a word is 0) says how. 1, or a jump (Skip
         // to Next Option, 0x089279), changes the window at once (Cyanotype 0x07d65b: "clear 2").
         // Anything else hands over to main state 17 (0x07d6cb, return -11; every sscript the
         // same): the script waits while the window fades out over 30 frames (MES_ALPHA, 0x0dec2a),
@@ -2696,7 +2830,7 @@ void ScenePlayer::command(const std::string& text) {
         // over 30 frames (0x0dedd7); the click's skip flag ends either fade at once. In Cyanotype a
         // `view 0 default` after a letterbox `rwipe` and its `wait` so holds the script until that
         // wipe is over, and the next `rwipe` then runs.
-        if (argNum(args, 1, 1) == 1 || jumping_) {
+        if (args.size() < 2 || argNum(args, 1, 0) == 1 || jumping_) {
             applyViewStyle(style);
             return;
         }
@@ -2816,17 +2950,13 @@ void ScenePlayer::command(const std::string& text) {
         return;
     }
     if (cmd == "scene") {
-        std::string t;
-        for (size_t i = 1; i < args.size(); ++i) t += (i > 1 ? " " : "") + args[i];
-        title_ = cleanLabel(t);
+        // The second word alone (Cyanotype 0x079568, Nekopara 0x0772b3, Fruit 0x05947c).
+        title_ = cleanLabel(args.size() > 1 ? args[1] : std::string());
         return;
     }
     if (cmd == "str") {
-        if (args.size() >= 2) {
-            std::string v;
-            for (size_t i = 2; i < args.size(); ++i) v += (i > 2 ? " " : "") + args[i];
-            vars_.setStr(argNum(args, 1, 0), v);
-        }
+        // The third word alone, a text with spaces written `(:text)` (Cyanotype 0x076fbc, Fruit 0x05712b).
+        if (args.size() >= 2) vars_.setStr(argNum(args, 1, 0), args.size() > 2 ? args[2] : std::string());
         return;
     }
     if (cmd == "bgm" || cmd == "se" || cmd == "pcm") {
@@ -2889,15 +3019,18 @@ void ScenePlayer::command(const std::string& text) {
         return;
     }
     if (cmd == "movie") {
+        // `movie [name] [mode] [volume]` (Cyanotype 0x07779b): mode bit 2 lets a left click end it, bit 1
+        // a right click (default 2); volume in percent (default 100). Skip mode goes off (m[0x80000098] = 0) and
+        // the scene stops for main state 8 (stepMovieOpen), with no name too.
+        commit();
+        skipStop_ = true;
+        movie_.reset();
         if (args.size() >= 2) {
-            commit();
-            // `movie <name> [mode] [volume]` (sscript): mode bit 2 lets a left click end it, bit 1
-            // a right click (default 2); volume in percent (default 100).
-            MediaCommand m{MediaCommand::Kind::PlayMovie, std::clamp(args.size() > 2 ? argNum(args, 2, 2) : 2, 0, 3), args[1]};
-            m.volume = std::clamp(args.size() > 3 ? argNum(args, 3, 100) : 100, 0, 100);
-            media_.push_back(m);
-            block(State::Movie);
+            movie_.emplace(MediaCommand{MediaCommand::Kind::PlayMovie, std::clamp(args.size() > 2 ? argNum(args, 2, 2) : 2, 0, 3), args[1]});
+            movie_->volume = std::clamp(args.size() > 3 ? argNum(args, 3, 100) : 100, 0, 100);
         }
+        viewSince_ = frame_;
+        block(State::MovieOpen);
         return;
     }
     if (cmd == "fesds" && args.size() >= 5) {
@@ -3687,8 +3820,10 @@ void ScenePlayer::soundSub(int k, int32_t ch, const std::string& op, const std::
         if (ch < 0) return;
         MediaCommand c{volumeKind, ch};
         c.fadeFrames = static_cast<uint32_t>(std::max(0, argNum(args, at + 1, 100)));
-        c.fromVolume = std::clamp(argNum(args, at + 2, 0), 0, 100);
-        c.volume = std::clamp(argNum(args, at + 3, 0), 0, 100);
+        // `@` in either is the record's stored level (0x057f3e: native 212 with +164's top byte in percent).
+        const int32_t level = storedLevel({k, ch});
+        c.fromVolume = std::clamp(argNum(args, at + 2, 0, level), 0, 100);
+        c.volume = std::clamp(argNum(args, at + 3, 0, level), 0, 100);
         media_.push_back(c);
         if (volumes) (*volumes)[ch] = c.volume;
         // The newer sscripts raise the flag without touching the stored level (see soundMots_): a

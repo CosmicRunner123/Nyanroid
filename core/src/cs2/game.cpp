@@ -805,22 +805,10 @@ void Game::applyBusVolumes() {
 bool Game::cgEntrySeen(const std::string& entry) { return player_.cgEntrySeen(entry); }
 
 bool Game::startMovie(const std::string& name, int32_t skipMode, int32_t volume) {
-    // The scripts name a movie without its extension; the engine plays the kinds its DirectShow
-    // setup knows (cs2.exe 0x6fcc40, by extension: mpg, mpa, mpv, dat, avi, mov, wav, wmv, webm,
-    // ogv, hap), so take the first of those movie.int has. MPEG-1 decodes with pl_mpeg, the rest
-    // with FFmpeg (Nekopara's WMV), both read from the archive as it plays. One that can't be read
-    // is skipped.
-    static constexpr const char* kKinds[] = {"mpg", "mpa", "mpv", "dat", "avi", "mov", "wav", "wmv", "webm", "ogv", "hap"};
-    std::optional<AssetRef> ref;
+    // MPEG-1 decodes with pl_mpeg, the other kinds with FFmpeg (Nekopara's WMV), both read from the archive as
+    // it plays. One that can't be read is skipped.
     std::string ext;
-    if (size_t dot = name.rfind('.'); dot != std::string::npos && dot + 1 < name.size()) {
-        ref = assets_.find(name);
-        ext = toLowerAscii(name.substr(dot + 1));
-    }
-    for (const char* k : kKinds) {
-        if (ref) break;
-        if ((ref = assets_.find(name + "." + k))) ext = k;
-    }
+    const std::optional<AssetRef> ref = movieRef(assets_, name, &ext);
     movie_ = Movie{};
     if (ref && ext == "mpg") movie_.mpeg = media::MpegVideo::open(ref->archive->openEntry(*ref->entry));
     else if (ref) movie_.ffmpeg = media::FfmpegVideo::open(ref->archive->openEntry(*ref->entry));

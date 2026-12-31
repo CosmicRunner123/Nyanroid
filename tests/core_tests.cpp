@@ -5578,6 +5578,313 @@ void testRenderTransitionFrames() {
     fs::remove_all(dir);
 }
 
+// Rules of the scene commands on made-up lines, frame by frame.
+void testSceneCommandRules() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    using State = ScenePlayer::State;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-rules-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::vector<std::pair<std::string, std::vector<const char*>>> scenes = {
+        {"run", {"eg 0 $ff0000ff 10 10 0 0", "rdraw 40", "wait 5", "eg 1 $ff00ff00 10 10 0 0", "wait 5", "eg 4 $ff00ffff 10 10 0 0",
+                 "rwipe mask 90", "wait 5", "eg 2 $ff00ff00 10 10 0 0", "rwmos 90", "wait 5", "eg 3 $ffff0000 10 10 0 0"}},
+        {"wiped", {"eg 0 $ff0000ff 10 10 0 0", "rwipe mask 40", "wait 5", "eg 1 $ff00ff00 10 10 0 0", "rdraw 40", "wait 5"}},
+        {"depth", {"pl 3 $ff0000ff 10 10", "pl 3 pri 9000", "wait 1", "rdraw 20 0 8100", "wait 30", "rdraw 20 0 9100", "wait 30"}},
+        {"planes", {"pl 1 $ff0000ff 10 10", "draw 30 1", "wait 4", "pl 2 $ff0000ff 10 10", "draw 30 2", "draw 60 2", "wait 4",
+                    "pl 1 $ff00ffff 10 10", "draw 60 1", "wipe mask 50 2", "wait", "#1 = 1"}},
+        {"off", {"frameon", "wait 1", "frameoff fade 10", "#1 = 1", "wait 5", "frameon fade", "#2 = 1", "frameoff name 10", "#3 = 1", "wait 9"}},
+        {"video", {"pl 1 $ff0000ff 10 10", "pl 1 pos 0 0", "pl 1 move 500 100 0", "wait 3", "movie nothing", "#1 = 1", "wait 3", "movie", "#2 = 1"}},
+        {"film", {"wait 1", "movie clip 1 40", "#1 = 1"}},
+        {"swing", {"pl 1 $ff0000ff 100 100", "pl 1 mcscalecos 20 40 0 0 0 0 200% 50% 0", "pl 2 $ff0000ff 100 100", "pl 2 mcscalesin 20 20 0 100% 100% 0 200% 200% 0",
+                   "eg 1 $ff0000ff 10 10 0 0", "wait 200"}},
+        {"fades", {"pl 1 $ff0000ff 10 10", "pl 1 fade", "eg 1 $ff0000ff 10 10 0 0", "eg 1 fade 10", "eg 2 $ff0000ff 10 10 0 0", "eg 2 fade 10 @ 40", "wait 1"}},
+        {"arc", {"pl 1 $ff0000ff 10 10", "pl 1 pos 0 0", "pl 1 arc 10 0 180 0 0 50", "wait 40"}},
+        {"tile", {"eg 1 $ff0000ff 10 10 0 0", "wait 2", "eg 1 move 0 100 0", "eg 1 mcmove 50 300", "pl 1 $ff0000ff 10 10", "pl 1 pos 10 20", "wait 2",
+                  "pl 1 move 0 110", "pl 1 mcmove 50 -190 @", "wait 60"}},
+        {"plus", {"pl 1 $ff0000ff 10 10", "pl 1 pos 100 100", "wait 1", "pl 1 move 10 @-80 +360*3", "wait 20"}},
+        {"words", {"str 5 (:Two words (and more) here) rest", "str 6 One two", "str 7", "scene (:A title) more", "#1 = 1", "wait 1", "scene Plain title", "wait 1",
+                   "str 8 (1 + 2)", "wait 1"}},
+        {"view", {"frameon", "wait 1", "view name", "#1 = 1"}},
+        {"held", {"pl 1 $ff0000ff 10 10", "pl 1 delay 50", "pl 1 stop", "pl 1 pos 0 0", "wait 1", "pl 1 move 10 100 0", "wait 5"}},
+        {"level", {"bgm 0 vol 60", "bgm 0 fade 10 @ 20", "wait 1"}},
+    };
+    std::vector<std::pair<std::string, std::string>> files;
+    for (const auto& [name, lines] : scenes) {
+        std::vector<std::pair<T, std::string>> all;
+        for (const char* l : lines) all.push_back({T::Command, l});
+        all.push_back({T::Input, ""});
+        files.push_back({name + ".cst", cstFile(all)});
+    }
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    std::ofstream(dir / "movie.int", std::ios::binary) << kifFile({{"clip.mpg", "x"}});
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        struct Run {
+            VarStore vars;
+            ScenePlayer p;
+            Run(const AssetIndex& a, const char* scene) : p(a, vars) { p.start(scene); }
+            void ticks(int n) {
+                while (n-- > 0) p.tick();
+            }
+            // Ticks until the variable is set.
+            int until(int32_t var, int most = 300) {
+                int n = 0;
+                while (vars.get(var) == 0 && n < most) p.tick(), ++n;
+                return n;
+            }
+        };
+        {
+            // A render transition goes on over later commits; `rdraw`'s old picture is drawn again when a later run
+            // of lines has another transition keyword (which itself does nothing).
+            Run r(assets, "run");
+            uint64_t start = 0, first = 0, again = 0;
+            bool redrawn[3] = {};
+            size_t commits = 0;
+            uint64_t last = 0;
+            for (int k = 0; k < 30; ++k) {
+                r.p.tick();
+                const Transition& t = r.p.stage().transition;
+                if (t.kind == Transition::Kind::Cut) continue;
+                CHECK_EQ(t.kind, Transition::Kind::Fade);
+                CHECK_EQ(t.frames, uint32_t{38});
+                if (!start) start = t.start, first = t.pictured, last = 0;
+                CHECK_EQ(t.start, start);
+                if (t.id == last) continue;
+                last = t.id;
+                if (commits < 3) redrawn[commits] = t.redrawn;
+                if (commits == 1) CHECK_EQ(t.pictured, first);
+                if (commits == 2) {
+                    again = t.pictured;
+                    CHECK_EQ(again, t.id);
+                    CHECK_EQ((t.from && t.from->transition.kind == Transition::Kind::Cut), true);
+                    CHECK_EQ((t.from && t.from->layer(Layer::Eg).count(4) == 0 && r.p.stage().layer(Layer::Eg).count(4) == 1), true);
+                }
+                ++commits;
+            }
+            CHECK_EQ((commits >= 3), true);
+            CHECK_EQ((!redrawn[0] && !redrawn[1] && redrawn[2]), true);
+            // `rwipe` keeps the copy it made.
+            Run w(assets, "wiped");
+            w.ticks(12);
+            CHECK_EQ(w.p.stage().transition.kind, Transition::Kind::Wipe);
+            CHECK_EQ(w.p.stage().transition.redrawn, false);
+            CHECK_EQ(w.p.stage().layer(Layer::Eg).count(1), size_t{1});
+        }
+        {
+            // Skip mode ends it as the click's flag does.
+            Run r(assets, "run");
+            r.ticks(4);
+            CHECK_EQ((r.p.stage().transition.kind == Transition::Kind::Fade && r.p.stage().transition.frames > 0), true);
+            r.p.setSkipping(true);
+            r.ticks(1);
+            CHECK_EQ((r.p.stage().transition.kind == Transition::Kind::Cut || r.p.stage().transition.frames == 0), true);
+        }
+        {
+            Run r(assets, "depth");
+            r.ticks(4);
+            const Transition t = r.p.stage().transition;
+            CHECK_EQ(t.depthTo, 8100.0f);
+            CHECK_EQ(t.redrawn, true);  // the old picture without the plane at 9000
+            CHECK_EQ((drawsOutside(r.p.stage(), 0, 8100, 256) && drawsOutside(r.p.stage(), 9001, 45000, 256) && !drawsOutside(r.p.stage(), 0, 9001, 256)), true);
+            r.ticks(31);
+            CHECK_EQ(r.p.stage().transition.depthTo, 9100.0f);
+            CHECK_EQ(r.p.stage().transition.redrawn, false);
+        }
+        {
+            // Each plane's effect runs beside the others; a second on a plane that has one does nothing; a bare
+            // `wait` waits for the last.
+            Run r(assets, "planes");
+            r.ticks(3);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{1});
+            CHECK_EQ(r.p.stage().transition.kind, Transition::Kind::Cut);
+            r.ticks(4);
+            CHECK_EQ(r.p.stage().planeFades.size(), size_t{2});
+            for (const auto& f : r.p.stage().planeFades) CHECK_EQ(f.frames, uint32_t{28});
+            CHECK_EQ(r.p.stage().planeFades.at(0).from->planes.count(1), size_t{0});
+            const uint64_t start = r.p.stage().planeFades.at(0).start;
+            r.ticks(5);
+            uint32_t wipe = 0;
+            for (const auto& f : r.p.stage().planeFades) {
+                if (f.plane == 1) CHECK_EQ(f.start, start);
+                if (f.kind == Transition::Kind::Wipe) wipe = f.frames;
+            }
+            CHECK_EQ(wipe, uint32_t{48});  // `wipe` asks for the wipes only, not the `draw`
+            const int n = r.until(1);
+            CHECK_EQ((n > 40 && n < 55), true);
+            CHECK_EQ(r.p.stage().planeFades.empty(), true);
+        }
+        {
+            Run r(assets, "off");
+            while (r.p.state() != State::FrameFade) r.ticks(1);
+            CHECK_EQ(r.until(1), 13);  // 10 + 3
+            CHECK_EQ(r.p.stage().window.visible, false);
+            while (r.p.state() != State::FrameFade) r.ticks(1);
+            const uint64_t from = r.p.frame();
+            r.ticks(16);
+            const int32_t alpha = r.p.stage().window.alpha.value(r.p.frame());
+            CHECK_EQ(alpha, 127);  // 15 of 30 frames
+            CHECK_EQ(r.until(2), 33 - 16);
+            CHECK_EQ(r.p.frame() - from, uint64_t{33});
+            CHECK_EQ(r.vars.get(3), 1);  // any other word: at once
+            // A click ends it.
+            Run c(assets, "off");
+            while (c.p.state() != State::FrameFade) c.ticks(1);
+            c.ticks(3);
+            c.p.advance();
+            CHECK_EQ((c.until(1) <= 4), true);
+        }
+        {
+            Run r(assets, "video");
+            while (r.p.state() != State::MovieOpen) r.ticks(1);
+            r.ticks(1);
+            CHECK_EQ(r.p.stage().planes.at(1).x.done(r.p.frame()), true);  // every motion ended
+            CHECK_EQ(r.until(1), 62);
+            r.p.takeMedia();
+            while (r.p.state() != State::MovieOpen) r.ticks(1);
+            CHECK_EQ(r.until(2), 63);  // without a name too
+            for (const auto& m : r.p.takeMedia()) CHECK_EQ((m.kind != MediaCommand::Kind::PlayMovie), true);
+            Run f(assets, "film");
+            while (f.p.state() != State::MovieOpen) f.ticks(1);
+            f.p.takeMedia();
+            int n = 0;
+            while (f.p.state() == State::MovieOpen && n < 200) f.ticks(1), ++n;
+            CHECK_EQ(n, 64);
+            CHECK_EQ(f.p.state(), State::Movie);
+            const auto media = f.p.takeMedia();
+            CHECK_EQ(media.empty(), false);
+            CHECK_EQ(media.back().name, std::string("clip"));
+            CHECK_EQ(media.back().channel, 1);
+            CHECK_EQ(media.back().volume, 40);
+            f.p.movieFinished();
+            CHECK_EQ((f.until(1) <= 1), true);
+        }
+        {
+            Run r(assets, "swing");
+            r.ticks(3);
+            const auto& c = r.p.stage().planes.at(1).motions.at(0);
+            const auto& n = r.p.stage().planes.at(2).motions.at(0);
+            auto at = [](const Motion& m, uint64_t f) { return evaluate(std::vector<Motion>{m}, m.start + f); };
+            auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+            CHECK_EQ((near(1 + at(c, 0).addScaleX, 0) && near(1 + at(c, 10).addScaleX, 2) && near(1 + at(c, 20).addScaleX, 0)), true);
+            CHECK_EQ((near(1 + at(c, 0).addScaleY, 0) && near(1 + at(c, 20).addScaleY, 0.5f) && near(1 + at(c, 10).addScaleY, 0.25f)), true);
+            CHECK_EQ((near(1 + at(n, 0).addScaleX, 1.5f) && near(1 + at(n, 5).addScaleX, 2) && near(1 + at(n, 15).addScaleX, 1)), true);
+        }
+        {
+            Run r(assets, "fades");
+            r.ticks(1);
+            const Tween& p = r.p.stage().planes.at(1).alpha;
+            CHECK_EQ((p.from == 0 && p.to == 0 && p.frames == 30), true);
+            const Tween& i = r.p.stage().layer(Layer::Eg).at(1).alpha;
+            CHECK_EQ((i.from == 0 && i.to == 0 && i.frames == 10), true);
+            const Tween& j = r.p.stage().layer(Layer::Eg).at(2).alpha;
+            CHECK_EQ((j.from == 255 && j.to == 40), true);
+        }
+        {
+            Run r(assets, "arc");
+            r.ticks(1);
+            const Plane p = r.p.stage().planes.at(1);
+            const uint64_t t = p.motions.at(0).start;
+            CHECK_EQ((std::abs(evaluate(p.motions, t + 5).dz + 50) < 1e-3f), true);
+            CHECK_EQ(p.z.value(t + 5), 0);
+            r.ticks(30);
+            const Plane q = r.p.stage().planes.at(1);
+            CHECK_EQ(q.z.value(r.p.frame()), -100);  // left where it ended
+            CHECK_EQ((std::abs(evaluate(q.motions, r.p.frame()).dz) < 1e-3f), true);
+        }
+        {
+            Run r(assets, "tile");
+            r.ticks(3);
+            const auto& m = r.p.stage().layer(Layer::Eg).at(1).motions.back();
+            // 0 to 300 a cycle, from where `move 0` put it; no y: none of it.
+            CHECK_EQ((m.kind == Motion::Kind::Move && m.loop && m.period == 50), true);
+            CHECK_EQ((m.a[0] == 100 && m.a[2] == 400 && m.a[1] == m.a[3]), true);
+            r.ticks(2);
+            const auto& q = r.p.stage().planes.at(1).motions.back();
+            CHECK_EQ((q.a[0] == 110 && q.a[2] == 110 - 200 && q.a[1] == 20 && q.a[3] == 20), true);
+        }
+        {
+            Run r(assets, "plus");
+            r.ticks(18);
+            const Plane& p = r.p.stage().planes.at(1);
+            CHECK_EQ(p.x.value(r.p.frame()), 20);
+            CHECK_EQ(p.y.value(r.p.frame()), 1080);
+        }
+        {
+            Run r(assets, "words");
+            r.until(1);
+            CHECK_EQ(r.vars.str(5), std::string("Two words (and more) here"));
+            CHECK_EQ(r.vars.str(6), std::string("One"));
+            CHECK_EQ(r.vars.str(7), std::string());
+            CHECK_EQ(r.p.sceneTitle(), std::string("A title"));
+            r.ticks(4);
+            CHECK_EQ(r.p.sceneTitle(), std::string("Plain"));
+            CHECK_EQ(r.vars.str(8), std::string("(1 + 2)"));
+        }
+        {
+            Run r(assets, "view");
+            while (r.p.state() != State::View && r.p.state() != State::Input) r.ticks(1);
+            CHECK_EQ(r.p.state(), State::View);  // a word is 0: it fades
+        }
+        {
+            Run r(assets, "held");
+            r.ticks(2);
+            const Tween& x = r.p.stage().planes.at(1).x;
+            CHECK_EQ(x.to, 100);
+            CHECK_EQ(x.start, uint64_t{2});  // `stop` takes the delay too
+        }
+        {
+            Run r(assets, "level");
+            r.ticks(1);
+            bool seen = false;
+            for (const auto& m : r.p.takeMedia()) {
+                if (m.fadeFrames != 10) continue;
+                seen = true;
+                CHECK_EQ(m.fromVolume, 60);
+                CHECK_EQ(m.volume, 20);
+            }
+            CHECK_EQ(seen, true);
+        }
+    }
+    fs::remove_all(dir);
+}
+
+void testMosaicLevels() {
+    using namespace nyan::cs2;
+    Transition t;
+    t.kind = Transition::Kind::Mosaic;
+    t.frames = 8, t.mosaic = 5;
+    // (int)(i / 4 x 4 + 1): 1, 2, 3, 4; back at 4 + 1, + 2, + 3, and the screen itself, which never comes.
+    auto l = mosaicLevels(t, 100, 50);
+    CHECK_EQ(l.size(), size_t{8});
+    const int32_t blocks[] = {1, 2, 3, 4, 4, 3, 2, 1};
+    const uint32_t times[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    for (size_t k = 0; k < l.size() && k < 8; ++k) {
+        CHECK_EQ(l[k].block, blocks[k]);
+        CHECK_EQ(l[k].time, times[k]);
+        CHECK_EQ(l[k].picture, k < 4 ? 0 : 1);
+    }
+    CHECK_EQ((l[1].w == (99 + 2) / 2 + 1 && l[1].h == (49 + 2) / 2 + 1), true);
+    CHECK_EQ(mosaicLevelAt(l, 0), 0);
+    CHECK_EQ(mosaicLevelAt(l, 3), 3);
+    CHECK_EQ(mosaicLevelAt(l, 6), 6);
+    CHECK_EQ(mosaicLevelAt(l, 7), 6);
+    // An odd count of levels: the middle one keeps its first time.
+    t.frames = 6, t.mosaic = 4;
+    l = mosaicLevels(t, 100, 50);
+    CHECK_EQ(l.size(), size_t{6});
+    CHECK_EQ(l[4].time, uint32_t{1});
+    t.kind = Transition::Kind::FadeMosaic;
+    t.frames = 4, t.mosaic = 5;
+    l = mosaicLevels(t, 100, 50);
+    CHECK_EQ(l.size(), size_t{4});
+    CHECK_EQ(l[2].alpha, 255 - 127);
+    CHECK_EQ(mosaicLevelAt(l, 2), 2);
+    CHECK_EQ(mosaicLevelAt(l, 3), -1);
+}
+
 void testSceneFlow() {
     using namespace nyan::cs2;
     using T = CstLineType;
@@ -8560,6 +8867,8 @@ int main() {
     testSceneTranslation();
     testSceneTranslationJoins();
     testRenderTransitionFrames();
+    testSceneCommandRules();
+    testMosaicLevels();
     testSceneFlow();
     testDisplaySlots();
     testChoiceScreenRequests();
