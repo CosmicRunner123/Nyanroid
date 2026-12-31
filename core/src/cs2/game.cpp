@@ -48,6 +48,9 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     : folder_(std::move(folder)), assets_(AssetIndex::load(*folder_)), player_(assets_, vars_), mixer_(mixer) {
     PhaseTimes::startPart("archives");
     seedRandomFromClock();  // at startup, as the exe (0x7669e0)
+    // A save's motions keep how long they have run, so a load needs that many frames behind it (about five hours).
+    player_.startClock(1ull << 20);
+    lastGlobalCheck_ = player_.frame();
     loadConfig();
     loadSoundConf();
     loadNameTable();
@@ -2575,7 +2578,7 @@ void Game::sendSpeaker(const std::string& speaker, const std::string& name) {
     if (sjisToUtf8(sjis) != name) sjis = name;
     const int32_t id = nameId(speaker);
     if (player_.log && std::getenv("NYAN_FES_TRACE"))
-        player_.log("name " + std::to_string(id) + " " + speaker + " @" + std::to_string(player_.frame()));
+        player_.log("name " + std::to_string(id) + " " + speaker + " @" + std::to_string(player_.framesRun()));
     window_->setName(id, sjis);
 }
 
@@ -2729,7 +2732,7 @@ void Game::syncWindowEvents() {
         if (!currentKey_.empty()) markRead(currentKey_);
         currentKey_ = key;
         currentRead_ = !key.empty() && isRead(key);
-        if (player_.log && std::getenv("NYAN_READ_TRACE")) player_.log("message " + key + (currentRead_ ? " read" : " new") + " @" + std::to_string(player_.frame()));
+        if (player_.log && std::getenv("NYAN_READ_TRACE")) player_.log("message " + key + (currentRead_ ? " read" : " new") + " @" + std::to_string(player_.framesRun()));
         if (!key.empty() && sceneRunning_) {
             sendSpeaker();
             bool colour = currentRead_ && conf("enable_readcol", 0) != 0;

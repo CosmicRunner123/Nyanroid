@@ -221,6 +221,9 @@ public:
     State state() const { return state_; }
     const Stage& stage() const { return shown_; }
     uint64_t frame() const { return frame_; }
+    // The frame the player counts from; before anything runs.
+    void startClock(uint64_t frame) { frame_ = clockStart_ = frame; }
+    uint64_t framesRun() const { return frame_ - clockStart_; }  // for frame counts shown to people
     // Whether the next tick may run lines of the scene, and so put up another stage (Transition::id), an
     // input's advance() apart. In doubt yes. For smooth motion: the frame up now is what a transition
     // starts from, so it has to be drawn then even where only pictures between frames were shown. (Not those after
@@ -896,7 +899,7 @@ private:
     bool lineUtf8_ = false;  // the command being run comes from a translated line
     size_t pc_ = 0;
     State state_ = State::Ended;
-    uint64_t frame_ = 0;
+    uint64_t frame_ = 0, clockStart_ = 0;
     uint64_t waitUntil_ = 0;
     uint64_t waitKeyFrame_ = 0;  // `wait key` start (its auto deadline counts from here)
     bool inputClears_ = true;

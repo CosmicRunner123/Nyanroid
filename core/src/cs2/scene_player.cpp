@@ -485,7 +485,7 @@ void ScenePlayer::setTextLanguage(const std::string& prefix, const std::string& 
 void ScenePlayer::block(State s) {
     state_ = s;
     if (log && std::getenv("NYAN_STATE_TRACE"))
-        log(std::string("block ") + toString(s) + " at " + sceneName_ + ":" + std::to_string(pc_) + " f" + std::to_string(frame_));
+        log(std::string("block ") + toString(s) + " at " + sceneName_ + ":" + std::to_string(pc_) + " f" + std::to_string(framesRun()));
     // The engine updates at least once before the script goes on, so what a `pos` replaced in this
     // block is no longer "the value the last update left" for the next one (a skip runs several
     // blocks in one of our frames).
@@ -1487,7 +1487,7 @@ void ScenePlayer::setSkipFlag(bool on, const char* why) {
     if (skipFlag_ == on) return;
     skipFlag_ = on;
     if (log && std::getenv("NYAN_SKIP_TRACE"))
-        log(std::string("skip flag ") + (on ? "up" : "down") + " (" + why + ") at line " + std::to_string(pc_) + " frame " + std::to_string(frame_));
+        log(std::string("skip flag ") + (on ? "up" : "down") + " (" + why + ") at line " + std::to_string(pc_) + " frame " + std::to_string(framesRun()));
 }
 
 bool ScenePlayer::windowDrawing() const {
@@ -2248,7 +2248,7 @@ void ScenePlayer::execute(const CstLine& line) {
     }
     case CstLineType::Command:
         lineUtf8_ = line.utf8;
-        if (log && std::getenv("NYAN_LINE_TRACE")) log("line " + std::to_string(pc_ - 1) + " frame " + std::to_string(frame_) + ": " + line.text);
+        if (log && std::getenv("NYAN_LINE_TRACE")) log("line " + std::to_string(pc_ - 1) + " frame " + std::to_string(framesRun()) + ": " + line.text);
         // Language placeholders in asset names (`eva70_%LANG_M%`).
         if (line.text.find('%') != std::string::npos) command(assets_.expand(line.text));
         else command(line.text);
@@ -2593,11 +2593,11 @@ void ScenePlayer::command(const std::string& text) {
             }
             if (found) {
                 if (log && std::getenv("NYAN_TAG_TRACE"))
-                    log("wait tag " + args[2] + ": " + voice + " from f" + std::to_string(start) + " -> f" + std::to_string(until));
+                    log("wait tag " + args[2] + ": " + voice + " from f" + std::to_string(start - clockStart_) + " -> f" + std::to_string(until - clockStart_));
                 break;
             }
         }
-        if (log && std::getenv("NYAN_TAG_TRACE")) log("wait tag " + args[2] + " at f" + std::to_string(frame_) + " until f" + std::to_string(until));
+        if (log && std::getenv("NYAN_TAG_TRACE")) log("wait tag " + args[2] + " at f" + std::to_string(framesRun()) + " until f" + std::to_string(until - clockStart_));
         waitUntil_ = std::max(until, frame_);
         block(State::WaitFrames);
         return;
@@ -5806,7 +5806,7 @@ void ScenePlayer::stepAnimations() {
         }
         mouths[slot] = level >= link.limit ? 1 : 0;
         if (log && std::getenv("NYAN_ANM_TRACE")) {
-            log("anm lip " + std::string(toString(slot.first)) + " " + std::to_string(slot.second) + " f" + std::to_string(frame_) +
+            log("anm lip " + std::string(toString(slot.first)) + " " + std::to_string(slot.second) + " f" + std::to_string(framesRun()) +
                 " level " + std::to_string(level) + " -> " + std::to_string(mouths[slot]));
         }
     }
@@ -5844,7 +5844,7 @@ void ScenePlayer::stepAnimations() {
                     const int32_t before = p->frame();
                     p->advance(frame_);
                     if (log && p->frame() != before && std::getenv("NYAN_ANM_TRACE")) {
-                        log("anm " + std::string(toString(layer)) + " " + std::to_string(i) + " " + a.parts[k] + " f" + std::to_string(frame_) +
+                        log("anm " + std::string(toString(layer)) + " " + std::to_string(i) + " " + a.parts[k] + " f" + std::to_string(framesRun()) +
                             " frame " + std::to_string(p->frame()));
                     }
                 }
@@ -6521,7 +6521,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
         img->emoteFadeScaleOffY = img->emoteScaleOffY;
         img->emoteFadeStart = frame_;
         img->emoteFadeFrames = fade;
-        if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote fade " + std::to_string(n) + " f" + std::to_string(frame_) + " " + std::to_string(fade) + " " + img->spec + " -> " + what);
+        if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote fade " + std::to_string(n) + " f" + std::to_string(framesRun()) + " " + std::to_string(fade) + " " + img->spec + " -> " + what);
     }
     auto newModelOf = [](const StageImage& i, const EmoteProfiles::Resolved& r) {
         return i.emote != r.model || !i.emotePlayer;
@@ -6580,7 +6580,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
             const std::string a = first(oldSpec), b = first(what);
             if (a != b && emoteProfiles_.sameGroup(resolved->bodyDif, a, b)) {
                 img->emoteInertia->nudge(emoteProfiles_.groupInertia(resolved->bodyDif));
-                if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote group nudge " + std::to_string(n) + " f" + std::to_string(frame_) + " " + a + " -> " + b);
+                if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote group nudge " + std::to_string(n) + " f" + std::to_string(framesRun()) + " " + a + " -> " + b);
             }
         }
     } else {
@@ -7455,7 +7455,7 @@ void ScenePlayer::particleCommand(const std::vector<std::string>& args) {
         std::string fs;
         for (float v : p.f) fs += " " + std::to_string(v);
         log(cmd + " " + std::to_string(slot) + " " + p.plugin + " " + p.texture + " n" + std::to_string(p.count) + " depth " +
-            std::to_string(p.depth) + " plane " + std::to_string(p.plane) + " @" + std::to_string(frame_) + fs.substr(0, 120));
+            std::to_string(p.depth) + " plane " + std::to_string(p.plane) + " @" + std::to_string(framesRun()) + fs.substr(0, 120));
     }
     both([&](Stage& st) { st.particles[slot] = p; });
 }
@@ -7546,7 +7546,7 @@ void ScenePlayer::stepParticles() {
                 const auto at = particlePlanePos(p.plane);
                 p.effect->setPlanePos(at[0], at[1]);
                 if (particleEvery_ <= 1) p.effect->advance(1);
-                else if (frame_ % static_cast<uint64_t>(particleEvery_) == 0) p.effect->advance(particleEvery_);
+                else if (framesRun() % static_cast<uint64_t>(particleEvery_) == 0) p.effect->advance(particleEvery_);
             }
         }
     }

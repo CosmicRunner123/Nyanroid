@@ -1450,7 +1450,7 @@ void testStorySmooth(const nyan::Bytes& font) {
             const auto n = s->game().player().frame();
             if (it == planes.end() || !it->second.x.moves(n) || n < it->second.x.start + 2) continue;
             ++inSlide;
-            whole += s->shownFrame() == static_cast<double>(n);
+            whole += s->shownFrame() == static_cast<double>(s->frameNumber());
             at.push_back(s->shownFrame());
         }
         CHECK_EQ(back, 0);

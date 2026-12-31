@@ -30,7 +30,7 @@ public:
     void frame(int width, int height, GLuint target = 0) override;
     void step() override;
     void renderFrame(int width, int height, GLuint target = 0) override;
-    uint64_t frameNumber() const override { return game_->player().frame(); }
+    uint64_t frameNumber() const override { return game_->player().framesRun(); }
 
     // Smooth motion: the story's pictures, planes, transitions, characters' poses and particles at the moment itself
     // (cs2::Moment), what the FE scripts draw on its way to the next frame where that is foreseen (cs2::MenusAhead), all

@@ -347,7 +347,7 @@ void GameSession::step() {
     game_->tick();
     if (missing && p.stage().transition.id != renderer_->shownTransition()) {
         ++missedStarts_;
-        if (p.log) p.log("smooth motion: a transition starts from an earlier frame, at frame " + std::to_string(p.frame()));
+        if (p.log) p.log("smooth motion: a transition starts from an earlier frame, at frame " + std::to_string(p.framesRun()));
     }
     screenModes();
     // A pick on the game's own choice screen goes the same way as a click on our choice buttons.
@@ -391,7 +391,7 @@ void GameSession::step() {
     if (jumping_ && (st == State::Choice || st == State::Ended || !game_->sceneRunning() ||
                      (st == State::Fes && p.fexScreen()))) {
         jumping_ = false;
-        if (p.log) p.log(std::string("next option: stopped (") + cs2::toString(st) + ") in " + p.sceneName() + " at frame " + std::to_string(p.frame()));
+        if (p.log) p.log(std::string("next option: stopped (") + cs2::toString(st) + ") in " + p.sceneName() + " at frame " + std::to_string(p.framesRun()));
     }
     if (game_->takeAutosaveRequest()) {
         captureThumbnail();
