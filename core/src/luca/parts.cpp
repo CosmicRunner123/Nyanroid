@@ -55,7 +55,7 @@ std::vector<std::string> folderStrings(const ExeImage& exe) {
     std::vector<std::string> found;
     for (const ExeSection& s : exe.sections()) {
         if (s.name != ".rdata") continue;
-        const Bytes data = exe.read(s.address, std::min(s.size, s.fileSize));
+        const Bytes data = exe.read(s);
         const std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
         for (size_t at = text.find(kFolder); at != std::string_view::npos; at = text.find(kFolder, at + 1)) {
             const size_t end = text.find('\0', at);

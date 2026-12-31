@@ -54,7 +54,7 @@ std::vector<ExeRow> readExeTable(const ExeImage& exe, const ExeTable& table) {
                     field.real = std::bit_cast<float>(field.number);
                     break;
                 default: {
-                    const uint64_t address = pointers == 4 ? readLE32(p) : readLE32(p) | uint64_t{readLE32(p + 4)} << 32;
+                    const uint64_t address = exe.here(pointers == 4 ? readLE32(p) : readLE32(p) | uint64_t{readLE32(p + 4)} << 32);
                     if (address != 0) field.text = *f == 'w' ? wideText(exe, address) : exe.string(address);
                 }
             }

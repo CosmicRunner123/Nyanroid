@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,6 +21,12 @@ struct ExeSection {
     uint32_t size = 0;     // in memory
     uint64_t fileOffset = 0;
     uint32_t fileSize = 0;  // what lies past it is 0 when the exe starts
+};
+
+// Where a stretch of the build whose addresses the engine knows stands in another build of the same exe.
+struct ExeMove {
+    uint64_t first = 0, last = 0;  // the known build's addresses, last not included
+    int64_t shift = 0;             // added to them, they are this build's
 };
 
 // One resource. Types and ids are numbers or names; a number is written "#16".
@@ -45,10 +53,15 @@ struct ExeVersion {
 // linked for. Only the headers are read at the start.
 //
 // SummerPocketsRB.exe stores its code encrypted; its data sections and resources are plain.
+//
+// Of some games more than one build is known. The engine names places by their addresses in one of them; for another one,
+// read() and its kin look up in a list where the place stands there. What isn't in the list can't be read. An address that
+// comes out of the exe itself, from pointer() or here(), is marked as such and needs no list.
 class ExeImage {
 public:
     // Throws nyan::Error if the file is not an exe for x64 or x86 or its headers are damaged.
-    ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name);
+    // The list of moved places is the one that belongs to the exe's timestamp, unless another is given.
+    ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name, std::span<const ExeMove> moves = {});
 
     const std::string& name() const { return name_; }
     uint64_t base() const { return base_; }
@@ -59,7 +72,7 @@ public:
     unsigned pointerSize() const { return pointerSize_; }
     const std::vector<ExeSection>& sections() const { return sections_; }
 
-    // Whether the bytes lie in one section.
+    // Whether the bytes lie in one section, and the place is known in this build.
     bool contains(uint64_t address, uint64_t length) const;
     // The bytes as they are when the exe starts; throws nyan::Error if they don't lie in one section.
     Bytes read(uint64_t address, size_t length) const;
@@ -68,7 +81,13 @@ public:
     uint32_t u32(uint64_t address) const { return readLE32(read(address, 4).data()); }
     int32_t i32(uint64_t address) const { return static_cast<int32_t>(u32(address)); }
     uint64_t u64(uint64_t address) const;
-    // An address as the exe stores it, of pointerSize() bytes.
+    // This build's own address, in the form the functions here take; 0 stays 0.
+    uint64_t here(uint64_t own) const { return own == 0 || moves_.empty() ? own : own | kHere; }
+    // What the file holds of a section.
+    Bytes read(const ExeSection& section) const {
+        return read(here(section.address), section.size < section.fileSize ? section.size : section.fileSize);
+    }
+    // An address as the exe stores it, of pointerSize() bytes, ready to be read from.
     uint64_t pointer(uint64_t address) const;
     float f32(uint64_t address) const;
     double f64(uint64_t address) const;
@@ -88,6 +107,9 @@ public:
     const ExeVersion& version() const { return version_; }
 
 private:
+    static constexpr uint64_t kHere = uint64_t{1} << 63;
+    // This build's address of a place; nothing if the list doesn't have all of it.
+    std::optional<uint64_t> own(uint64_t address, uint64_t length) const;
     const ExeSection* sectionOf(uint64_t address, uint64_t length) const;
     void readResources(uint64_t address, uint32_t size);
 
@@ -96,6 +118,7 @@ private:
     uint64_t base_ = 0;
     uint32_t timestamp_ = 0;
     unsigned pointerSize_ = 8;
+    std::span<const ExeMove> moves_;  // in order; empty for the build the addresses are from
     std::vector<ExeSection> sections_;
     std::vector<ExeResource> resources_;
     ExeVersion version_;
@@ -113,8 +136,8 @@ enum class LucaGame { Unknown, Kanon, Cartagra, SummerPocketsRB, Air, Lunaria, L
 
 struct LucaExe {
     LucaGame game = LucaGame::Unknown;
-    // The very build whose code was read. Another build of the same game keeps its tables at other addresses, so
-    // nothing may be looked up by address there.
+    // A build whose code was read. Any other build of the same game keeps its tables at other addresses, so nothing
+    // may be looked up by address there.
     bool knownBuild = false;
 };
 

@@ -426,6 +426,32 @@ void exeTests() {
     CHECK(isLucaExe(exe));
     CHECK(identifyExe(exe).game == LucaGame::Unknown);
 
+    // Another build of a known exe: its places are looked up in a list, and what the exe itself points to is read as it is.
+    {
+        Writer w;
+        w.string("other");                       // +0
+        w.align(8);
+        w.number(kBase + 0x1000, 8);             // +8, a pointer
+        w.string("a longer text than before");   // +16
+        w.align(4);
+        w.u32(7);                                // +44
+        w.data.resize(0x200, 0xAA);
+        static constexpr ExeMove kMoves[] = {{kBase + 0x1100, kBase + 0x1108, -0xF8}, {kBase + 0x1200, kBase + 0x1204, -0x1F0},
+                                             {kBase + 0x1300, kBase + 0x1304, -0x2D4}};
+        const ExeImage moved(memoryFile(makeExe(w.data, {{"PAK", 135, Bytes{1, 2, 3}}})), "moved.exe", kMoves);
+        CHECK_EQ(moved.string(moved.pointer(kBase + 0x1100)), std::string("other"));
+        CHECK_EQ(moved.string(kBase + 0x1200), std::string("a longer text than before"));
+        CHECK_EQ(moved.i32(kBase + 0x1300), 7);
+        CHECK(moved.contains(kBase + 0x1300, 4) && !moved.contains(kBase + 0x1300, 8) && !moved.contains(kBase + 0x1000, 1));
+        CHECK(throws([&] { moved.u32(kBase + 0x1000); }));     // not in the list
+        CHECK(throws([&] { moved.string(kBase + 0x1204); }));  // just behind a place
+        CHECK_EQ(moved.here(0), uint64_t{0});
+        CHECK_EQ(moved.string(moved.here(kBase + 0x1010)), std::string("a longer text than before"));
+        CHECK(moved.read(*moved.resource("PAK", "#135")) == (Bytes{1, 2, 3}));
+        CHECK_EQ(moved.read(moved.sections()[0]).size(), size_t{0x200});
+        CHECK_EQ(readExeTable(moved, {kBase + 0x1100, "s", 1})[0][0].text, std::string("other"));
+    }
+
     // Another build of a known game keeps the game's rules but not its addresses.
     const Resource pak{"PAK", 134, Bytes{0}};
     // What only the lengths of the unreadable functions say of films (tasks/movie.cpp).

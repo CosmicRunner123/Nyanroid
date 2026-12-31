@@ -64,7 +64,7 @@ CommandNames CommandNames::read(const ExeImage& exe) {
     for (const ExeSection& s : exe.sections()) {
         if (s.name != ".rdata" && s.name != ".data") continue;
         const uint32_t size = std::min(s.size, s.fileSize);  // the rest is empty when the exe starts
-        if (size) data.push_back({s.address, exe.read(s.address, size)});
+        if (size) data.push_back({s.address, exe.read(s)});
     }
     // The name (capitals, digits, '_') the pointer at an offset points to, or nothing.
     const auto nameAt = [&](const Data& d, size_t at) -> std::string_view {

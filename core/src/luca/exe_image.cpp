@@ -75,6 +75,11 @@ struct KnownExe {
     std::string_view product;
     uint32_t timestamp;
     bool shadersInside = true;  // the resource isLucaExe() looks for
+    std::span<const ExeMove> moves{};  // for a second build: where the first one's places are
+};
+
+constexpr ExeMove kAirMoves[] = {
+#include "exe_moves_air.inc"
 };
 
 constexpr KnownExe kKnownExes[] = {
@@ -82,6 +87,7 @@ constexpr KnownExe kKnownExes[] = {
     {LucaGame::Cartagra, "CARTAGRA", 0x6A5725B0},                             // CARTAGRA.exe 1.0.0.2
     {LucaGame::SummerPocketsRB, "SummerPockets ReflectionBlue", 0x685D7A52},  // SummerPocketsRB.exe 1.0.0.0
     {LucaGame::Air, "AIR", 0x6AA91F68},                                       // AIR.exe 1.2.1.4
+    {LucaGame::Air, "AIR", 0x6853A287, true, kAirMoves},                      // AIR.exe 1.2.1.3, also as "RGver v25.06.19"
     {LucaGame::Lunaria, "LUNARiA", 0x66CDAF19},                               // LUNARiA.exe 1.0.0.0
     {LucaGame::Loopers, "LOOPERS", 0x667BC590},                               // LOOPERS.exe 1.1.0.1
     // LITBUS_WIN32.exe 1.2.4.0; its shaders are loose files.
@@ -153,8 +159,8 @@ ExeVersion readExeVersion(ByteSpan data) {
     return version;
 }
 
-ExeImage::ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name)
-    : file_(std::move(file)), name_(std::move(name)) {
+ExeImage::ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name, std::span<const ExeMove> moves)
+    : file_(std::move(file)), name_(std::move(name)), moves_(moves) {
     const uint64_t fileSize = file_->size();
     auto part = [&](uint64_t offset, size_t length) {
         if (offset > fileSize || length > fileSize - offset) fail(name_ + ": its headers run past the end of the file");
@@ -196,6 +202,8 @@ ExeImage::ExeImage(std::shared_ptr<RandomAccessFile> file, std::string name)
         sections_.push_back(std::move(s));
     }
 
+    for (const KnownExe& known : kKnownExes)
+        if (moves_.empty() && known.timestamp == timestamp_) moves_ = known.moves;
     if (directories > kDirectoryResources) {
         const uint8_t* p = &optional[list + 8 * kDirectoryResources];
         const uint32_t size = readLE32(p + 4);
@@ -215,11 +223,26 @@ const ExeSection* ExeImage::sectionOf(uint64_t address, uint64_t length) const {
     return nullptr;
 }
 
+std::optional<uint64_t> ExeImage::own(uint64_t address, uint64_t length) const {
+    if (moves_.empty()) return address;
+    if (address & kHere) return address & ~kHere;
+    const auto after = std::upper_bound(moves_.begin(), moves_.end(), address,
+                                        [](uint64_t a, const ExeMove& m) { return a < m.first; });
+    if (after == moves_.begin()) return std::nullopt;
+    const ExeMove& move = *std::prev(after);
+    if (address >= move.last || length > move.last - address) return std::nullopt;
+    return address + static_cast<uint64_t>(move.shift);
+}
+
 bool ExeImage::contains(uint64_t address, uint64_t length) const {
-    return sectionOf(address, length) != nullptr;
+    const std::optional<uint64_t> at = own(address, length);
+    return at && sectionOf(*at, length) != nullptr;
 }
 
 Bytes ExeImage::read(uint64_t address, size_t length) const {
+    const std::optional<uint64_t> place = own(address, length);
+    if (!place) fail(name_ + ": a place that isn't known in this build of it");
+    address = *place;
     const ExeSection* s = sectionOf(address, length);
     if (!s) fail(name_ + ": no section holds the bytes asked for");
     Bytes out(length);
@@ -236,7 +259,7 @@ uint64_t ExeImage::u64(uint64_t address) const {
 }
 
 uint64_t ExeImage::pointer(uint64_t address) const {
-    return pointerSize_ == 8 ? u64(address) : u32(address);
+    return here(pointerSize_ == 8 ? u64(address) : u32(address));
 }
 
 float ExeImage::f32(uint64_t address) const {
@@ -248,12 +271,15 @@ double ExeImage::f64(uint64_t address) const {
 }
 
 std::string ExeImage::string(uint64_t address) const {
+    // Only its start has to be in the list: a text may be longer in another build.
+    const std::optional<uint64_t> place = own(address, 1);
+    if (!place) fail(name_ + ": a text that isn't known in this build of it");
     std::string out;
-    for (uint64_t at = address;;) {
+    for (uint64_t at = *place;;) {
         const ExeSection* s = sectionOf(at, 1);
         if (!s) fail(name_ + ": a string doesn't end in its section");
         const size_t n = static_cast<size_t>(std::min<uint64_t>(64, s->address + s->size - at));
-        const Bytes part = read(at, n);
+        const Bytes part = read(here(at), n);
         const auto end = std::find(part.begin(), part.end(), uint8_t{0});
         out.append(part.begin(), end);
         if (end != part.end()) return out;
@@ -262,8 +288,10 @@ std::string ExeImage::string(uint64_t address) const {
 }
 
 std::string ExeImage::wideString(uint64_t address) const {
+    const std::optional<uint64_t> place = own(address, 2);
+    if (!place) fail(name_ + ": a text that isn't known in this build of it");
     std::u16string out;
-    for (uint64_t at = address;; at += 2) {
+    for (uint64_t at = here(*place);; at += 2) {
         const char16_t c = static_cast<char16_t>(u16(at));
         if (c == 0) return utf16ToUtf8(out);
         out += c;
@@ -272,6 +300,7 @@ std::string ExeImage::wideString(uint64_t address) const {
 
 void ExeImage::readResources(uint64_t address, uint32_t size) {
     // Three levels: type, id, language. Offsets count from the start of the resource data.
+    address = here(address);
     if (!contains(address, size)) fail(name_ + ": its resources lie outside its sections");
     // The directories come first and the data after them, so the names and entries can be read in small pieces.
     auto label = [&](uint32_t value) {
@@ -308,7 +337,7 @@ void ExeImage::readResources(uint64_t address, uint32_t size) {
                 r.type = type.label;
                 r.id = id.label;
                 r.language = static_cast<uint16_t>(language.number);
-                r.address = base_ + readLE32(leaf.data());
+                r.address = here(base_ + readLE32(leaf.data()));
                 r.size = readLE32(&leaf[4]);
                 resources_.push_back(std::move(r));
             }
@@ -324,17 +353,22 @@ const ExeResource* ExeImage::resource(std::string_view type, std::string_view id
 }
 
 std::shared_ptr<RandomAccessFile> ExeImage::open(const ExeResource& resource) const {
-    const ExeSection* s = sectionOf(resource.address, resource.size);
-    if (!s || resource.address - s->address + resource.size > s->fileSize)
+    const uint64_t address = own(resource.address, resource.size).value_or(0);
+    const ExeSection* s = sectionOf(address, resource.size);
+    if (!s || address - s->address + resource.size > s->fileSize)
         fail(name_ + ": a resource is not in the file");
-    return openPart(file_, s->fileOffset + (resource.address - s->address), resource.size);
+    return openPart(file_, s->fileOffset + (address - s->address), resource.size);
 }
 
 LucaExe identifyExe(const ExeImage& exe) {
     const std::string product = exe.version().text("ProductName");
-    for (const KnownExe& known : kKnownExes)
-        if (product == known.product) return {known.game, exe.timestamp() == known.timestamp};
-    return {};
+    LucaExe found;
+    for (const KnownExe& known : kKnownExes) {
+        if (product != known.product) continue;
+        found = {known.game, exe.timestamp() == known.timestamp};
+        if (found.knownBuild) break;
+    }
+    return found;
 }
 
 bool isLucaExe(const ExeImage& exe) {
