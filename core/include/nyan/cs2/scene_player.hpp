@@ -908,8 +908,16 @@ private:
     Stage shown_;    // what is on screen (copied from pending_ on commit)
     bool dirty_ = false;
 
-    // Transition for the next commit (`rdraw`, `wipe`).
+    // Transitions for the next commit: the screen's (`rdraw`, `rwipe`, ...) and the planes' (`draw`, `wipe`, ...).
     Transition nextTransition_;
+    std::vector<Transition> nextPlaneFades_;
+    // The running transition's old picture, to be drawn again at the next commit (startsRender).
+    std::shared_ptr<const Stage> oldAgain_;
+    std::shared_ptr<const Stage> oldPicture() const;
+    // Whether a render transition's keyword may start one now.
+    bool startsRender();
+    void renderDepths(const std::vector<std::string>& args, size_t at);
+    void planeEffect(Transition t);
     int32_t effectSpeed_ = 0;
     bool effectCut_ = false;
     bool drama_ = false, dramaVoice_ = false;
@@ -1019,6 +1027,7 @@ private:
     bool skipTested_ = false;  // setSkipTested
     // Skipping as the lines run now: not when it comes from the skip test alone and the test no
     // longer counts it (setSkipTested).
+    bool skips() const;  // the skip flag, or skipping that raises it each frame
     bool skipsNow() const { return !skipTested_ || !skipTest || skipTest(); }
     std::vector<CgGroup> cgList_;
     std::string cgRegLetters_;  // adv.xml etc/cgreg/r00...: first letters of names a shown image registers

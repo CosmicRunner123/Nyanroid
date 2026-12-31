@@ -129,24 +129,11 @@ uniform sampler2D uPrev;
 uniform sampler2D uNext;
 uniform sampler2D uMask;
 uniform float uT;
-uniform int uKind;     // 0 cut, 1 fade, 2 wipe, 3 mosaic, 4 fading mosaic
-uniform vec2 uMosaic;  // mosaic: block size in texture coordinates (x, y)
+uniform int uKind;     // 0 cut, 1 fade, 2 wipe
 uniform int uHasMask;
 uniform int uHard;
 out vec4 outColor;
 void main() {
-    if (uKind == 3) {
-        // Old screen pixelating, then the new one resolving (block size from the CPU side).
-        vec2 cell = (floor(vUv / uMosaic) + 0.5) * uMosaic;
-        outColor = uT < 0.5 ? texture(uPrev, cell) : texture(uNext, cell);
-        return;
-    }
-    if (uKind == 4) {
-        // The old screen in blocks, at weight uT, over the new one.
-        vec2 cell = (floor(vUv / uMosaic) + 0.5) * uMosaic;
-        outColor = mix(texture(uNext, vUv), texture(uPrev, cell), uT);
-        return;
-    }
     vec4 a = texture(uPrev, vUv);
     vec4 b = texture(uNext, vUv);
     float k = uT;
@@ -163,6 +150,56 @@ void main() {
         if (uHard == 1) k = m >= 256.0 - floor(256.0 * uT) ? 1.0 : 0.0;
     }
     outColor = mix(a, b, k);
+}
+)";
+
+// `rwmos` / `rfmos` (StageRenderer::mosaic), in whole pixels from the top left as the engine counts them.
+const char* kMosaicFs = R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D uSrc;
+uniform highp sampler2D uNext;
+uniform ivec2 uSrcSize;
+uniform ivec2 uSize;
+uniform int uBlock;    // > 0: square blocks
+uniform float uAlpha;  // the source's weight over uNext
+out vec4 outColor;
+ivec4 at(int x, int y) { return ivec4(texelFetch(uSrc, ivec2(x, uSrcSize.y - 1 - y), 0) * 255.0 + 0.5); }
+int cell(int v, int count) {
+    // 0x504500: half a block, whole blocks, and what is left the last one's.
+    int first = uBlock / 2;
+    return v < first ? 0 : min(1 + (v - first) / uBlock, count - 1);
+}
+void main() {
+    ivec2 p = ivec2(int(gl_FragCoord.x), uSize.y - 1 - int(gl_FragCoord.y));
+    ivec4 c;
+    if (uBlock > 0) {
+        c = at(cell(p.x, uSrcSize.x), cell(p.y, uSrcSize.y));
+    } else if (uSrcSize == uSize) {
+        c = at(p.x, p.y);
+    } else if (uSize.x * 4 < uSrcSize.x || uSize.y * 4 < uSrcSize.y) {
+        // 0x58d700: the mean of the whole pixels one stands for.
+        vec2 ratio = vec2(uSrcSize) / vec2(uSize);
+        ivec2 n = max(ivec2(ratio), ivec2(1));
+        ivec2 from = ivec2(vec2(p) * ratio);
+        c = ivec4(0);
+        for (int y = 0; y < n.y; ++y)
+            for (int x = 0; x < n.x; ++x) c += at(from.x + x, from.y + y);
+        c /= n.x * n.y;
+    } else {
+        // 0x58d8d0: between four pixels in 1/32768ths; past the last column or row 0x58cca0 hands out the first again.
+        ivec2 pos = p * ((uSrcSize << 15) / uSize);
+        ivec2 i = pos >> 15, f = pos & 0x7fff, g = 0x8000 - f;
+        bool right = i.x < uSrcSize.x - 1, below = i.y < uSrcSize.y - 1;
+        ivec4 a = at(i.x, i.y);
+        ivec4 b = right ? at(i.x + 1, i.y) : a;
+        ivec4 d = below ? at(i.x, i.y + 1) : a;
+        ivec4 e = right && below ? at(i.x + 1, i.y + 1) : a;
+        c = (a * ((g.x * g.y) >> 15) + b * ((f.x * g.y) >> 15) + d * ((g.x * f.y) >> 15) + e * ((f.x * f.y) >> 15)) >> 15;
+    }
+    vec3 rgb = vec3(c.rgb) / 255.0;
+    if (uAlpha < 1.0) rgb = mix(texelFetch(uNext, ivec2(gl_FragCoord.xy), 0).rgb, rgb, uAlpha);
+    outColor = vec4(rgb, 1.0);
 }
 )";
 
@@ -325,7 +362,6 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     uMask_ = glGetUniformLocation(transitionProgram_, "uMask");
     uT_ = glGetUniformLocation(transitionProgram_, "uT");
     uKind_ = glGetUniformLocation(transitionProgram_, "uKind");
-    uMosaic_ = glGetUniformLocation(transitionProgram_, "uMosaic");
     uHasMask_ = glGetUniformLocation(transitionProgram_, "uHasMask");
     uHard_ = glGetUniformLocation(transitionProgram_, "uHard");
     wipeProgram_ = link(kTransitionVs, kScreenWipeFs);
@@ -403,6 +439,8 @@ StageRenderer::~StageRenderer() {
     glDeleteProgram(plainProgram_);
     glDeleteRenderbuffers(1, &sceneStencil_);
     glDeleteProgram(transitionProgram_);
+    if (mosaicProgram_) glDeleteProgram(mosaicProgram_);
+    dropMosaic();
     glDeleteProgram(wipeProgram_);
     if (movieTex_) glDeleteTextures(1, &movieTex_);
     for (auto& [n, v] : planeVideos_) {
@@ -2050,11 +2088,15 @@ void StageRenderer::startScene() {
     begin(opt_.virtualWidth, opt_.virtualHeight);
 }
 
-void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at) {
+void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at, float from, float to, bool over) {
     list_.ops.clear();
     list_.vertices.clear();
-    recording_ = savings_;
-    if (recording_) targetW_ = static_cast<float>(opt_.virtualWidth), targetH_ = static_cast<float>(opt_.virtualHeight);
+    recording_ = savings_ && !over;
+    if (over) {
+        bindScene();
+        glViewport(0, 0, opt_.virtualWidth, opt_.virtualHeight);
+        begin(opt_.virtualWidth, opt_.virtualHeight);
+    } else if (recording_) targetW_ = static_cast<float>(opt_.virtualWidth), targetH_ = static_cast<float>(opt_.virtualHeight);
     else startScene();
     // Each plane is its own surface, composited in plane order; inside a plane the layers go
     // bg, cg, eg, fg (a plane-0 white flash stays under the backdrop on plane 1).
@@ -2065,9 +2107,12 @@ void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at) {
     }
     // A plane cross-fading on its own (`draw ... <plane>`) is drawn from its before and after,
     // in its place even when the after has nothing on it.
-    const auto& tr = stage.transition;
-    bool planeFade = tr.plane >= 0 && tr.from && tr.active(at.frame);
-    if (planeFade) byPlane[tr.plane];
+    std::map<int32_t, const cs2::Transition*> fades;
+    for (const auto& f : stage.planeFades) {
+        if (!f.from || !f.active(at.frame)) continue;
+        fades[f.plane] = &f;
+        byPlane[f.plane];
+    }
     // Draw order is the engine's depth (base z), back to front: images by their slot's default or
     // `pri`, planes by 5000 + 1000 * plane or `pri`.
     auto imageDepth = [this](const PlaneItem& it) {
@@ -2114,6 +2159,8 @@ void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at) {
     }
     std::stable_sort(order.begin(), order.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
     for (const auto& [d, n] : order) {
+        // (The FE screens under the story count as the lowest whatever their depth.)
+        if (n <= kUnderKey ? over : d < from || d >= to) continue;
         if (n <= kUnderKey) {
             const auto run = static_cast<size_t>(kUnderKey - n);
             drawUnder(underRuns[run], underRuns[run + 1]);
@@ -2128,13 +2175,17 @@ void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at) {
             drawImage(stage.layer(cs2::Layer::Mpl).at(k), at, PlaneXform{}, 1.0f, 0, 0, 0, 0);
             continue;
         }
-        if (planeFade && n == tr.plane) drawPlaneFade(stage, n, byPlane[n], at);
+        if (auto f = fades.find(n); f != fades.end()) drawPlaneFade(stage, *f->second, byPlane[n], at);
         else drawPlane(stage, n, byPlane[n], at);
     }
     for (auto it = planeVideos_.begin(); it != planeVideos_.end();) {
-        auto pit = stage.planes.find(it->first);
-        bool keep = (pit != stage.planes.end() && !pit->second.video.empty()) ||
-                    (tr.from && tr.from->planes.count(it->first) && !tr.from->planes.at(it->first).video.empty());
+        auto shows = [&](const cs2::Stage* s) {
+            if (!s) return false;
+            auto p = s->planes.find(it->first);
+            return p != s->planes.end() && !p->second.video.empty();
+        };
+        bool keep = shows(&stage) || shows(stage.transition.from.get()) ||
+                    std::any_of(stage.planeFades.begin(), stage.planeFades.end(), [&](const auto& f) { return shows(f.from.get()); });
         if (keep) {
             ++it;
             continue;
@@ -2143,7 +2194,7 @@ void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at) {
         it = planeVideos_.erase(it);
     }
     flush();
-    if (!savings_) return;
+    if (!savings_ || over) return;
     if (recording_) {
         if (kept_.tex && kept_.writes == textureWrites_ && kept_.same(list_) &&
             (kept_.tex == scene_.tex || (kept_.tex == display_.tex && !mixes(stage.transition, at.frame)))) {
@@ -2175,14 +2226,15 @@ void StageRenderer::drawUnder(size_t from, size_t to) {
     viewX_ = x, viewY_ = y, viewScale_ = scale;
 }
 
-void StageRenderer::drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at) {
+void StageRenderer::drawPlaneFade(const cs2::Stage& stage, const cs2::Transition& tr, const std::vector<PlaneItem>& items,
+                                  cs2::Moment at) {
     // Task_Eff2D_Fade: the plane's surface goes from its old pixels to its new ones, each pixel
     // old * (1 - t) + new * t, and the plane shows that. Both are drawn into surfaces of their own
     // (premultiplied, as drawing over clear black leaves them), mixed, then composited. The 2D
     // wipes on a plane (Task_Eff2D_Wipe / Wipe2) mix them per pixel through the mask, as the
     // screen's wipes do (kTransitionFs), the mask over the whole screen (the planes the games
     // wipe are screen-sized).
-    const auto& tr = stage.transition;
+    const int32_t n = tr.plane;
     const cs2::Stage& old = *tr.from;
     auto oldItems = planeItems(old);
     // (One of a single frame is a jump.)
@@ -2783,23 +2835,38 @@ void StageRenderer::bindPlain(Target& t) {
 
 void StageRenderer::commit(const cs2::Transition& tr) {
     if (tr.id == lastTransitionId_) return;
+    lastTransitionId_ = tr.id;
+    // A render transition going on over a new commit keeps its old picture.
+    const uint64_t pictured = tr.pictured ? tr.pictured : tr.id;
+    if (tr.kind != cs2::Transition::Kind::Cut && pictured != tr.id && pictured == pictured_) return;
+    pictured_ = pictured;
+    if (tr.redrawn && tr.from) {
+        // Its old picture is drawn from the stage as it was, only the depths it works on.
+        const bool had = displayed_;
+        kept_.tex = 0;
+        drawScene(*tr.from, cs2::Moment{tr.fromFrame}, tr.depthFrom, tr.depthTo);
+        kept_.tex = 0;
+        std::swap(prev_, scene_);
+        havePrev_ = had || havePrev_;
+        return;
+    }
     // A new commit: what was on screen (the last frame: settle) becomes the transition's starting image.
     std::swap(prev_, display_);
     // Any screen shown before counts, whatever its id: loading a save restarts the stage's
     // commit count at 0, and the next transition (a quick load's first `rdraw`) still fades
     // out of what is on screen.
     havePrev_ = displayed_;
-    lastTransitionId_ = tr.id;
 }
 
 bool StageRenderer::mixes(const cs2::Transition& tr, uint64_t frame) const {
-    // A `draw` on one plane fades that plane in drawScene; the screen itself cuts.
-    return havePrev_ && tr.plane < 0 && tr.kind != cs2::Transition::Kind::Cut && tr.frames > 0 && frame < tr.start + tr.frames;
+    return havePrev_ && tr.kind != cs2::Transition::Kind::Cut && tr.frames > 0 && frame < tr.start + tr.frames;
 }
 
 void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     const auto& tr = stage.transition;
     const bool mixing = mixes(tr, at.frame);
+    const bool mosaics = mixing && (tr.kind == cs2::Transition::Kind::Mosaic || tr.kind == cs2::Transition::Kind::FadeMosaic);
+    if (!mosaics && !mosaicPictures_.empty()) dropMosaic();
     if (savings_ && !mixing) {
         // The scene as it is: nothing to copy. A frame's becomes display_ by changing places with it (or
         // is there already: drawScene); a picture between two frames is shown from where it was drawn.
@@ -2817,8 +2884,13 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     if (mixing) {
         // (One of a single frame is a jump.)
         t = (static_cast<float>(at.frame - tr.start) + (tr.frames > 1 ? at.part : 0.0f)) / static_cast<float>(tr.frames);
-        kind = tr.kind == cs2::Transition::Kind::Fade ? 1 : tr.kind == cs2::Transition::Kind::Mosaic ? 3
-             : tr.kind == cs2::Transition::Kind::FadeMosaic ? 4 : 2;
+        kind = tr.kind == cs2::Transition::Kind::Fade ? 1 : 2;
+    }
+    if (mosaics) {
+        bindPlain(mix);
+        mosaic(tr, static_cast<uint32_t>(at.frame - tr.start), mix);
+        if (at.part <= 0) displayed_ = true;
+        return;
     }
     // The page turn draws the new screen whole, then the old one on the turning page; the break
     // the new screen whole, then the old one's pieces.
@@ -2847,26 +2919,6 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     glUniform1i(uMask_, 2);
     glUniform1f(uT_, pageFlip || breaking || cellFlip ? 1.0f : t);
     glUniform1i(uKind_, kind);
-    if (kind == 4) {
-        // kcTaskRenderFMosaic (cs2.exe 0x504a30): one level for each frame i where the block size
-        // (int)(i / frames * (size - 1) + 1) changes, its alpha 255 - (int)(i / frames * 255) (the
-        // first level: blocks of 1, 255); each frame shows the last level begun (0x505410).
-        const int32_t n = static_cast<int32_t>(tr.frames), i = static_cast<int32_t>(at.frame - tr.start);
-        auto block = [&](int32_t j) {
-            return static_cast<int32_t>(static_cast<float>(j) / static_cast<float>(n) * (static_cast<float>(tr.mosaic) - 1.0f) + 1.0f);
-        };
-        int32_t from = i;
-        while (from > 0 && block(from - 1) == block(i)) --from;
-        const int32_t alpha = from == 0 ? 255 : 255 - static_cast<int32_t>(static_cast<float>(from) / static_cast<float>(n) * 255.0f);
-        glUniform1f(uT_, static_cast<float>(alpha) / 255.0f);
-        const float b = static_cast<float>(block(i));
-        glUniform2f(uMosaic_, b / opt_.virtualWidth, b / opt_.virtualHeight);
-    } else {
-        // Block size: 1 -> max over the first half, max -> 1 over the second, whole pixels.
-        float half = t < 0.5f ? t / 0.5f : (1.0f - t) / 0.5f;
-        float block = std::floor(1.0f + half * static_cast<float>(std::max(1, tr.mosaic) - 1) + 0.5f);
-        glUniform2f(uMosaic_, block / opt_.virtualWidth, block / opt_.virtualHeight);
-    }
     glUniform1i(uHasMask_, mask ? 1 : 0);
     glUniform1i(uHard_, tr.hard ? 1 : 0);
     glBindVertexArray(emptyVao_);
@@ -2876,6 +2928,70 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     if (cellFlip) drawCellFlip(tr, t);
     if (breaking) drawBreak(tr, at.frame - tr.start, tr.frames > 1 ? at.part : 0.0f);
     if (at.part <= 0) displayed_ = true;
+}
+
+void StageRenderer::dropMosaic() {
+    for (Target& t : mosaicPictures_) {
+        if (t.fbo) glDeleteFramebuffers(1, &t.fbo), glDeleteTextures(1, &t.tex);
+    }
+    mosaicPictures_.clear();
+    mosaicLevels_.clear();
+}
+
+void StageRenderer::mosaic(const cs2::Transition& tr, uint32_t elapsed, const Target& mix) {
+    // Both keep their pictures from the start (cs2::mosaicLevels), the new screen's too for `rwmos`, whatever
+    // the stage does meanwhile; `rfmos` fades over the live one.
+    const int W = opt_.virtualWidth, H = opt_.virtualHeight;
+    if (!mosaicProgram_) mosaicProgram_ = link(kTransitionVs, kMosaicFs);
+    glDisable(GL_BLEND);
+    glUseProgram(mosaicProgram_);
+    auto uniform = [&](const char* name) { return glGetUniformLocation(mosaicProgram_, name); };
+    glUniform1i(uniform("uSrc"), 0);
+    glUniform1i(uniform("uNext"), 1);
+    glBindVertexArray(emptyVao_);
+    auto draw = [&](GLuint src, int sw, int sh, GLuint fbo, int w, int h, int block, float alpha) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, w, h);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, scene_.tex);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, src);
+        glUniform2i(uniform("uSrcSize"), sw, sh);
+        glUniform2i(uniform("uSize"), w, h);
+        glUniform1i(uniform("uBlock"), block);
+        glUniform1f(uniform("uAlpha"), alpha);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    };
+    if (mosaicLevels_.empty() || mosaicStart_ != tr.start) {
+        dropMosaic();
+        mosaicStart_ = tr.start;
+        mosaicLevels_ = cs2::mosaicLevels(tr, W, H);
+        mosaicPictures_.resize(mosaicLevels_.size());
+        auto make = [&](size_t k, GLuint src, int sw, int sh) {
+            const auto& l = mosaicLevels_[k];
+            sizeTarget(mosaicPictures_[k], l.w, l.h);
+            draw(src, sw, sh, mosaicPictures_[k].fbo, l.w, l.h, 0, 1.0f);
+        };
+        // Each from the one a step finer: the old screen's come in that order, the new one's from the end.
+        const size_t n = mosaicLevels_.size();
+        for (size_t k = 0; k < n && mosaicLevels_[k].picture == 0; ++k) {
+            if (k == 0) make(k, prev_.tex, W, H);
+            else make(k, mosaicPictures_[k - 1].tex, mosaicLevels_[k - 1].w, mosaicLevels_[k - 1].h);
+        }
+        for (size_t k = n; k-- > 0 && mosaicLevels_[k].picture == 1;) {
+            if (k + 1 == n) make(k, scene_.tex, W, H);
+            else make(k, mosaicPictures_[k + 1].tex, mosaicLevels_[k + 1].w, mosaicLevels_[k + 1].h);
+        }
+    }
+    const int32_t k = cs2::mosaicLevelAt(mosaicLevels_, elapsed);
+    if (k < 0) {
+        draw(scene_.tex, W, H, mix.fbo, W, H, 0, 1.0f);
+    } else {
+        const auto& l = mosaicLevels_[static_cast<size_t>(k)];
+        draw(mosaicPictures_[static_cast<size_t>(k)].tex, l.w, l.h, mix.fbo, W, H, tr.mosaicSoft || l.block == 1 ? 0 : l.block,
+             static_cast<float>(l.alpha) / 255.0f);
+    }
+    glBindVertexArray(0);
 }
 
 void StageRenderer::drawBreak(const cs2::Transition& tr, uint64_t elapsed, float part) {
@@ -2898,7 +3014,7 @@ void StageRenderer::drawBreak(const cs2::Transition& tr, uint64_t elapsed, float
         return std::array<float, 3>{v[0] * m[0] + v[1] * m[3] + v[2] * m[6], v[0] * m[1] + v[1] * m[4] + v[2] * m[7],
                                     v[0] * m[2] + v[1] * m[5] + v[2] * m[8]};
     };
-    if (tr.id != breakId_ || elapsed < breakElapsed_) {
+    if (tr.start != breakStart_ || elapsed < breakElapsed_) {
         // Message 0x209 -> 0x5fda00: the screen in cells, w x h pixels from the top left (the last
         // ones run past the edge), each two triangles (corners 0 1 2 and 1 2 3 of x0 y0, x1 y0,
         // x0 y1, x1 y1). Each piece: its centre (the corners' mean); a speed, random 0-1 times
@@ -2909,7 +3025,7 @@ void StageRenderer::drawBreak(const cs2::Transition& tr, uint64_t elapsed, float
         // (0x5c1fa0, the output / 2^32), shared with everything else it draws randoms for, so the
         // pieces cannot match a PC run: here a generator of its own, seeded as the engine's first
         // (4357). Fitted: not compared with PC.
-        breakId_ = tr.id;
+        breakStart_ = tr.start;
         breakElapsed_ = 0;
         breakPieces_.clear();
         cs2::MersenneTwister rng(4357);
@@ -4980,8 +5096,18 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     }
     commit(stage.transition);
     poseAhead(stage, at);
-    drawScene(stage, at);
+    // The layers a render transition leaves out go over it whole, once the screens are mixed (Transition::depthTo).
+    const float to = mixes(stage.transition, frame) ? stage.transition.depthTo : std::numeric_limits<float>::infinity();
+    const bool above = to < std::numeric_limits<float>::infinity() && (facesShown_ || cs2::drawsOutside(stage, -1e9f, to, mplFaceFrom_));
+    drawScene(stage, at, -std::numeric_limits<float>::infinity(), above ? to : std::numeric_limits<float>::infinity());
     composite(stage, at);
+    if (above) {
+        Target& mix = at.part > 0 ? between_ : display_;
+        std::swap(scene_, mix);
+        drawScene(stage, at, to, std::numeric_limits<float>::infinity(), true);
+        std::swap(scene_, mix);
+        bindPlain(mix);
+    }
     if (settling_ && overlay.empty()) return;  // nothing else is kept
     if (facesOver_) drawWindowFaces(stage, frame);
 

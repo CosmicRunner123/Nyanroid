@@ -648,11 +648,16 @@ struct TextReveal {
 // How newly committed stage contents replace what was on screen.
 struct Stage;
 
+// A render transition's task runs by itself: it goes on whatever the story does meanwhile (its end is only the
+// task's, Cyanotype 0x0b79e1 with the skip flag up apart), the new stage changing under it.
 struct Transition {
     enum class Kind : uint8_t { Cut, Fade, Wipe, Mosaic, PageFlip, Break, FadeMosaic, CellFlip };
     Kind kind = Kind::Cut;
     uint32_t frames = 0;
     int32_t mosaic = 1;  // Kind::Mosaic / FadeMosaic: largest block size in pixels (`rwmos` / `rfmos <frames> <size> ...`)
+    // `rwmos` / `rfmos ... <mode>`, not 0: each level is the shrunk picture stretched over the screen, blended between
+    // its pixels, instead of square blocks (StageRenderer::mosaic).
+    bool mosaicSoft = false;
     std::string mask;  // wipe mask image (Kind::Wipe)
     // `wipe2` (Task_Eff2D_Wipe2): a hard edge, a pixel switching when its mask value reaches
     // 256 - 256 t, instead of the soft half-length fade of `wipe` / `rwipe`.
@@ -676,13 +681,24 @@ struct Transition {
     float breakSpeed = 30.0f, breakSpin = 6.0f;
     uint64_t start = 0;
     uint64_t id = 0;  // increments on every commit; renderers snapshot on change
-    // `draw ... <plane>` (Task_Eff2D_Fade): only that plane's images cross-fade, from how they were
-    // in `from` (the stage before the commit); the rest of the screen changes at once. -1: the
-    // whole screen (rdraw, wipes).
+    // The commit the old picture is from: the one the transition began at, or a later one that took it again. (Before
+    // each run of lines sscript looks ahead for a transition keyword and has the old picture drawn anew, the running
+    // transition left out: Cyanotype 0x01330f -> 0x0875cd -> native 568, cs2.exe 0x5854a0 with the render callbacks'
+    // flag +0x20; Fruit 0x062fc4, Nekopara 0x084356, Amakano 2 0x086b37, Ikinari 0x0612fe.) `redrawn`: it is `from`'s
+    // picture at frame `fromFrame`, not what was on screen.
+    uint64_t pictured = 0;
+    bool redrawn = false;
+    uint64_t fromFrame = 0;
+    // `rdraw` / `rwipe` ... `[from] [to]`: the depths it works on. The callbacks (Cyanotype 0x501a30 / 0x502440, Nekopara
+    // 0x5f8f40, Fruit 0x4c7f30) draw the new layers below `to`, the old picture, which holds the old ones in [from, to)
+    // (native 568 gets the same two), then the new layers from `to` up, whole.
+    float depthFrom = 0, depthTo = 45000;
+    // Stage::planeFades only: the plane whose images change, from how they were in `from` (the stage before the
+    // commit). -1: the whole screen.
     int32_t plane = -1;
     // One of sscript's render transitions (`rdraw`, `rwipe` / `rwipe2`, `rwmos`, `rfmos`, `wbreak`,
-    // `rpflip`, `rcflip`: its effect kinds 2-8), which the click's skip flag ends; the 2D ones
-    // (`draw`, `wipe`, `wipe2`, `wipe3`) run on.
+    // `rpflip`, `rcflip`: its effect kinds 2-8), which the skip flag ends; the 2D ones (`draw`, `wipe`, `wipe2`,
+    // `wipe3`: Stage::planeFades) run on.
     bool render = false;
     std::shared_ptr<const Stage> from;
 
@@ -700,6 +716,10 @@ struct Stage {
     // the window style's choice screen.
     std::string choiceScript;
     Transition transition;
+    // `draw` / `wipe` / `wipe2` / `wipe3` running: each belongs to its plane (Task_Eff2D_Fade / Wipe / Wipe2 on the
+    // plane's record, Cyanotype 0x071780, 0x072069; stepped by 0x09ca3e), several planes' run side by side and beside
+    // the screen's transition, whatever the story does meanwhile. Not saved.
+    std::vector<Transition> planeFades;
     // The tone of each image slot as sscript keeps it in the slot's record (+276 / +280 / +284,
     // Nekopara): set by `tone` and the tone table, kept when the slot or its layer is cleared
     // (the clear 0x00ef1d leaves it), taken by each image loaded into the slot. Only slots whose
@@ -722,6 +742,26 @@ struct Stage {
         return s;
     }
 };
+
+// Whether something the stage draws may lie outside the depths [from, to) (Transition::depthFrom): a plane that is set or
+// has a picture, an E-mote bank before the window's faces, a particle layer. In doubt yes.
+bool drawsOutside(const Stage& stage, float from, float to, int32_t mplFaceFrom);
+
+// The pictures `rwmos` and `rfmos` run through (kcTaskRenderWMosaic 0x5032f0, kcTaskRenderFMosaic 0x505200 in
+// Cyanotype's cs2.exe): the screen itself, then for each frame i (of the first half, `rwmos`; of all, `rfmos`) where the
+// block size (int)(i / n x (size - 1) + 1) changes, the one before shrunk to (w - 1 + block) / block + 1 pixels a side. `rwmos`
+// then goes back through the new screen's.
+struct MosaicLevel {
+    int32_t block = 1;
+    uint32_t time = 0;    // the frame it comes at
+    int32_t picture = 0;  // 0 the old screen, 1 the new one
+    int32_t alpha = 255;  // `rfmos`: its opacity over the new screen
+    int32_t w = 0, h = 0;
+};
+std::vector<MosaicLevel> mosaicLevels(const Transition& tr, int32_t width, int32_t height);
+// The one shown at frame t (0x504500 / 0x504320, 0x505dc0 / 0x505be0): the one before the first that is still to come, so
+// never the last; -1 (`rfmos` once the last one's time is there): the new screen alone.
+int32_t mosaicLevelAt(const std::vector<MosaicLevel>& levels, uint32_t t);
 
 // Whether anything smooth motion shows between frames changes on the way from this frame to the next:
 // a picture, plane, camera or E-mote bank on a motion, a fade, a transition, afterimages catching up, a

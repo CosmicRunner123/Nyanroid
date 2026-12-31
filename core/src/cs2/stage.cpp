@@ -629,9 +629,67 @@ bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
 }
 }  // namespace
 
+bool drawsOutside(const Stage& stage, float from, float to, int32_t mplFaceFrom) {
+    auto out = [&](float depth) { return depth < from || depth >= to; };
+    auto plane = [&](int32_t n) {
+        auto p = stage.planes.find(n);
+        if (p != stage.planes.end() && !p->second.visible && p->second.motions.empty()) return false;
+        return out(p != stage.planes.end() && !std::isnan(p->second.depth) ? p->second.depth : defaultPlaneDepth(n));
+    };
+    for (const auto& [n, p] : stage.planes) {
+        if (n != kCameraPlane && plane(n)) return true;
+    }
+    for (size_t l = 0; l < stage.layers.size(); ++l) {
+        const bool bank = l == static_cast<size_t>(Layer::Mpl);
+        for (const auto& [i, img] : stage.layers[l]) {
+            if (!bank ? plane(img.plane) : i < mplFaceFrom && out(std::isnan(img.depth) ? defaultDepth(Layer::Mpl, i, mplFaceFrom) : img.depth))
+                return true;
+        }
+    }
+    return std::any_of(stage.particles.begin(), stage.particles.end(), [&](const auto& p) { return p.second.effect && out(p.second.depth); });
+}
+
+std::vector<MosaicLevel> mosaicLevels(const Transition& tr, int32_t width, int32_t height) {
+    const bool there = tr.kind == Transition::Kind::FadeMosaic;
+    const uint32_t n = there ? tr.frames : tr.frames / 2;
+    std::vector<MosaicLevel> out{{1, 0, 0, 255, width, height}};
+    for (uint32_t i = 1; i < n; ++i) {
+        const float at = static_cast<float>(i) / static_cast<float>(n);
+        const auto block = static_cast<int32_t>(at * (static_cast<float>(tr.mosaic) - 1.0f) + 1.0f);
+        if (block == out.back().block) continue;
+        out.push_back({block, i, 0, there ? 255 - static_cast<int32_t>(at * 255.0f) : 255, (width - 1 + block) / block + 1,
+                       (height - 1 + block) / block + 1});
+    }
+    if (there) return out;
+    // The way back, last first: each takes the mirrored one's time after the first half. The two change places in
+    // pairs, so the middle one of an odd count keeps the time it had, and comes as soon as the one before it would.
+    const size_t count = out.size();
+    std::vector<MosaicLevel> back = out;
+    for (size_t k = 0; k < count / 2; ++k) {
+        back[k].time = out[count - 1 - k].time + n;
+        back[count - 1 - k].time = out[k].time + n;
+    }
+    for (size_t k = count; k-- > 0;) {
+        back[k].picture = 1;
+        out.push_back(back[k]);
+    }
+    return out;
+}
+
+int32_t mosaicLevelAt(const std::vector<MosaicLevel>& levels, uint32_t t) {
+    for (size_t k = 0; k < levels.size(); ++k) {
+        if (t < levels[k].time) return static_cast<int32_t>(k == 0 ? 0 : k - 1);
+    }
+    // Past the last: `rwmos` keeps showing what it showed, `rfmos` nothing of the old screen.
+    if (levels.empty() || levels.back().picture == 0) return -1;
+    return static_cast<int32_t>(levels.size()) - 2;
+}
+
 bool moves(const Stage& stage, uint64_t frame) {
     const Transition& tr = stage.transition;
-    if (tr.active(frame) && tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic) return true;
+    if (tr.active(frame) && tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic && tr.kind != Transition::Kind::Mosaic) return true;
+    if (std::any_of(stage.planeFades.begin(), stage.planeFades.end(), [&](const Transition& f) { return f.active(frame) && f.frames > 1; }))
+        return true;
     auto any = [&](const auto& object, uint64_t at, bool turns) {
         return object.x.moves(at) || object.y.moves(at) || object.alpha.moves(at) ||
                std::any_of(object.motions.begin(), object.motions.end(), [&](const Motion& m) { return motionMoves(m, at, turns); });

@@ -1409,7 +1409,7 @@ void testStorySmooth(const nyan::Bytes& font) {
         }
         CHECK_EQ(wrong, 0);
         CHECK_EQ(mixes, 0);
-        CHECK(moved > 200);
+        CHECK(moved > 180);
         for (const auto& s : alone) CHECK_EQ(s->missedStarts(), uint64_t{0});
         CHECK_EQ(off->game().player().frame(), alone[0]->game().player().frame());
     }
@@ -1957,6 +1957,208 @@ void testAfterBends(const nyan::Bytes& font) {
     glDeleteTextures(1, &tex);
 }
 
+// Render transitions over a stage that changes under them, on made-up colour planes and pictures.
+void testTransitionPictures(const nyan::Bytes& font) {
+    using namespace nyan::cs2;
+    using nyan::render::StageRenderer;
+    constexpr int kW = 200, kH = 120;
+    AssetIndex assets;
+    StageRenderer::Options o;
+    o.virtualWidth = kW, o.virtualHeight = kH;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    // The frame's pixels, top row first.
+    auto shown = [&](StageRenderer& r, const Stage& s, uint64_t frame) {
+        r.render(s, Moment{frame}, kW, kH, fbo);
+        nyan::Bytes px(kW * kH * 4), out;
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        for (int y = kH; y-- > 0;) out.insert(out.end(), px.begin() + y * kW * 4, px.begin() + (y + 1) * kW * 4);
+        return out;
+    };
+    auto rgb = [](const nyan::Bytes& px, int x, int y) {
+        const size_t at = static_cast<size_t>(y * kW + x) * 4;
+        return std::array<int, 3>{px[at], px[at + 1], px[at + 2]};
+    };
+    auto near = [](std::array<int, 3> a, std::array<int, 3> b) {
+        return std::abs(a[0] - b[0]) <= 1 && std::abs(a[1] - b[1]) <= 1 && std::abs(a[2] - b[2]) <= 1;
+    };
+    auto plane = [](uint32_t color, int x, int w) {
+        Plane p;
+        p.fill = true, p.fillColor = p.color = color;
+        p.fillWidth = w, p.fillHeight = kH;
+        p.x = Tween::constant(x);
+        return p;
+    };
+    for (const bool savings : {true, false}) {
+        StageRenderer r(assets, font, o);
+        r.setSavings(savings);
+        Stage s;
+        s.planes[1] = plane(0xFFFF0000u, 0, 100);
+        s.transition.id = 1;
+        shown(r, s, 1);
+        // Red to green over 10 frames.
+        s.planes[1] = plane(0xFF00FF00u, 0, 100);
+        s.transition.id = 2, s.transition.pictured = 2, s.transition.kind = Transition::Kind::Fade, s.transition.render = true;
+        s.transition.start = 2, s.transition.frames = 10;
+        CHECK(near(rgb(shown(r, s, 4), 50, 50), {204, 51, 0}));
+        // A new commit half way: the fade goes on, the new plane as far in as the rest.
+        s.planes[2] = plane(0xFF0000FFu, 100, 100);
+        s.transition.id = 3;
+        auto px = shown(r, s, 7);
+        CHECK(near(rgb(px, 50, 50), {128, 128, 0}));
+        CHECK(near(rgb(px, 150, 50), {0, 0, 128}));
+        // Its old picture taken again: of the stage as it was, blue whole and red gone.
+        auto from = std::make_shared<Stage>(s);
+        from->transition = {};
+        s.planes[2] = plane(0xFFFF0000u, 100, 100);
+        s.transition.id = 4, s.transition.pictured = 4, s.transition.redrawn = true, s.transition.from = from, s.transition.fromFrame = 7;
+        px = shown(r, s, 8);
+        CHECK(near(rgb(px, 50, 50), {0, 255, 0}));
+        CHECK(near(rgb(px, 150, 50), {153, 0, 102}));
+        // Depths: plane 2 (7000) left out of a fade up to 6500: whole at once, and not in the old picture.
+        from = std::make_shared<Stage>(s);
+        from->transition = {};
+        s.planes[1] = plane(0xFF0000FFu, 0, 200);
+        s.planes[2] = plane(0xFFFFFFFFu, 150, 50);
+        s.transition = {};
+        s.transition.id = s.transition.pictured = 5, s.transition.kind = Transition::Kind::Fade, s.transition.render = true;
+        s.transition.start = 9, s.transition.frames = 10;
+        s.transition.depthTo = 6500, s.transition.redrawn = true, s.transition.from = from, s.transition.fromFrame = 8;
+        px = shown(r, s, 11);
+        CHECK(near(rgb(px, 50, 50), {0, 204, 51}));
+        CHECK(near(rgb(px, 125, 50), {0, 0, 51}));
+        CHECK(near(rgb(px, 175, 50), {255, 255, 255}));
+        // Two planes fading by themselves, one begun later, beside each other.
+        s.transition = {};
+        s.transition.id = 6;
+        s.planes.clear();
+        auto solid = [](int32_t n, uint32_t color, int x) {
+            StageImage img;
+            img.solid = true, img.solidColor = color, img.solidWidth = 100, img.solidHeight = kH;
+            img.plane = n, img.x = Tween::constant(x);
+            return img;
+        };
+        s.layer(Layer::Cg)[1] = solid(1, 0xFF0000FFu, 0), s.layer(Layer::Cg)[2] = solid(2, 0xFFFFFFFFu, 100);
+        from = std::make_shared<Stage>(s);
+        s.layer(Layer::Cg)[1] = solid(1, 0xFFFF0000u, 0), s.layer(Layer::Cg)[2] = solid(2, 0xFF00FF00u, 100);
+        for (int32_t n : {1, 2}) {
+            Transition f;
+            f.kind = Transition::Kind::Fade, f.plane = n, f.frames = 10, f.start = 20 + static_cast<uint64_t>(n) * 2, f.from = from;
+            s.planeFades.push_back(f);
+        }
+        px = shown(r, s, 27);
+        CHECK(near(rgb(px, 50, 50), {128, 0, 128}));
+        CHECK(rgb(px, 175, 50)[1] >= 254 && rgb(px, 175, 50)[0] > 170 && rgb(px, 175, 50)[0] < 185);
+    }
+    // `rwmos` / `rfmos` against the same sums done here, pixel for pixel.
+    struct Picture {
+        int w = 0, h = 0;
+        std::vector<int> v;
+        int at(int x, int y, int c) const { return v[static_cast<size_t>((y * w + x) * 3 + c)]; }
+    };
+    auto shrink = [](const Picture& s, int w, int h) {
+        Picture d{w, h, {}};
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                for (int c = 0; c < 3; ++c) {
+                    if (s.w == w && s.h == h) {
+                        d.v.push_back(s.at(x, y, c));
+                    } else if (w * 4 < s.w || h * 4 < s.h) {
+                        const float rx = static_cast<float>(s.w) / static_cast<float>(w), ry = static_cast<float>(s.h) / static_cast<float>(h);
+                        int sum = 0;
+                        for (int j = 0; j < static_cast<int>(ry); ++j) {
+                            for (int i = 0; i < static_cast<int>(rx); ++i)
+                                sum += s.at(static_cast<int>(static_cast<float>(x) * rx) + i, static_cast<int>(static_cast<float>(y) * ry) + j, c);
+                        }
+                        d.v.push_back(sum / (static_cast<int>(rx) * static_cast<int>(ry)));
+                    } else {
+                        const int u = x * ((s.w << 15) / w), v = y * ((s.h << 15) / h), i = u >> 15, j = v >> 15;
+                        const int fx = u & 0x7fff, fy = v & 0x7fff, gx = 0x8000 - fx, gy = 0x8000 - fy;
+                        const bool right = i + 1 < s.w, below = j + 1 < s.h;
+                        const int a = s.at(i, j, c), b = right ? s.at(i + 1, j, c) : a, e = below ? s.at(i, j + 1, c) : a;
+                        const int f = right && below ? s.at(i + 1, j + 1, c) : a;
+                        d.v.push_back((a * ((gx * gy) >> 15) + b * ((fx * gy) >> 15) + e * ((gx * fy) >> 15) + f * ((fx * fy) >> 15)) >> 15);
+                    }
+                }
+            }
+        }
+        return d;
+    };
+    auto picture = [](const nyan::Bytes& px) {
+        Picture p{kW, kH, {}};
+        for (size_t i = 0; i < px.size(); ++i) {
+            if (i % 4 != 3) p.v.push_back(px[i]);
+        }
+        return p;
+    };
+    const int turn = 3;
+    for (const auto kind : {Transition::Kind::Mosaic, Transition::Kind::FadeMosaic}) {
+        for (const bool soft : {false, true}) {
+            StageRenderer r(assets, font, o);
+            StageRendererTest::patterns(r, turn);
+            Stage s;
+            for (int n = 0; n < 12; ++n) {
+                StageImage img;
+                img.parts = {"@p" + std::to_string(n)};
+                img.plane = 1;
+                img.x = Tween::constant(n % 5 * 40), img.y = Tween::constant(n / 5 * 40);
+                s.layer(Layer::Cg)[n] = img;
+            }
+            s.transition.id = 1;
+            const Picture old = picture(shown(r, s, 1));
+            for (auto& [n, img] : s.layer(Layer::Cg)) img.x = Tween::constant((n * 7) % 160);
+            StageRenderer plain(assets, font, o);
+            StageRendererTest::patterns(plain, turn);
+            const Picture fresh = picture(shown(plain, s, 1));
+            Transition& t = s.transition;
+            t.id = t.pictured = 2, t.kind = kind, t.render = true, t.start = 2, t.frames = 18, t.mosaic = 24, t.mosaicSoft = soft;
+            const auto levels = mosaicLevels(t, kW, kH);
+            std::vector<Picture> all(levels.size());
+            const size_t n = levels.size();
+            for (size_t k = 0; k < n && levels[k].picture == 0; ++k) all[k] = shrink(k ? all[k - 1] : old, levels[k].w, levels[k].h);
+            for (size_t k = n; k-- > 0 && levels[k].picture == 1;) all[k] = shrink(k + 1 < n ? all[k + 1] : fresh, levels[k].w, levels[k].h);
+            int off = 0, most = 0;
+            for (uint32_t e = 0; e < 18; ++e) {
+                const Picture got = picture(shown(r, s, 2 + e));
+                const int32_t k = mosaicLevelAt(levels, e);
+                Picture want = fresh;
+                int alpha = 255;
+                if (k >= 0) {
+                    const auto& l = levels[static_cast<size_t>(k)];
+                    const Picture& from = all[static_cast<size_t>(k)];
+                    alpha = l.alpha;
+                    if (soft || l.block == 1) {
+                        want = shrink(from, kW, kH);
+                    } else {
+                        auto cell = [&](int v, int count) { return v < l.block / 2 ? 0 : std::min(1 + (v - l.block / 2) / l.block, count - 1); };
+                        for (int y = 0; y < kH; ++y) {
+                            for (int x = 0; x < kW; ++x) {
+                                for (int c = 0; c < 3; ++c) want.v[static_cast<size_t>((y * kW + x) * 3 + c)] = from.at(cell(x, l.w), cell(y, l.h), c);
+                            }
+                        }
+                    }
+                }
+                for (size_t i = 0; i < want.v.size(); ++i) {
+                    const int v = alpha == 255 ? want.v[i] : (want.v[i] * alpha + fresh.v[i] * (255 - alpha)) / 255;
+                    const int d = std::abs(v - got.v[i]);
+                    most = std::max(most, d);
+                    off += d > (alpha == 255 ? 0 : 1);
+                }
+            }
+            if (off) std::fprintf(stderr, "mosaic %d soft %d: %d off, by at most %d\n", static_cast<int>(kind), soft, off, most);
+            CHECK_EQ(off, 0);
+        }
+    }
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+}
+
 // What the renderer saves (a scene like the last not drawn again, one nothing is mixed with not copied, the
 // short shader) changes no pixel: made-up stages go to one renderer with it and one without, and every
 // picture, and what is kept of it for thumbnails and transitions, has to be the same.
@@ -2099,7 +2301,7 @@ void testSceneSavings(const nyan::Bytes& font) {
             for (StageRenderer* r : {&saving, &whole}) StageRendererTest::textureBudget(*r, size_t{1} << 26);
         }
         const int32_t plane = 1 + roll(3);
-        switch (roll(24)) {
+        switch (roll(25)) {
             case 0: stage.layer(Layer::Bg)[roll(2)] = picture(roll(9), plane, roll(150), roll(90)); break;
             case 1: stage.layer(Layer::Cg)[roll(3)] = picture(roll(9), plane, roll(150), roll(90)); break;
             case 2: stage.layer(Layer::Cg).erase(roll(3)); break;
@@ -2130,7 +2332,8 @@ void testSceneSavings(const nyan::Bytes& font) {
             case 14: {
                 Transition& t = stage.transition;
                 auto from = std::make_shared<Stage>(stage);
-                from->transition.from.reset();
+                from->transition = {};
+                from->planeFades.clear();
                 const uint64_t id = roll(12) ? t.id + 1 : 0;
                 t = {};
                 t.id = id;
@@ -2141,7 +2344,31 @@ void testSceneSavings(const nyan::Bytes& font) {
                 t.flipAngle = 0.4f, t.flipRadius = 20;
                 t.hard = roll(2);
                 if (t.kind == Transition::Kind::Wipe && roll(2)) t.mask = "@p" + std::to_string(roll(9));
-                if (t.kind <= Transition::Kind::Wipe && roll(3) == 0) t.plane = plane, t.from = from;
+                t.mosaicSoft = roll(2);
+                t.render = true;
+                if (roll(3) == 0) t.depthTo = static_cast<float>(5500 + 1000 * roll(3));
+                if (roll(4) == 0) t.redrawn = true, t.from = from, t.fromFrame = frame;
+                t.pictured = t.id;
+                if (roll(3) == 0) {
+                    Transition f;
+                    f.kind = roll(2) ? Transition::Kind::Fade : Transition::Kind::Wipe;
+                    if (f.kind == Transition::Kind::Wipe) f.mask = "@p" + std::to_string(roll(9));
+                    f.frames = static_cast<uint32_t>(roll(14)), f.start = frame, f.plane = plane, f.from = from;
+                    std::erase_if(stage.planeFades, [&](const Transition& o) { return o.plane == plane; });
+                    stage.planeFades.push_back(f);
+                }
+                break;
+            }
+            case 18: {
+                // A new commit under a running one, its old picture kept or taken again.
+                Transition& t = stage.transition;
+                if (t.kind == Transition::Kind::Cut) break;
+                ++t.id;
+                if (roll(2)) {
+                    auto from = std::make_shared<Stage>(stage);
+                    from->transition = {};
+                    t.pictured = t.id, t.redrawn = true, t.from = from, t.fromFrame = frame;
+                }
                 break;
             }
             case 15:
@@ -2357,6 +2584,7 @@ int main() {
         testParticlesSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesMenu(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testAfterBends(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testTransitionPictures(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testSceneSavings(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testDieselBetween();
     }

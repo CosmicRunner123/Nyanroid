@@ -269,6 +269,8 @@ void ScenePlayer::start(const std::string& scene) {
     pending_ = Stage{};
     shown_ = Stage{};
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     collectingChoices_ = false;
     autoMode_ = false;
     forceMesDel_ = false;
@@ -299,6 +301,8 @@ void ScenePlayer::stop() {
     pending_ = Stage{};
     shown_ = Stage{};
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     closeScreen();
     endDisplayScripts();  // sscript's tasks end with it
     scene_.reset();
@@ -888,7 +892,11 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
     }
     rereadSways();
     shown_.transition = Transition{};
+    shown_.planeFades.clear();
+    pending_.planeFades.clear();
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     title_ = r.title;
     collectingChoices_ = false;
     state_ = r.state;
@@ -1087,12 +1095,13 @@ void ScenePlayer::tick() {
 
     if (held_) return;
     // The click's skip flag: a render transition up ends (on PC a click during one of Nekopara's
-    // `rwipe` transitions showed the next screen at once).
-    if (skipFlag_) {
+    // `rwipe` transitions showed the next screen at once). Skip mode and the held key raise it each frame
+    // (0x08a670: the flag |= the skip test 0x016081; Fruit 0x064c0c, Nekopara 0x086f2e, Amakano 2 0x089bda).
+    if (skips()) {
         // While the flag is up, sscript's per-frame skip (0x08a765 -> 0x0b79e1) closes each running
         // render transition, effect kinds 2-8 (0x0b7101: natives 528 and 67, the record cleared):
         // `rdraw`, `rwipe` / `rwipe2`, `rwmos`, `rfmos`, `wbreak`, `rpflip`, `rcflip`. The 2D ones
-        // (`draw`, `wipe`, `wipe2`) are not in that table and run on.
+        // (`draw`, `wipe`, `wipe2`, `wipe3`: planeFades) are not in that table and run on.
         for (Stage* st : {&shown_, &pending_}) {
             if (st->transition.active(frame_) && st->transition.render) st->transition.frames = 0;
         }
@@ -1101,10 +1110,12 @@ void ScenePlayer::tick() {
     // update 0x0888aa calls 0x08a765 while the flag is up), unless a render transition holds them
     // (0x0b984d reads only the render effects' records, kinds 2-8, by their phase; fitted: any
     // part of one while it runs). A 2D `draw` / `wipe` does not.
-    if (((skipping_ && keySkip_ != 0 && skipsNow()) || skipFlag_) && !(shown_.transition.active(frame_) && shown_.transition.render)) {
+    if (skips() && !(shown_.transition.active(frame_) && shown_.transition.render)) {
         finishClassicMotions(pending_);
         finishClassicMotions(shown_);
     }
+    // The 2D transitions over by now (0x09ca3e clears their marks on the plane).
+    for (Stage* st : {&shown_, &pending_}) std::erase_if(st->planeFades, [&](const Transition& f) { return !f.active(frame_); });
     // The waits with the flag up (Nekopara's per-frame checks 0x085dd6): its first use is the
     // window's drawing (MES_ISDRAW: its fade, the text still coming), which ends and takes the
     // flag with it (0x0020aa / 0x002422: MES_DRAW, MES_SKIP).
@@ -1162,6 +1173,56 @@ void ScenePlayer::tick() {
         break;
     }
     if (state_ == State::Running && !rerunAt_) run();  // not while a load fades back
+}
+
+bool ScenePlayer::skips() const {
+    return skipFlag_ || (skipping_ && keySkip_ != 0 && skipsNow());
+}
+
+bool ScenePlayer::startsRender() {
+    // What `rdraw`, `rwipe`, `rwmos`, `rfmos`, `wbreak`, `rpflip` and `rcflip` ask first (Cyanotype `rdraw` 0x07ad05,
+    // Nekopara 0x078ad1; every game's the same): nothing while the scene jumps, with the skip flag up or the skip
+    // test true, or while another render transition is up (0x0bce46: asked for this frame or running).
+    if (jumping_ || skips()) return false;
+    if (!renderTransitionUp()) return true;
+    // Then the keyword does nothing itself, but the look-ahead before these lines has found it and drawn the old
+    // picture again: the stage as it was, without the running transition (see Transition::pictured). `rdraw`, `wbreak`,
+    // `rpflip` and `rcflip` draw from that one picture (Cyanotype 0x501be5, 0x507999, 0x508849, 0x509dac); `rwipe` and
+    // the mosaics keep copies of their own (0x501c80, 0x5032f0). Fitted: a keyword behind an `if` counts as reached
+    // when the `if` holds, and one the lines stop short of does not.
+    const Transition& tr = shown_.transition;
+    using Kind = Transition::Kind;
+    if (!oldAgain_ && tr.render && tr.active(frame_) &&
+        (tr.kind == Kind::Fade || tr.kind == Kind::Break || tr.kind == Kind::PageFlip || tr.kind == Kind::CellFlip))
+        oldAgain_ = oldPicture();
+    return false;
+}
+
+std::shared_ptr<const Stage> ScenePlayer::oldPicture() const {
+    auto from = std::make_shared<Stage>(shown_);
+    from->transition = Transition{};
+    return from;
+}
+
+void ScenePlayer::renderDepths(const std::vector<std::string>& args, size_t at) {
+    if (args.size() > at) nextTransition_.depthFrom = static_cast<float>(argNum(args, at, 0));
+    if (args.size() > at + 1) nextTransition_.depthTo = static_cast<float>(argNum(args, at + 1, 0));
+}
+
+void ScenePlayer::planeEffect(Transition t) {
+    // A 2D effect's mark on its plane keeps a second one off (Cyanotype `draw` 0x071780: bit 4; `wipe` 0x072069,
+    // `wipe2` 0x073762, `wipe3` 0x0741ee: bits 1 and 2, which `wipe` alone sets). Fitted: another kind started on
+    // a plane that has one takes its place (the engine runs both).
+    const bool fade = t.kind == Transition::Kind::Fade;
+    auto same = [&](const Transition& f) {
+        return f.plane == t.plane && (fade ? f.kind == Transition::Kind::Fade : f.kind == Transition::Kind::Wipe && !f.hard);
+    };
+    for (const auto& f : shown_.planeFades) {
+        if (f.active(frame_) && same(f)) return;
+    }
+    if (std::any_of(nextPlaneFades_.begin(), nextPlaneFades_.end(), same)) return;
+    std::erase_if(nextPlaneFades_, [&](const Transition& f) { return f.plane == t.plane; });
+    nextPlaneFades_.push_back(std::move(t));
 }
 
 bool ScenePlayer::renderTransitionUp() const {
@@ -1416,6 +1477,7 @@ void ScenePlayer::movieFinished() {
 
 void ScenePlayer::hurry(Stage& st) {
     st.transition.frames = 0;
+    st.planeFades.clear();
     for (auto& layer : st.layers) {
         for (auto& [i, img] : layer) {
             img.x.frames = img.y.frames = img.alpha.frames = 0;
@@ -1464,10 +1526,11 @@ void ScenePlayer::skipEmotes() {
 
 bool ScenePlayer::animationsDone(uint64_t at) const {
     // A bare `wait` (sscript's code -1, checked each frame at 0x08963e): a transition still up
-    // (0x0bce46), or a slot with a group-0 motion running (0x08de04: native 310 with group 0). The
-    // mc* (looping) and m2* motions are group 1 and do not hold it: Cyanotype pans its background
+    // (0x0bce46), or a slot with a group-0 motion or a 2D effect running (0x08de04: native 310 with group 0,
+    // 0x0a0b7f the slot's effect marks). The mc* (looping) and m2* motions are group 1 and do not hold it: Cyanotype pans its background
     // with `m2move 1800` and goes on at once.
     if (shown_.transition.active(at)) return false;
+    if (std::any_of(shown_.planeFades.begin(), shown_.planeFades.end(), [&](const Transition& f) { return f.active(at); })) return false;
     if (!shown_.window.alpha.done(at)) return false;
     auto oneShotRunning = [&](const std::vector<Motion>& ms) {
         for (const auto& m : ms) {
@@ -1507,13 +1570,40 @@ bool ScenePlayer::mayCommitNext() const {
 void ScenePlayer::commit() {
     // Tweens are expressed against the frame they were scheduled on; keep them running.
     Transition t = nextTransition_;
-    t.start = frame_;
-    t.id = shown_.transition.id + 1;
-    if (t.plane >= 0 && t.kind != Transition::Kind::Cut) {
-        // A plane fade starts from the plane as it is now.
+    const Transition& running = shown_.transition;
+    const uint64_t id = running.id + 1;
+    if (t.kind == Transition::Kind::Cut && running.render && running.active(frame_)) {
+        // A render transition goes on while the stage under it changes (see Transition).
+        t = running;
+        if (oldAgain_) {
+            t.from = oldAgain_;
+            t.redrawn = true;
+            t.fromFrame = frame_ > 0 ? frame_ - 1 : 0;
+            t.pictured = id;
+        }
+    } else {
+        t.start = frame_;
+        t.pictured = id;
+        if (t.render && drawsOutside(shown_, t.depthFrom, t.depthTo, layout_.mplFaceFrom)) {
+            // What was on screen holds layers this one leaves out.
+            t.from = oldPicture();
+            t.redrawn = true;
+            t.fromFrame = frame_ > 0 ? frame_ - 1 : 0;
+        }
+    }
+    t.id = id;
+    std::vector<Transition> planeFades = std::move(shown_.planeFades);
+    shown_.planeFades.clear();
+    if (!nextPlaneFades_.empty()) {
+        // Each starts from its plane as it is now.
         auto from = std::make_shared<Stage>(shown_);
         from->transition = Transition{};
-        t.from = std::move(from);
+        for (auto& f : nextPlaneFades_) {
+            f.start = frame_;
+            f.from = from;
+            std::erase_if(planeFades, [&](const Transition& o) { return o.plane == f.plane; });
+            planeFades.push_back(std::move(f));
+        }
     }
     // `mode`: sscript's per-frame step converts a marked image's pixels or loads it again (see
     // stepImageMode; only sscripts after Fruit's mark them).
@@ -1539,7 +1629,8 @@ void ScenePlayer::commit() {
     auto due = std::move(shown_.window.due), subDue = std::move(shown_.window.subDue);
     const uint32_t dueNow = shown_.window.dueNow;
     shown_ = pending_;
-    shown_.transition = t;
+    shown_.transition = std::move(t);
+    shown_.planeFades = std::move(planeFades);
     shown_.window.revealed = keeps ? std::min(revealed, shown_.window.revealTotal()) : 0;
     if (sameText) {
         shown_.window.wipeStart = wipeStart;
@@ -1557,6 +1648,8 @@ void ScenePlayer::commit() {
         if (!wipe_ && !held_) updateReveal();
     }
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     dirty_ = false;
 }
 
@@ -2373,34 +2466,36 @@ void ScenePlayer::command(const std::string& text) {
         // cross-fade over frames - 2 (none at all from 3 frames down), counted at the `effspd` speed
         // like the 2D wipes; everything else changes at once.
         int32_t frames = (args.size() > 1 ? argNum(args, 1, drawDefFrames_) : drawDefFrames_) - 2;
-        nextTransition_.plane = std::clamp(args.size() > 2 ? argNum(args, 2, drawDefPlane_) : drawDefPlane_, 0, 31);
+        // Nothing while the scene jumps (0x089279).
+        if (frames <= 1 || jumping_) return;
+        Transition t;
+        t.plane = std::clamp(args.size() > 2 ? argNum(args, 2, drawDefPlane_) : drawDefPlane_, 0, 31);
         static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
-        nextTransition_.kind = frames > 1 ? Transition::Kind::Fade : Transition::Kind::Cut;
-        nextTransition_.frames = frames > 1 ? static_cast<uint32_t>(std::ceil(static_cast<float>(frames) / kSpeed[std::clamp(effectSpeed_, 0, 4)])) : 0;
+        t.kind = Transition::Kind::Fade;
+        t.frames = static_cast<uint32_t>(std::ceil(static_cast<float>(frames) / kSpeed[std::clamp(effectSpeed_, 0, 4)]));
+        planeEffect(std::move(t));
         return;
     }
     if (cmd == "rdraw") {
-        if (skipFlag_) return;  // the skip flag up: no effect (Nekopara's `rdraw` 0x078ad1)
-        // Another render transition up (asked for this frame or running): this one does nothing
-        // (every render keyword tests 0x0bce46 first, Cyanotype `rdraw` 0x07ad94; see renderTransitionUp).
-        if (renderTransitionUp()) return;
-        // `rdraw [frames]`: without a number `drawdef`'s (Cyanotype 0x07adc2: m[0x2b5dc], 20 from
+        if (!startsRender()) return;
+        // `rdraw [frames] [from] [to]`: without a number `drawdef`'s (Cyanotype 0x07adc2: m[0x2b5dc], 20 from
         // 0x0088f3 on); at 2 or fewer it does nothing (0x07ae26), else the fade runs frames - 2
-        // (0x07ae54). The same in every game's sscript.
+        // (0x07ae54). from / to (0, 45000): the depths it works on (Transition::depthFrom). The same in every
+        // game's sscript.
         const int32_t given = renderFrames(args);
         if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::Fade;
         nextTransition_.frames = static_cast<uint32_t>(given - 2);
         nextTransition_.render = true;
+        renderDepths(args, 2);
         return;
     }
     if (cmd == "rpflip") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
-        // `rpflip <frames> [angle] [radius] [fold]` (Amakano's sscript 0x0830f0, transition 7):
+        if (!startsRender()) return;  // as `rdraw`
+        // `rpflip <frames> [angle] [radius] [fold] [from] [to]` (Amakano's sscript 0x0830f0, transition 7):
         // ignored unless frames > 2 (`drawdef`'s without a number, Cyanotype 0x083b3d); it runs over
-        // frames - 2 when the next screen is drawn. The angles are degrees (sscript's builtin 62: x pi / 180), defaults 0, 0 and 90; two more
-        // numbers (default 0 and 45000) only set where the effect sits among the layers.
+        // frames - 2 when the next screen is drawn. The angles are degrees (sscript's builtin 62: x pi /
+        // 180), defaults 0, 0 and 90; from / to as `rdraw`'s.
         const int32_t frames = renderFrames(args);
         if (frames <= 2) return;
         const float kRad = 3.14159274f / 180.0f;
@@ -2410,17 +2505,16 @@ void ScenePlayer::command(const std::string& text) {
         nextTransition_.flipAngle = static_cast<float>(argNum(args, 2, 0)) * kRad;
         nextTransition_.flipRadius = static_cast<float>(argNum(args, 3, 0));
         nextTransition_.flipFold = static_cast<float>(argNum(args, 4, 90)) * kRad;
+        renderDepths(args, 5);
         return;
     }
     if (cmd == "rcflip") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
+        if (!startsRender()) return;  // as `rdraw`
         // `rcflip [frames] [w] [h] [angle] [band] [axis] [colour] [from] [to]` (Amakano+'s sscript
         // 0x07fc96, transition 8): frames default to drawdef's, nothing at 2 or fewer, the effect
         // runs frames - 2; cells w x h (256 x 256); angle 270 and axis 340 (degrees, builtin 62: x pi
-        // / 180), band 200, colour $ff000000; from / to (0, 45000) only set where the effect sits
-        // among the layers. Native 971 hands them to kcTaskRenderCFlip (Amakano 2 0x592ea0, message
-        // 400) when the next screen is drawn. See StageRenderer::drawCellFlip.
+        // / 180), band 200, colour $ff000000; from / to as `rdraw`'s. Native 971 hands them to
+        // kcTaskRenderCFlip (Amakano 2 0x592ea0, message 400) when the next screen is drawn. See StageRenderer::drawCellFlip.
         const int32_t given = renderFrames(args);
         if (given <= 2) return;
         const float kRad = 3.14159274f / 180.0f;
@@ -2433,17 +2527,16 @@ void ScenePlayer::command(const std::string& text) {
         nextTransition_.flipBand = static_cast<float>(argNum(args, 5, 200));
         nextTransition_.flipAxis = static_cast<float>(argNum(args, 6, 340)) * kRad;
         nextTransition_.flipColor = static_cast<uint32_t>(argNum(args, 7, static_cast<int32_t>(0xFF000000u)));
+        renderDepths(args, 8);
         return;
     }
     if (cmd == "wbreak") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
+        if (!startsRender()) return;  // as `rdraw`
         // `wbreak [frames] [w] [h] [speed] [spin] [from] [to]` (Yukikoi's sscript 0x0817c5,
         // transition 6; a draw like rdraw, the same ending 0x0bb2fb / 0x0bc401): frames default to
         // drawdef's (m[0x2b5cc]), nothing at 2 or fewer, the effect runs frames - 2. The cell is w x h
-        // pixels (default 32 x 32); speed and spin are tenths (defaults 30.0 and 6.0); from / to
-        // (0, 45000) only set where the effect sits among the layers (from is never read). The
-        // engine side is cs2.exe kcTaskRenderWBreak (message 0x209 0x5fe510, cells 0x5fda00, each
+        // pixels (default 32 x 32); speed and spin are tenths (defaults 30.0 and 6.0); from / to as
+        // `rdraw`'s. The engine side is cs2.exe kcTaskRenderWBreak (message 0x209 0x5fe510, cells 0x5fda00, each
         // frame 0x5fe640); see StageRenderer::drawBreak.
         const int32_t given = renderFrames(args);
         if (given <= 2) return;
@@ -2454,68 +2547,76 @@ void ScenePlayer::command(const std::string& text) {
         nextTransition_.breakCellH = std::max(1, argNum(args, 3, 32));
         nextTransition_.breakSpeed = args.size() > 4 ? static_cast<float>(argNum(args, 4, 0)) * 0.1f : 30.0f;
         nextTransition_.breakSpin = args.size() > 5 ? static_cast<float>(argNum(args, 5, 0)) * 0.1f : 6.0f;
+        renderDepths(args, 6);
         return;
     }
     if (cmd == "rwmos") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
-        // `rwmos [frames] [size] [mode]` (Cyanotype 0x081989, transition 4; the engine's
+        if (!startsRender()) return;  // as `rdraw`
+        // `rwmos [frames] [size] [mode] [from] [to]` (Cyanotype 0x081989, transition 4; the engine's
         // kcTaskRenderWMosaic): frames default to drawdef's, nothing at 2 or fewer, the effect runs
         // frames - 2 (0x081a3f); the block size defaults to 32 (0x08199b). Over the first half the
         // old screen breaks into blocks growing from 1 to <size> pixels, over the second half the new
-        // one resolves from <size> back to 1. (<mode> 0 is the variant every game here uses.)
+        // one resolves from <size> back to 1 (cs2::mosaicLevels). <mode> not 0 (most lines' 1): blended
+        // between the blocks' colours instead of square (0x504320 for 0x504500; Fruit 0x4ca2f0 for 0x4ca4d0).
         const int32_t given = renderFrames(args);
         if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::Mosaic;
         nextTransition_.render = true;
         nextTransition_.frames = static_cast<uint32_t>(given - 2);
         nextTransition_.mosaic = std::max(1, argNum(args, 2, 32));
+        nextTransition_.mosaicSoft = argNum(args, 3, 0) != 0;
+        renderDepths(args, 4);
         return;
     }
     if (cmd == "rfmos") {
-        if (skipFlag_) return;  // as `rdraw`
-        if (renderTransitionUp()) return;  // as `rdraw`
+        if (!startsRender()) return;  // as `rdraw`
         // `rfmos [frames] [size] [mode] [n] [from] [to]` (Happiness 2's sscript 0x081d42, transition
         // 5; the engine's kcTaskRenderFMosaic, cs2.exe 0x5050d0 / 0x504a30 / 0x505200): frames
         // default to drawdef's, nothing at 2 or fewer, the effect runs frames - 2; the block size
         // defaults to 32; from / to (0, 45000) set where it sits among the layers. The old screen
-        // breaks into ever larger blocks while it fades out over the new one (StageRenderer).
+        // breaks into ever larger blocks while it fades out over the new one; <mode> as `rwmos`'s
+        // (0x505be0 for 0x505dc0).
         const int32_t given = renderFrames(args);
         if (given <= 2) return;
         nextTransition_.kind = Transition::Kind::FadeMosaic;
         nextTransition_.render = true;
         nextTransition_.frames = static_cast<uint32_t>(given - 2);
         nextTransition_.mosaic = std::max(1, args.size() > 2 ? argNum(args, 2, 32) : 32);
+        nextTransition_.mosaicSoft = argNum(args, 3, 0) != 0;
+        renderDepths(args, 5);
         return;
     }
     if (cmd == "wipe" || cmd == "rwipe" || cmd == "wipe2" || cmd == "wipe3") {
-        if (cmd == "rwipe" && skipFlag_) return;  // as `rdraw` (0x078e35); the 2D wipes start (`draw` too)
-        if (cmd == "rwipe" && renderTransitionUp()) return;  // as `rdraw` (Cyanotype 0x07b0e2)
+        const bool render = cmd == "rwipe";
+        if (render && !startsRender()) return;  // as `rdraw` (0x078e35, Cyanotype 0x07b0e2)
         // `<wipe> <mask> [frames] ...` (sscript: rwipe 0x07b04d, wipe 0x071def, wipe2 0x0734e2; the
         // same in every game's script): without frames, `wipedef`'s; the wipe runs frames - 2
         // (rwipe: none at 2 or fewer; the 2D wipes: none at 3 or fewer, as `draw`).
-        if (args.size() >= 2) {
-            const int32_t given = args.size() >= 3 ? argNum(args, 2, 0) : wipeDefFrames_;
-            const int32_t frames = given - 2;
-            if (cmd == "rwipe" ? given <= 2 : frames <= 1) return;
-            nextTransition_.kind = Transition::Kind::Wipe;
-            nextTransition_.mask = args[1];
-            nextTransition_.frames = static_cast<uint32_t>(frames);
-            nextTransition_.hard = cmd == "wipe2";
-            nextTransition_.render = cmd == "rwipe";
-            if (cmd != "rwipe") {
-                // A 2D wipe is one plane's (`<frames> <plane>`, `wipedef`'s plane without it): that
-                // plane's images wipe, the rest of the screen changes at once (as `draw`).
-                const size_t at = cmd == "wipe3" ? 4 : 3;  // wipe3 has two lengths (0x073f4a)
-                nextTransition_.plane = std::clamp(args.size() > at ? argNum(args, at, wipeDefPlane_) : wipeDefPlane_, 0, 31);
-                // The 2D-effect wipes count elapsed time times the `effspd` factor (x1, 1.5, 2, 3, 4)
-                // and end once that reaches their length.
-                static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
-                float speed = kSpeed[std::clamp(effectSpeed_, 0, 4)];
-                nextTransition_.frames = static_cast<uint32_t>(std::ceil(static_cast<float>(nextTransition_.frames) / speed));
-            }
-            if (!assets_.find(args[1] + ".hg3")) missing(args[1] + ".hg3");
+        if (args.size() < 2) return;
+        const int32_t given = args.size() >= 3 ? argNum(args, 2, 0) : wipeDefFrames_;
+        const int32_t frames = given - 2;
+        if (render ? given <= 2 : frames <= 1) return;
+        if (!assets_.find(args[1] + ".hg3")) missing(args[1] + ".hg3");
+        Transition t;
+        t.kind = Transition::Kind::Wipe;
+        t.mask = args[1];
+        t.frames = static_cast<uint32_t>(frames);
+        t.hard = cmd == "wipe2";
+        t.render = render;
+        if (render) {
+            nextTransition_ = std::move(t);
+            renderDepths(args, 3);  // `rwipe <mask> [frames] [from] [to]` (0x07b36a), as `rdraw`'s
+            return;
         }
+        // A 2D wipe is one plane's (`<frames> <plane>`, `wipedef`'s plane without it): that
+        // plane's images wipe, the rest of the screen changes at once (as `draw`).
+        const size_t at = cmd == "wipe3" ? 4 : 3;  // wipe3 has two lengths (0x073f4a)
+        t.plane = std::clamp(args.size() > at ? argNum(args, at, wipeDefPlane_) : wipeDefPlane_, 0, 31);
+        // The 2D-effect wipes count elapsed time times the `effspd` factor (x1, 1.5, 2, 3, 4)
+        // and end once that reaches their length.
+        static constexpr float kSpeed[5] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
+        t.frames = static_cast<uint32_t>(std::ceil(static_cast<float>(frames) / kSpeed[std::clamp(effectSpeed_, 0, 4)]));
+        planeEffect(std::move(t));
         return;
     }
     if (cmd == "forcemesdel") {
@@ -2979,6 +3080,7 @@ void ScenePlayer::command(const std::string& text) {
                 st->window.visible = false;
                 st->window.alpha = Tween::constant(0);
                 st->transition.frames = 0;
+                st->planeFades.clear();
             }
             if (screenStopsVoices_) soundCommand("pcm", {"pcm"});
         }
@@ -5046,6 +5148,8 @@ void ScenePlayer::resetAfterScreen() {
     emoteCommand({"mpl"});
     for (int32_t i = 0; i < 32; ++i) resetPlane(i);
     nextTransition_ = Transition{};
+    nextPlaneFades_.clear();
+    oldAgain_.reset();
     commit();
 }
 

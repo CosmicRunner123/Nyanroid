@@ -770,13 +770,16 @@ struct MotionCount {
         was = std::move(seen);
         wasFrame = now, wasId = stage.transition.id;
         wasMoves = moves(stage, now);
-        const Transition& tr = stage.transition;
         transition.clear();
-        if (tr.active(now)) {
+        auto name = [&](const Transition& tr, const char* plane) {
             static const char* kKinds[] = {"cut", "fade", "wipe", "mosaic", "pageflip", "break", "fademosaic", "cellflip"};
-            transition = std::string(kKinds[static_cast<size_t>(tr.kind)]) + (tr.plane >= 0 ? ".plane" : "") +
-                         (tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic ? "-smooth" : "-held");
+            const bool steps = tr.kind == Transition::Kind::FadeMosaic || tr.kind == Transition::Kind::Mosaic;
+            transition = std::string(kKinds[static_cast<size_t>(tr.kind)]) + plane + (tr.frames > 1 && !steps ? "-smooth" : "-held");
+        };
+        for (const auto& f : stage.planeFades) {
+            if (f.active(now)) name(f, ".plane");
         }
+        if (stage.transition.active(now)) name(stage.transition, "");
     }
     std::string transition;
 

@@ -443,7 +443,9 @@ private:
     void direct();  // the same, the batch being made included
     void startScene();
 
-    void drawScene(const cs2::Stage& stage, cs2::Moment at);
+    // Only what lies in the depths [from, to); over: on top of what scene_ holds.
+    void drawScene(const cs2::Stage& stage, cs2::Moment at, float from = -std::numeric_limits<float>::infinity(),
+                   float to = std::numeric_limits<float>::infinity(), bool over = false);
     // An image drawn through a plane; off: its VRAM offset when shown through another plane's window.
     struct PlaneItem {
         cs2::Layer layer;
@@ -467,7 +469,7 @@ private:
     std::vector<PlaneItem> windowItems(const cs2::Stage& stage, const std::map<int32_t, std::vector<PlaneItem>>& byPlane,
                                        int32_t n, const std::array<int32_t, 4>& w) const;
     void sortByDepth(std::vector<PlaneItem>& items) const;
-    void drawPlaneFade(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items, cs2::Moment at);
+    void drawPlaneFade(const cs2::Stage& stage, const cs2::Transition& tr, const std::vector<PlaneItem>& items, cs2::Moment at);
     // clip: apply the plane's shape and size (off when drawing it flat into its own surface).
     // A particle layer, drawn on its own among the planes (drawScene).
     void drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at);
@@ -607,7 +609,7 @@ private:
     GLuint quadProgram_ = 0, plainProgram_ = 0, transitionProgram_ = 0;
     GLuint program_ = 0;  // which of the first two is on
     GLint uPlainTarget_ = -1, uPlainRhw_ = -1;
-    GLint uTarget_ = -1, uRhw_ = -1, uMode_ = -1, uTex_ = -1, uMosaic_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
+    GLint uTarget_ = -1, uRhw_ = -1, uMode_ = -1, uTex_ = -1, uPremul_ = -1, uTex2_ = -1, uMix_ = -1, uOutPremul_ = -1, uAlphaTest_ = -1;
     GLint uScreenMask_ = -1, uHasScreenMask_ = -1, uMaskRect_ = -1, uMaskChannel_ = -1, uMaskBeside_ = -1;
     GLuint screenMask_ = 0;  // while set, drawing is limited by this texture over screenMaskRect_
     float screenMaskBeside_ = 0.0f;  // what screenMask_ leaves beside its rect
@@ -694,6 +696,14 @@ private:
     void drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, cs2::Moment at, float vw, float vh);
     int surfaceW_ = 0, surfaceH_ = 0;
     uint64_t lastTransitionId_ = 0;
+    uint64_t pictured_ = 0;  // the commit prev_ is from (Transition::pictured)
+    // `rwmos` / `rfmos`: the levels of the one that began at mosaicStart_, and their pictures.
+    std::vector<cs2::MosaicLevel> mosaicLevels_;
+    std::vector<Target> mosaicPictures_;
+    uint64_t mosaicStart_ = 0;
+    GLuint mosaicProgram_ = 0;
+    void mosaic(const cs2::Transition& tr, uint32_t elapsed, const Target& mix);
+    void dropMosaic();
     // `wbreak`'s pieces (see drawBreak): each triangle's centre, its offset so far, velocity, spin
     // per frame about x, y and z, and its turn so far (3 x 3, row vectors as D3DX); the corners.
     struct BreakPiece {
@@ -702,7 +712,7 @@ private:
         std::array<std::array<float, 4>, 3> corner{};  // x, y (D3D pixel coordinates), u, v
     };
     std::vector<BreakPiece> breakPieces_;
-    uint64_t breakId_ = UINT64_MAX;
+    uint64_t breakStart_ = UINT64_MAX;
     uint64_t breakElapsed_ = 0;
     bool havePrev_ = false;
     bool displayed_ = false;  // a composited frame exists (the next transition can start from it)
