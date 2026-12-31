@@ -14,6 +14,9 @@
 // 31 0x1403cb4d0, 56 0x1403cb2d0, the pictures' times 0x1403c8d80. The steps of its drawing are 2 and 6, by name the same. But
 // CARTAGRA.exe never registers its object (only constructor and destructor name it), so its INIT never runs, no film is replaced and
 // the endings' films play from their files. The registry must not make it either.
+//
+// planetarian_SnowGlobe.exe (0x14036c710 to 0x14036fa10) and KOUSAI_TOSHI.exe (0x1403bdc70 to 0x1403c0dd0) have the class as well, as
+// empty as here: PlanetEndRoll with film names of its own, KousaiEndRoll without INIT and so without films. Both are registered.
 
 #include <array>
 #include <cstdint>
@@ -88,6 +91,19 @@ private:
     bool running_ = false;       // +0x1741
     bool cursorGoes_ = false;    // +0x1742
     Fader<int> edges_;           // +0x1748: the dark edges at the top and the bottom
+};
+
+// planetarian_SnowGlobe.exe's.
+class PlanetEndRoll : public AirEndRoll {
+public:
+    explicit PlanetEndRoll(Engine& engine);
+};
+
+// KOUSAI_TOSHI.exe's: only a TASK command starts it.
+class KousaiEndRoll : public AirEndRoll {
+public:
+    explicit KousaiEndRoll(Engine& engine);
+    void init() override {}
 };
 
 // CARTAGRA.exe's (0x1403c7d00). Not to be registered: see above.

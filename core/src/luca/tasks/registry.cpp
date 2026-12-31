@@ -29,6 +29,9 @@
 #include "nyan/luca/tasks/early_system_menu.hpp"
 #include "nyan/luca/tasks/early_title_menu.hpp"
 #include "nyan/luca/tasks/eff_noise.hpp"
+#include "nyan/luca/tasks/harmonia_effects.hpp"
+#include "nyan/luca/tasks/planet_effects.hpp"
+#include "nyan/luca/tasks/harmonia_end_roll.hpp"
 #include "nyan/luca/tasks/end_roll900.hpp"
 #include "nyan/luca/tasks/end_roll995.hpp"
 #include "nyan/luca/tasks/ending_list.hpp"
@@ -342,15 +345,23 @@ void makeTasks(Engine& engine, TaskSet& set) {
     }
     const bool harmonia = game == LucaGame::Harmonia, snowGlobe = game == LucaGame::SnowGlobe, kousai = game == LucaGame::KousaiToshi;
     if (harmonia) {  // HarmoniaFHD.exe 0x1402d7860
-        for (const char* const name : {"task::SandStorm", "task::SionaHorrorFlash", "task::CollapseNoise", "task::SoftFilter", "task::EndRoll"})
-            own(std::type_identity<UnwrittenTask>{}, name, std::string(name));
+        own(std::type_identity<SandStorm>{}, "task::SandStorm");
+        own(std::type_identity<SionaHorrorFlash>{}, "task::SionaHorrorFlash");
+        own(std::type_identity<CollapseNoise>{}, "task::CollapseNoise");
+        own(std::type_identity<SoftFilter>{}, "task::SoftFilter");
+        own(std::type_identity<HarmoniaEndRoll>{}, "task::EndRoll");
     }
     if (snowGlobe) {  // planetarian_SnowGlobe.exe 0x1402fdd00
-        for (const char* const name : {"task::DebugSelect", "task::EndRoll", "task::Effect02", "task::Snow1", "task::Snow2"})
-            own(std::type_identity<UnwrittenTask>{}, name, std::string(name));
+        own(std::type_identity<UnwrittenTask>{}, "task::DebugSelect", std::string("task::DebugSelect"));
+        own(std::type_identity<PlanetEndRoll>{}, "task::EndRoll");
+        own(std::type_identity<PlanetSlit>{}, "task::Effect02");
+        own(std::type_identity<PlanetSnow1>{}, "task::Snow1");
+        own(std::type_identity<PlanetSnow2>{}, "task::Snow2");
     }
     if (kousai) {  // KOUSAI_TOSHI.exe 0x1403351e0
-        for (const char* const name : {"task::DebugSelect", "task::EndRoll", "task::EFFNoise", "task::Flash", "task::TimeDisp", "task::EfDizzy",
+        own(std::type_identity<UnwrittenTask>{}, "task::DebugSelect", std::string("task::DebugSelect"));
+        own(std::type_identity<KousaiEndRoll>{}, "task::EndRoll");
+        for (const char* const name : {"task::EFFNoise", "task::Flash", "task::TimeDisp", "task::EfDizzy",
                                        "task::WeatherC", "task::DZPlay"})
             own(std::type_identity<UnwrittenTask>{}, name, std::string(name));
     }

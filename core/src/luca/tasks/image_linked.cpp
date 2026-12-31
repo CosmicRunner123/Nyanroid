@@ -19,13 +19,13 @@ constexpr int kEmptyPicture = 65005;  // takes a place and shows nothing
 ImageLinkedRules imageLinkedRulesFor(LucaGame game) {
     ImageLinkedRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::Harmonia:  // 0x140209a80, 0x14020a110
         case LucaGame::Kanon:  // 0x140210d70, 0x140211400
             rules.passingFillsPlace = false;
             rules.swapEndsOpen = false;
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // it has no such task
+        case LucaGame::SnowGlobe:    // 0x14021dbf0, 0x14021e120
         case LucaGame::Cartagra:  // 0x140275f00, 0x140276430
         case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, not checked in SummerPocketsRB.exe
             rules.jumpClearsPlace = rules.jumpEmptiesTaken = rules.passingStaysOut = rules.pictureEndsIt = true;

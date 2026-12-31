@@ -59,8 +59,20 @@ void each(Walk& walk, std::array<T, N>& values) {
 }
 
 template <typename Walk>
-void customMove(Walk& walk, CustomMoveRecord& custom, const RecordForm& form) {
+void customMove(Walk& walk, CustomMoveRecord& custom, CustomMoveRecord& second, const RecordForm& form) {
     walk.align(form.wideCustomMoves ? 8 : 4);
+    if (form.twoCustomMoves) {
+        for (CustomMoveRecord* one : {&custom, &second}) {
+            walk.align(4);
+            walk(one->id);
+            for (uint64_t* pair : {&one->data, &one->more}) {
+                auto low = static_cast<uint32_t>(*pair), high = static_cast<uint32_t>(*pair >> 32);
+                walk(low), walk(high);
+                *pair = static_cast<uint64_t>(high) << 32 | low;
+            }
+        }
+        return;
+    }
     walk(custom.id);
     if (form.wideCustomMoves) {
         walk(custom.data);
@@ -84,13 +96,13 @@ void fields(Walk& walk, PictureRecord& r, const RecordForm& form) {
     each(walk, r.y);
     each(walk, r.level);
     walk(r.picture), walk(r.turn), walk(r.delay);
-    customMove(walk, r.custom, form);
+    customMove(walk, r.custom, r.custom2, form);
     if (form.keepsScaleCentre) walk(r.scaleCentreX), walk(r.scaleCentreY);
     walk(r.order);
     if (form.sourceAsFloats) {
         each(walk, r.source);
     } else {
-        for (size_t i = 2; i < 4; ++i) {
+        for (size_t i = form.sourceAsShorts ? 0 : 2; i < 4; ++i) {
             auto whole = static_cast<int16_t>(r.source[i]);
             walk(whole);
             r.source[i] = whole;
@@ -140,7 +152,7 @@ void fields(Walk& walk, LayerRecord& r, const RecordForm& form) {
     each(walk, r.scissor);
     walk(r.scaleX), walk(r.scaleY);
     walk(r.scaleCentreX), walk(r.scaleCentreY);
-    customMove(walk, r.custom, form);
+    customMove(walk, r.custom, r.custom2, form);
     auto bits = static_cast<uint8_t>((r.centreMode & 0x0f) | (r.shown ? 0x10 : 0) | (r.negative ? 0x20 : 0) | r.otherFlags << 6);
     walk(bits);
     r.centreMode = bits & 0x0f, r.shown = (bits & 0x10) != 0, r.negative = (bits & 0x20) != 0, r.otherFlags = bits >> 6;
@@ -258,6 +270,14 @@ void unpack(Record& record, ByteSpan bytes, const RecordForm& form, int size) {
 template <typename Record>
 void putCustomMove(Record& record, int slot, uint16_t id, const RecordForm& form, int size, size_t narrowAt, size_t wideAt) {
     if (slot < 0) fail("Luca System: a custom move without a slot");
+    if (form.twoCustomMoves) {
+        // KOUSAI_TOSHI.exe 0x140337aa0: taken away, with its data; the exe writes outside the slots for any other.
+        if (slot > 1) fail("Luca System: a custom move in a slot that no record has");
+        CustomMoveRecord& custom = slot == 0 ? record.custom : record.custom2;
+        if (custom.id != 0 && id == 0) custom.data = custom.more = 0;
+        custom.id = id;
+        return;
+    }
     Bytes bytes = pack(record, form, size);
     const size_t at = form.wideCustomMoves ? wideAt + 16 * static_cast<size_t>(slot) : narrowAt + 8 * static_cast<size_t>(slot);
     if (at + 8 > bytes.size()) fail("Luca System: a custom move in a slot that no record has");
@@ -268,7 +288,43 @@ void putCustomMove(Record& record, int slot, uint16_t id, const RecordForm& form
     unpack(record, bytes, form, size);
 }
 
+// The CUSTOMMOVE command itself writes the data down, before the id.
+template <typename Record>
+void putCustomData(Record& record, int slot, uint64_t data, uint64_t more, const RecordForm& form) {
+    if (slot != 0 && !(slot == 1 && form.twoCustomMoves)) return;
+    CustomMoveRecord& custom = slot == 0 ? record.custom : record.custom2;
+    custom.data = data;
+    custom.more = form.twoCustomMoves ? more : 0;
+}
+
 }  // namespace
+
+// Its reset 0x14017d420, UVWH 0x140199ea0; the states' writer 0x14017d9a0.
+RecordForm RecordForm::harmonia() {
+    RecordForm form;
+    form.pictureSize = 0x8c;
+    form.sourceAsShorts = true;
+    return form;
+}
+
+// planetarian_SnowGlobe.exe: its reset 0x14018c630, UVWH 0x1401a9340; the states' writer 0x14018cbb0, CUSTOMMOVE 0x140300690.
+RecordForm RecordForm::snowGlobe() {
+    RecordForm form;
+    form.pictureSize = 0x8c;
+    form.keepsScaleCentre = true;
+    form.customEndClearsData = true;
+    form.customUsesLayer = true;
+    return form;
+}
+
+// Its reset 0x1401c2bb0; the states' writer 0x1401c3200, CUSTOMMOVE 0x140337aa0.
+RecordForm RecordForm::kousaiToshi() {
+    RecordForm form = cartagra();
+    form.layerSize = 0x80;
+    form.pictureSize = 0xb8;
+    form.twoCustomMoves = true;
+    return form;
+}
 
 RecordForm RecordForm::cartagra() {
     RecordForm form;
@@ -330,15 +386,15 @@ RecordForm RecordForm::littleBusters() {
 
 RecordForm recordFormFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return RecordForm::kousaiToshi();
         case LucaGame::Cartagra: return RecordForm::cartagra();
         case LucaGame::Lunaria: return RecordForm::lunaria();
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return RecordForm::snowGlobe();
         case LucaGame::Air: return RecordForm::air();
         case LucaGame::SummerPocketsRB: return RecordForm::summerPockets();
         case LucaGame::Loopers: return RecordForm::loopers();
         case LucaGame::LittleBusters: return RecordForm::littleBusters();
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return RecordForm::harmonia();
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -369,6 +425,9 @@ void PictureRecord::commit(const RecordForm& form) {
 }
 
 void PictureRecord::setCustomMove(int slot, uint16_t id, const RecordForm& form) { putCustomMove(*this, slot, id, form, form.pictureSize, 0x54, 0x58); }
+
+void PictureRecord::setCustomData(int slot, uint64_t data, uint64_t more, const RecordForm& form) { putCustomData(*this, slot, data, more, form); }
+void LayerRecord::setCustomData(int slot, uint64_t data, uint64_t more, const RecordForm& form) { putCustomData(*this, slot, data, more, form); }
 
 Bytes PictureRecord::memory() const { return earlyMemory(*this, kEarlyPicture); }
 void PictureRecord::setMemory(ByteSpan bytes) { setEarlyMemory(*this, bytes, kEarlyPicture); }

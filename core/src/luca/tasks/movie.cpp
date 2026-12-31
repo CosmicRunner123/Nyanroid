@@ -62,21 +62,28 @@ bool sameName(std::string_view a, std::string_view b) {
 MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
     MovieTaskRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x1402b3b20
+            rules.clearsVariables = false;
+            break;
         case LucaGame::Kanon:
             break;
         case LucaGame::Lunaria:
             rules.holdsMessages = rules.screenOpensAtOnce = true;
             rules.sceneGroups = 9;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x1402d99d0: CARTAGRA.exe's, with the music's volume
+            rules.holdsMessages = rules.screenOpensAtOnce = true;
+            rules.underScene = rules.framesWhileOpening = true;
+            break;
         case LucaGame::Air:
             rules.holdsMessages = rules.screenOpensAtOnce = rules.waitsForCover = true;
             rules.sceneGroups = 9;
             // The name is read from the exe, so only of a build whose addresses are known; another one goes without the white.
             if (identifyExe(exe).knownBuild) rules.whiteFilm = 0x14048ef00;
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x14030cfe0: the videos' volume holds while it fades out, too
+            rules.videoVolumeFades = true;
+            [[fallthrough]];
         case LucaGame::Cartagra:
             rules.holdsMessages = rules.screenOpensAtOnce = true;
             rules.underScene = rules.framesWhileOpening = rules.videoVolume = true;
@@ -248,7 +255,7 @@ void Movie::resetFields() {
     frames_ = -1;  // +0x57d8
     holdsLoader = false;
     Script& script = engine_.script();
-    if (!rules_.early) {  // LITBUS_WIN32.exe 0x50f070 touches no variable
+    if (!rules_.early && rules_.clearsVariables) {  // LITBUS_WIN32.exe 0x50f070 and HarmoniaFHD.exe 0x1402b5ac0 touch no variable
         script.setVariable(kVarAfterFilmA, 0);
         script.setVariable(kVarAfterFilmB, 0);
     }
@@ -553,7 +560,7 @@ void Movie::setLevel(bool fading) {
     const OptionsRules options = optionsRulesFor(engine_.game, 0, 1);
     MovieLevel level;
     // CARTAGRA.exe: the videos' volume at the start, the music's while it fades out.
-    level.music = rules_.videoVolume && !fading ? engine_.options->videoVolume : engine_.sound->settings.music;
+    level.music = rules_.videoVolume && (!fading || rules_.videoVolumeFades) ? engine_.options->videoVolume : engine_.sound->settings.music;
     level.musicDefault = options.defaults.musicVolume;
     level.variable = engine_.script().variable(kVarMovieLevel);
     const std::vector<int>& table = engine_.sound->settings.movieQuarterDb;

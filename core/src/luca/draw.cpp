@@ -939,6 +939,31 @@ void Canvas::putBatch(DrawParams& p, const std::array<uint32_t, 4>& color, float
     if (!pending) drawQuads(at);
 }
 
+// The only one of the three that turns the source round by p.flip. What it has put into the batch it draws at once, too, unless the batch
+// is one of the plain way (the same kind of slip as in putBatch()).
+void Canvas::batchCorners(DrawParams& p, uint32_t color, const std::array<float, 12>& points, float u, float v, float sw, float sh) {
+    if (!textured_) return;
+    applyDepth(p);
+    const DrawParams::Way way = p.way(rules_.twoLevelModes);
+    uint32_t at = p.batchKind < 0 || p.batchKind == 1 ? takeBatch(p, way, 4) : DrawParams::kNoVertices;
+    if (at == DrawParams::kNoVertices) {
+        drawPending(p);
+        at = allocate(4 * strideOf(way));
+    } else if (p.batchKind < 0) {
+        p.batchKind = 1;
+    }
+    Corners c;
+    for (size_t i = 0; i < 4; ++i) {
+        c.x[i] = points[3 * i];
+        c.y[i] = points[3 * i + 1];
+        c.z[i] = float(p.zOffset) + baseZ_;
+        c.color[i] = color;
+    }
+    setSource(c, p, u, v, sw, sh);
+    putCorners(at, way, p, c);
+    if (p.batchKind != 1 || p.batch[0] == DrawParams::kNoVertices || p.used + 4 > p.capacity) drawQuads(at);
+}
+
 // ---- Canvas: plain colours ------------------------------------------------------------------------------------------
 
 void Canvas::fillRect(float x, float y, float w, float h, uint32_t color, int mode) { fillCorners(x, y, w, h, {color, color, color, color}, mode); }

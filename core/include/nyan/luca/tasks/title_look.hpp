@@ -121,6 +121,8 @@ std::unique_ptr<TitleLook> kanonTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> cartagraTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> lunariaTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> airTitleLook(TitleMenu& title);
+std::unique_ptr<TitleLook> planetTitleLook(TitleMenu& title);
+std::unique_ptr<TitleLook> harmoniaTitleLook(TitleMenu& title);
 // Put together from the title pictures in the archives and Kanon.exe's steps (title_look_data.cpp): these exes can't be read.
 std::unique_ptr<TitleLook> loopersTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> summerPocketsTitleLook(TitleMenu& title);

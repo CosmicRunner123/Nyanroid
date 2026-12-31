@@ -34,8 +34,10 @@ struct MovieTaskRules {
     bool underScene = false;
     // Until the first picture is there the frames go on. CARTAGRA.exe and LITBUS_WIN32.exe (0x50e3d7); the others wait without giving one away.
     bool framesWhileOpening = false;
-    // Its volume is the options' seventh, "videos"; while it fades out, the music's as in the others. CARTAGRA.exe alone.
+    // Its volume is the options' seventh, "videos"; while it fades out, the music's as in the others,
+    // or with `videoVolumeFades` its own still. CARTAGRA.exe and KOUSAI_TOSHI.exe; the latter has the second as well.
     bool videoVolume = false;
+    bool videoVolumeFades = false;
     // The colour a skipped film fades to stays until it is there. AIR.exe alone.
     bool waitsForCover = false;
     // This film (its name in the exe) fades to white when it is skipped, and the white goes away over the picture after it.
@@ -51,6 +53,8 @@ struct MovieTaskRules {
     // level, variable 30023 and _movie_adjust count for nothing. LITBUS_WIN32.exe has it as an option without a row (0x88e648).
     // 0 = the others' way.
     int fixedLevel = 0;
+    // The variables 26003 and 26038 are 0 again when it closes. All but HarmoniaFHD.exe and LITBUS_WIN32.exe.
+    bool clearsVariables = true;
     // The sounds that began with it end with it. All but LITBUS_WIN32.exe.
     bool stopsEffects = true;
 };

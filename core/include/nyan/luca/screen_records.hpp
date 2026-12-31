@@ -27,8 +27,12 @@ struct RecordForm {
     bool keepsScaleCentre = false;
     // UVWH: all four as f32 (the same two); else the size alone, as s16.
     bool sourceAsFloats = false;
+    // Or all four as s16 (HarmoniaFHD.exe 0x140199ea0).
+    bool sourceAsShorts = false;
     // CUSTOMMOVE's data has 8 bytes (LUNARiA.exe), so the entry for a slot is 16 bytes long.
     bool wideCustomMoves = false;
+    // Two slots with room for each, 16 bytes of data in both: KOUSAI_TOSHI.exe 0x1401c2bb0, 0x140337aa0.
+    bool twoCustomMoves = false;
     // Taking a custom move away clears its data, too (CARTAGRA.exe 0x14035bd60).
     bool customEndClearsData = false;
     // A custom move puts a layer in use (CARTAGRA.exe 0x14035bd60, LUNARiA.exe 0x1402e4bd0).
@@ -50,6 +54,9 @@ struct RecordForm {
     static RecordForm summerPockets();
     static RecordForm littleBusters();
     static RecordForm loopers();
+    static RecordForm harmonia();
+    static RecordForm snowGlobe();
+    static RecordForm kousaiToshi();
 };
 RecordForm recordFormFor(LucaGame game);  // Kanon's for an unknown one
 
@@ -73,6 +80,7 @@ struct LayerMotion {
 struct CustomMoveRecord {
     uint16_t id = 0;
     uint64_t data = 0;  // 4 bytes without RecordForm::wideCustomMoves
+    uint64_t more = 0;  // the 8 bytes behind them, with RecordForm::twoCustomMoves
 };
 
 struct PictureRecord {
@@ -83,6 +91,7 @@ struct PictureRecord {
     int16_t turn = 0;                                    // +0x4e: ROT in the plane, % 360
     int16_t delay = 0;                                   // +0x50
     CustomMoveRecord custom;                             // +0x54
+    CustomMoveRecord custom2;                            // the second slot's, with RecordForm::twoCustomMoves
     int16_t scaleCentreX = 0, scaleCentreY = 0;          // only with keepsScaleCentre
     int16_t order = 0;                                   // +0x5c: in the group
     std::array<float, 4> source{};                       // UVWH x, y, w, h; +0x5e: w and h alone, so x and y stay 0 in such a game
@@ -127,6 +136,8 @@ struct PictureRecord {
     // CUSTOMMOVE, id 0 takes it away. The record has room for slot 0 only: slot 1 falls on the fields behind it (exe slip).
     // LUNARiA.exe keeps only some of its ids, by a list of its own (0x1402e4bd0): the caller's business.
     void setCustomMove(int slot, uint16_t id, const RecordForm& form);
+    // The data of a slot that the record has room for; else nothing.
+    void setCustomData(int slot, uint64_t data, uint64_t more, const RecordForm& form);
 
     Bytes save(const RecordForm& form) const;
     // Fewer bytes than the form has leave the rest as it is, more are dropped.
@@ -150,6 +161,7 @@ struct LayerRecord {
     float scaleX = 1.0f, scaleY = 1.0f;                  // +0x44
     int16_t scaleCentreX = 0, scaleCentreY = 0;          // +0x4c
     CustomMoveRecord custom;                             // +0x50
+    CustomMoveRecord custom2;                            // the second slot's, with RecordForm::twoCustomMoves
     uint8_t centreMode = 0;                              // +0x58, 4 bits: SCALE's
     bool shown = true, negative = false;                 // +0x58, 0x10 and 0x20
     uint8_t otherFlags = 0;                              // the two bits behind them
@@ -167,6 +179,7 @@ struct LayerRecord {
     // The same, but the place stays: LITBUS_WIN32.exe 0x491530.
     void resetLook();
     void setCustomMove(int slot, uint16_t id, const RecordForm& form);
+    void setCustomData(int slot, uint64_t data, uint64_t more, const RecordForm& form);
 
     Bytes save(const RecordForm& form) const;
     void load(ByteSpan bytes, const RecordForm& form);

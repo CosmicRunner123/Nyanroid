@@ -25,6 +25,9 @@ namespace {
 constexpr std::array<uint64_t, 4> kAirFilms{0x140498a5c, 0x140498a58, 0x140498a68, 0x140498a60};
 constexpr std::array<uint64_t, 4> kCartagraFilms{0x140510e80, 0x140510e8c, 0x140510e84, 0x140510e90};
 
+constexpr std::array<uint64_t, 4> kPlanetFilms{ExeImage::kHere | 0x1404af5a8, ExeImage::kHere | 0x1404af5b4, ExeImage::kHere | 0x1404af5ac,
+                                               ExeImage::kHere | 0x1404af5b8};  // planetarian_SnowGlobe.exe 0x14036c710
+
 constexpr double kFramesPerSecond = 59.94;  // 0x14049ce20
 constexpr int kEdge = 30;                   // 0x14049d080
 constexpr int kFadeOut = 60;
@@ -75,6 +78,10 @@ AirEndRoll::AirEndRoll(Engine& engine) : AirEndRoll(engine, kAirFilms) {}
 
 // CARTAGRA.exe 0x1403c7d00.
 CartagraEndRoll::CartagraEndRoll(Engine& engine) : AirEndRoll(engine, kCartagraFilms) {}
+
+PlanetEndRoll::PlanetEndRoll(Engine& engine) : AirEndRoll(engine, kPlanetFilms) {}
+
+KousaiEndRoll::KousaiEndRoll(Engine& engine) : AirEndRoll(engine, {}) {}
 
 AirEndRoll::AirEndRoll(Engine& engine, const std::array<uint64_t, 4>& films)
     : Task(*engine.tasks), engine_(engine), films_(films), list_(engine), overList_(engine) {
@@ -268,7 +275,7 @@ void AirEndRoll::leave() {
 
 // 0x140359800. The two clocks: the first film goes by whole frames, the others by half of them.
 void AirEndRoll::timeline() {
-    const auto is = [&](size_t film) { return sameFilm(name_, engine_.exe->string(films_[film])); };
+    const auto is = [&](size_t film) { return films_[film] != 0 && sameFilm(name_, engine_.exe->string(films_[film])); };
     const auto until = [](const double& clock, double time) {
         while (clock < time) Fiber::yield();
     };
@@ -369,7 +376,7 @@ void AirEndRoll::timeline() {
 void AirEndRoll::afterFibers() {
     if (!running_) return;
     Input& input = *engine_.input;
-    if (hasFocus() && stillCovers()) {
+    if ((hasFocus() || engine_.game == LucaGame::SnowGlobe) && stillCovers()) {  // planetarian_SnowGlobe.exe 0x14036f4d0 doesn't ask
         bool ends = input.keys.isPressed(bits(Key::Cancel, Key::X));
         if (!ends) {
             Script& script = engine_.script();

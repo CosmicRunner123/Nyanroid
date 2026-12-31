@@ -288,6 +288,9 @@ add_library(nyan_core STATIC
   src/luca/tasks/date_win.cpp
   src/luca/tasks/edit_box.cpp
   src/luca/tasks/eff_noise.cpp
+  src/luca/tasks/harmonia_effects.cpp
+    src/luca/tasks/planet_effects.cpp
+  src/luca/tasks/harmonia_end_roll.cpp
   src/luca/tasks/end_roll900.cpp
   src/luca/tasks/end_roll995.cpp
   src/luca/tasks/flash.cpp
@@ -455,8 +458,10 @@ add_library(nyan_core STATIC
   src/luca/tasks/title_look_air.cpp
   src/luca/tasks/title_look_cartagra.cpp
   src/luca/tasks/title_look_data.cpp
+  src/luca/tasks/title_look_harmonia.cpp
   src/luca/tasks/title_look_kanon.cpp
   src/luca/tasks/title_look_lunaria.cpp
+  src/luca/tasks/title_look_planet.cpp
   src/luca/tasks/early_system_menu.cpp
   src/luca/tasks/early_title_lights.cpp
   src/luca/tasks/early_title_menu.cpp

@@ -393,6 +393,9 @@ public:
     // One rectangle (or a line, when one pixel high or wide) in the batch, or on its own when it does not fit (0x14014f680).
     void batchRect(DrawParams& p, uint32_t topLeft, uint32_t topRight, uint32_t bottomLeft, uint32_t bottomRight, float x, float y,
                    float w, float h, float u, float v, float sw, float sh);
+    // The same for a rectangle that is turned or drawn out: corners as drawCorners() has them, one colour. planetarian_SnowGlobe.exe
+    // 0x140158df0.
+    void batchCorners(DrawParams& p, uint32_t color, const std::array<float, 12>& points, float u, float v, float sw, float sh);
     // The same for columns: the source is always one pixel wide (0x14014cec0).
     void batchColumn(DrawParams& p, uint32_t topLeft, uint32_t topRight, uint32_t bottomLeft, uint32_t bottomRight, float x, float y,
                      float w, float h, float u, float v, int sourceHeight);
