@@ -36,6 +36,7 @@ TextSampleRules textSampleRulesFor(LucaGame game) {
         default: break;  // Kanon.exe 0x140303b90, 0x14004ad00
                          // SummerPocketsRB.exe: guess, not checked there
     }
+    if (game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi) rules.readTextsOff = 1;
     return rules;
 }
 

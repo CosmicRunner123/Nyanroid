@@ -38,6 +38,8 @@ struct EffectRules {
     // the edge follows a sine (CARTAGRA.exe 0x1403bc1a0) or a parabola (Kanon.exe 0x1403505e0, AIR.exe 0x14034fb80).
     int faceMaskOpen = 180;
     bool faceMaskIsSine = false;
+    int faceMaskShare = 5;           // the mask is so many times narrower than the screen
+    bool faceMaskIsLong = false;     // it fades over 120 columns, not 60
 
     // ---- wipes
     // Three of the soft edges start at the picture's source corner (CARTAGRA.exe 0x14016ee10, 0x14016f0c0, 0x14016f3d0).

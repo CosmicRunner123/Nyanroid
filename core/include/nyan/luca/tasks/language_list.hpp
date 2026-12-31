@@ -50,12 +50,17 @@ struct LanguageListRules {
     uint32_t tickOfCurrent = 0xff808080;
     // The question above them.
     std::array<int, kMostLanguages> titleSize{32, 30, 32};
+    int titleLines = 2;
     int titleLineSpacing = 12;
+    std::array<int, kMostLanguages> titleSpacings{};  // instead, by language; 0 = none
+    int titleUp = 0;                        // of 1280, between the question and the window; 0 = 32 pixels
     uint32_t titleColour = 0xffffffff;
     uint32_t titleEdge = 0xff782800;  // Kanon.exe 0x140172270, LUNARiA.exe 0x14016e1a0, AIR.exe 0x1401730e0
     uint32_t titleBox = 0xd8823c14;
     // The window around the rows, and the hint below them.
     uint32_t window = 0xd8823c14;
+    int down = 37, down1280 = 0;            // the rows stand so much below the middle; the second, of 1280, counts if there is one
+    int downOverOptions1280 = 0;
     int windowSide = 10, windowTop = 49, windowBelow = 10;
     int hintDown = 10;                      // from the window's top edge ...
     int hintAbove = 33;                     // ... and how far that is above the rows
@@ -67,6 +72,14 @@ struct LanguageListRules {
     uint32_t hintHighlight = 0xffe6d296;    // 0 = the game's
     int hintLineHeight = 36;
     bool hintMayLeaveScreen = true;
+    bool hintsRaised = true;                 // their pictures and texts stand higher
+    bool hintAsWide = false;                 // as wide in every language as in the one with the longest word
+    bool hintGreyFromBox = false;            // the grey box is the usual one's colours, 80 of 255 strong (0x14022c600)
+    std::array<uint32_t, 2> hintOver{};      // only with ownGreyText
+    // planetarian_SnowGlobe.exe 0x14030a8e2, KOUSAI_TOSHI.exe 0x14034f166: over the second page of the options the sample of the texts
+    // above the rows stays visible; anywhere else a second line says that the choice counts for the options, too.
+    bool seesOptions = false;
+    std::array<uint64_t, kMostLanguages> note{};
 };
 LanguageListRules languageListRulesFor(LucaGame game);
 
@@ -105,6 +118,7 @@ private:
     AskedFader<int> shade_;    // +0x6b88: black over everything behind the window
     int columnWidth_ = 0;
     bool open_ = false;        // +0x6c18
+    bool overOptions_ = false;  // planetarian_SnowGlobe.exe +0x8819
 };
 
 }  // namespace nyan::luca

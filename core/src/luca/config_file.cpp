@@ -182,6 +182,74 @@ OptionsRules OptionsRules::air(int characters, int language) {
     return rules;
 }
 
+// The base's 0x14008f2a0 is Kanon.exe's; what is written (0x14008fa70) as well, with an own part of one byte (0x14005bf40).
+OptionsRules OptionsRules::harmonia(int characters, int language) {
+    Options o;
+    o.characterWait = 4;
+    o.windowTransparency = 0xa0;
+    o.readTexts = 1;  // off, as in LUNARiA.exe
+    o.readColour = 8;
+    o.masterVolume = 0x6800;
+    o.musicVolume = 0x1c00;
+    o.effectVolume = 0x2800;
+    o.systemVolume = 0x1800;
+    o.systemVoiceVolume = 0x4800;
+    o.voiceVolume = 0x7000;
+    o.saveKey = 1;
+    OptionsRules rules = rulesOf(std::move(o), characters, language);
+    // Nobody's own volume is lowered here: that stays as the base has it.
+    rules.defaults.characterVolume.assign(rules.defaults.characterVolume.size(), 0x8000);
+    rules.readTextsOffIsOne = true;
+    rules.characterFactor = {0x7000, 0x8000, 0x7800, 0x8000, 0x7800};  // +0x57c
+    return rules;
+}
+
+// Base 0x140095e50, written by 0x1400966c0 as in AIR.exe but for five languages. The own values: the volumes of effects, music and system
+// sounds and the switch for the game's other set of music (0x140532558).
+OptionsRules OptionsRules::snowGlobe(int characters, int language) {
+    Options o;
+    o.windowTransparency = 0x80;
+    o.readTexts = 1;  // off
+    o.readColour = 7;
+    o.masterVolume = 0x6800;
+    o.musicVolume = 0x1800;
+    o.effectVolume = 0x3800;
+    o.systemVolume = 0xc00;
+    o.systemVoiceVolume = 0x4800;
+    o.voiceVolume = 0x7000;
+    o.saveKey = 1;
+    o.own = {0x2800, 0x2000, 0x1400, 0};
+    OptionsRules rules = rulesOf(std::move(o), characters, language);
+    rules.skipSpeed = true;
+    rules.readTextsOffIsOne = true;
+    rules.languageCount = 5;
+    rules.ownWords = 3;
+    rules.ownMissing = {0x2000, 0x20c0, 0xc48, 0};
+    return rules;
+}
+
+// Base 0x1400c67d0, written by 0x1400c6fe0 as in CARTAGRA.exe; all three languages are there.
+OptionsRules OptionsRules::kousaiToshi(int characters, int language) {
+    Options o;
+    o.font = 1;
+    o.windowTransparency = 0xa0;
+    o.readTexts = 1;  // off
+    o.readColour = 7;
+    o.masterVolume = 0x6800;
+    o.musicVolume = 0x1800;
+    o.videoVolume = 0x6000;
+    o.effectVolume = 0x5800;
+    o.systemVolume = 0x1400;
+    o.systemVoiceVolume = 0x4800;
+    o.voiceVolume = 0x7000;
+    o.saveKey = 1;
+    OptionsRules rules = rulesOf(std::move(o), characters, language);
+    rules.readTextsOffIsOne = true;
+    rules.videoVolume = true;
+    rules.skipSpeed = true;
+    return rules;
+}
+
 OptionsRules OptionsRules::loopers(int characters, int language) {
     OptionsRules rules = lunaria(characters, language);
     rules.sameLayoutOnly = true;
@@ -193,15 +261,15 @@ OptionsRules OptionsRules::loopers(int characters, int language) {
 
 OptionsRules optionsRulesFor(LucaGame game, int characters, int language) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return OptionsRules::kousaiToshi(characters, language);
         case LucaGame::Cartagra: return OptionsRules::cartagra(characters, language);
         case LucaGame::Lunaria: return OptionsRules::lunaria(characters, language);
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return OptionsRules::snowGlobe(characters, language);
         case LucaGame::Air: return OptionsRules::air(characters, language);
         case LucaGame::SummerPocketsRB: return OptionsRules::summerPockets(characters, language);
         case LucaGame::Loopers: return OptionsRules::loopers(characters, language);
         case LucaGame::LittleBusters: return OptionsRules::littleBusters(language);
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return OptionsRules::harmonia(characters, language);
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -250,7 +318,9 @@ Bytes writeOptions(const Options& o, const OptionsRules& rules) {
     writeBlock(out, [] {});
     out.u8(static_cast<uint32_t>(o.firstOwn));
     for (size_t i = 0; i < rules.defaults.own.size(); ++i) {
-        out.u8(static_cast<uint32_t>(i < o.own.size() ? o.own[i] : rules.defaults.own[i]));
+        const uint32_t value = static_cast<uint32_t>(i < o.own.size() ? o.own[i] : rules.defaults.own[i]);
+        if (i < static_cast<size_t>(rules.ownWords)) out.u16(value);
+        else out.u8(value);
     }
     out.patch32(0, static_cast<uint32_t>(out.size()));
     return out.take();
@@ -305,7 +375,8 @@ void readOptions(ByteSpan bytes, const OptionsRules& rules, Options& o) {
     in.u8();
     o.own.resize(defaults.own.size());
     for (size_t i = 0; i < o.own.size(); ++i) {
-        o.own[i] = in.i8(rules.ownMissingIsZero ? int8_t{0} : static_cast<int8_t>(defaults.own[i]));
+        const int missing = i < rules.ownMissing.size() ? rules.ownMissing[i] : rules.ownMissingIsZero ? 0 : defaults.own[i];
+        o.own[i] = i < static_cast<size_t>(rules.ownWords) ? in.i16(static_cast<int16_t>(missing)) : in.i8(static_cast<int8_t>(missing));
         if (o.own.size() - i <= static_cast<size_t>(rules.ownSwitches)) o.own[i] = o.own[i] != 0;
     }
 }

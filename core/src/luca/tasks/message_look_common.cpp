@@ -58,7 +58,11 @@ LookRules lookRulesFor(LucaGame game) {
         r.arrowsByLanguage = true;
         r.arrowsDown = {99, 0x68, 99};
         break;
-    case LucaGame::KousaiToshi:  // UNREAD
+    case LucaGame::KousaiToshi:  // 0x1403a9990; its applyTextOptions() is one of its own
+        r.arrowsX = 0xf2;
+        r.arrowsByLanguage = true;
+        r.arrowsDown = {0x75, 0x7a, 0x75};
+        break;
     case LucaGame::Cartagra:  // its applyTextOptions() is one of its own; only the arrows are shared
         r.arrowsX = 0xef;
         r.arrowsY = 0x356;

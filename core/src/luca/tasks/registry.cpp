@@ -118,6 +118,8 @@
 
 #include <type_traits>
 
+#include "nyan/common/error.hpp"
+
 namespace nyan::luca {
 
 Task* TaskSet::find(std::string_view name) const {
@@ -141,6 +143,15 @@ T* make(Engine& engine, TaskSet& set, std::string_view name, Args&&... args) {
     set.owned.push_back(std::move(task));
     return raw;
 }
+
+class UnwrittenTask : public Task {  // TODO: none may be left
+public:
+    UnwrittenTask(Engine& engine, std::string name) : Task(*engine.tasks), name_(std::move(name)) {}
+    void startFromScript(ScriptVm&) override { fail("not written yet: " + name_); }
+
+private:
+    std::string name_;
+};
 
 void lacks(Engine& engine, TaskSet& set, std::string_view name) {
     set.missing.emplace_back(name);
@@ -201,8 +212,9 @@ void makeTasks(Engine& engine, TaskSet& set) {
     // ---- the game's own (tasks-by-game.md 2), in the exe's order: a script's TASK command counts them. Kanon.exe 0x1402f62f0,
     // CARTAGRA.exe 0x140358d90, LUNARiA.exe 0x1402e29a0, AIR.exe 0x1402f50b0. TODO: those of LOOPERS.exe and
     // SummerPocketsRB.exe, whose code can't be read.
-    set.allOut = make<AllOut>(engine, set, "task::AllOut");
-    if (!litbus) set.gameTasks.emplace_back("task::AllOut");  // LITBUS_WIN32.exe has no such class
+    const char* const allOut = game == LucaGame::KousaiToshi ? "task::AllFadeOut" : "task::AllOut";
+    set.allOut = make<AllOut>(engine, set, allOut);
+    if (!litbus) set.gameTasks.emplace_back(allOut);  // LITBUS_WIN32.exe has no such class
     const auto own = [&]<typename T>(std::type_identity<T>, std::string_view name, auto... args) {
         T* const made = make<T>(engine, set, name, args...);
         set.gameTasks.emplace_back(name);
@@ -328,6 +340,20 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<Flash>{}, "task::Flash_CHAR", Flash::Which::Character);
         own(std::type_identity<EventScroll>{}, "task::EventScroll");
     }
+    const bool harmonia = game == LucaGame::Harmonia, snowGlobe = game == LucaGame::SnowGlobe, kousai = game == LucaGame::KousaiToshi;
+    if (harmonia) {  // HarmoniaFHD.exe 0x1402d7860
+        for (const char* const name : {"task::SandStorm", "task::SionaHorrorFlash", "task::CollapseNoise", "task::SoftFilter", "task::EndRoll"})
+            own(std::type_identity<UnwrittenTask>{}, name, std::string(name));
+    }
+    if (snowGlobe) {  // planetarian_SnowGlobe.exe 0x1402fdd00
+        for (const char* const name : {"task::DebugSelect", "task::EndRoll", "task::Effect02", "task::Snow1", "task::Snow2"})
+            own(std::type_identity<UnwrittenTask>{}, name, std::string(name));
+    }
+    if (kousai) {  // KOUSAI_TOSHI.exe 0x1403351e0
+        for (const char* const name : {"task::DebugSelect", "task::EndRoll", "task::EFFNoise", "task::Flash", "task::TimeDisp", "task::EfDizzy",
+                                       "task::WeatherC", "task::DZPlay"})
+            own(std::type_identity<UnwrittenTask>{}, name, std::string(name));
+    }
     // The next two exes can't be read: their own tasks do here what their operands and pictures say, and most do nothing (unread_tasks.hpp).
     // The names are those their archives count (Data). TODO: write them if their code can ever be read.
     if (loopers) {
@@ -404,7 +430,7 @@ void makeTasks(Engine& engine, TaskSet& set) {
     else set.shortcutMenuMinimum = make<ShortcutMenuMinimum>(engine, set, "task::ShortcutMenuMinimum");
     set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers || litbus ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
     // TitleMenu and SystemMenu
-    if (lunaria || loopers) {
+    if (lunaria || loopers || harmonia || snowGlobe || kousai) {
         set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
         set.chapterSelect->stage = stage;
     }

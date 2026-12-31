@@ -37,6 +37,7 @@ struct SaveLoadRules {
     int columns = 5, rows = 4;  // of a page
     int places = 200;           // ten pages; the quick save comes behind them, on a page of its own
     int cellWidth = 0xe5, cellHeight = 0x83;
+    int pagesX = 0, pagesY = 0;  // where the pages stand; 0 = in the middle
     int cutMargin = 9;          // the pages are cut to the cells and so much more at both sides
     // The head: four lines of text (in the text's size, by language) and so much around them.
     std::array<int, kMostLanguages> textSize{0x1c, 0x1b, 0x1c};
@@ -89,7 +90,7 @@ struct SaveLoadRules {
     uint64_t numbersName = 0, saveArrowsName = 0, loadArrowsName = 0;
     int saveArrows = 0, loadArrows = 0;  // LOOPERS.exe: the arrows' numbers, as its plain data has no names for them
     // How the page is drawn, see save_load_draw.cpp.
-    enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers, LittleBusters } look = Look::Kanon;
+    enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers, LittleBusters, Harmonia, SnowGlobe } look = Look::Kanon;
 
     int quick() const { return places + 1; }
     int perPage() const { return columns * rows; }

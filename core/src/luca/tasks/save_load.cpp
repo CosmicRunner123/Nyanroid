@@ -56,12 +56,39 @@ int languageIndex(const Services& services) {
 SaveLoadRules saveLoadRulesFor(LucaGame game) {
     SaveLoadRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x1401c06c0, 0x1401c1280, 0x1401c0a50, 0x1401c1900
+            rules.look = SaveLoadRules::Look::Harmonia;
+            rules.columns = 4, rules.rows = 3, rules.places = 120;
+            rules.cellWidth = 388, rules.cellHeight = 228;
+            rules.pagesX = 194, rules.pagesY = 304;
+            rules.cutMargin = 10;
+            rules.textSize = {40, 40, 40};
+            rules.lineSpacing = {3, 3, 3};
+            rules.headMargin = 0x58;
+            rules.textWidth = 1480;
+            rules.emptyMargin = 2;  // 0x1401c4bd0
+            rules.markHeight = 49;
+            rules.brokenPicture = 0xfa29;
+            rules.numbersName = 0x14048ec70, rules.saveArrowsName = 0x14048ec90, rules.loadArrowsName = 0x14048eca0;
+            return rules;
         case LucaGame::Kanon:
             rules.look = SaveLoadRules::Look::Kanon;
             rules.numbersName = 0x14048ec70, rules.saveArrowsName = 0x14048ec90, rules.loadArrowsName = 0x14048eca0;
             return rules;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x1401d1590, 0x1401d2190, 0x1401d1950, 0x1401d2710
+            rules.look = SaveLoadRules::Look::SnowGlobe;
+            rules.columns = 4, rules.rows = 3, rules.places = 120;
+            rules.cellWidth = 293, rules.cellHeight = 168;
+            rules.textSize = {30, 28, 28, 30, 30};
+            rules.lineSpacing = {8, 11, 11, 8, 8};
+            rules.pagesDown = 0;
+            rules.textWidth = 1020;
+            rules.emptyMargin = 0;  // 0x1401d58f0
+            rules.brokenPicture = 0xfa1f;  // 0x1401d1950: 0xfa1e at 1280
+            rules.markHeight = 30;
+            rules.numbersName = ExeImage::kHere | 0x14049b108, rules.saveArrowsName = ExeImage::kHere | 0x14049b128;
+            rules.loadArrowsName = ExeImage::kHere | 0x14049b138;
+            return rules;
         case LucaGame::Air:
             rules.look = SaveLoadRules::Look::Air;
             rules.numbersName = 0x140486fd0, rules.saveArrowsName = 0x140486ff0, rules.loadArrowsName = 0x140487000;
@@ -529,13 +556,14 @@ void SaveLoad::beforeFibers() {
     const Style& style = *engine_.style;
     footHeight_ = style.guide.bottomMargin + style.guide.lineHeight;
     headHeight_ = 0;
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < static_cast<size_t>(languageCount(engine_.game)); ++i) {
         const int high = textSize_[i] + rules_.headMargin + ((textSize_[i] + lineSpacing_[i]) * 3 - lineSpacing_[i]);
         if (headHeight_ < high) headHeight_ = high;
     }
     pagesX_ = (width - rules_.columns * rules_.cellWidth) / 2 + (rules_.cellWidth - style.thumbnailWidth) / 2;
     pagesY_ = (rules_.cellHeight - style.thumbnailHeight) / 2 + rules_.pagesDown + headHeight_ +
               (height - headHeight_ - footHeight_ - style.taskD2c - rules_.rows * rules_.cellHeight) / 2 + style.taskD2c;
+    if (rules_.pagesX != 0) pagesX_ = rules_.pagesX, pagesY_ = rules_.pagesY;
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->layout.x = pagesX_;
         page->layout.y = pagesY_;

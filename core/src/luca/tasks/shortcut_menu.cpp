@@ -219,8 +219,7 @@ void ShortcutMenuMinimum::addRows() {
 // CARTAGRA.exe 0x14037a1c0
 void ShortcutMenuMinimum::main() {
     // The options are started (0x1417cdb54 == 2, and so are their parents) and show their second page (0x1417d26d4).
-    OptionsMenu& options = engine_.optionsMenu();
-    overOptions_ = options.startedWithParents() && options.list().page == kOptionsPage;
+    overOptions_ = overOptionsNow(engine_);
 
     openParts();
     takesInput = true;
@@ -331,26 +330,35 @@ std::array<ShortcutMenuMinimum::Rect, 5> ShortcutMenuMinimum::shadeRects(int wid
 
 // Its own shade, unless there is one behind the menus already. Over the options their rows' first line stays lighter.
 void ShortcutMenuMinimum::drawShade(int shade) {
+    if (overOptions_) return drawShadeOverOptions(engine_, shade, [this] { return shade_.now(engine_); });
+    engine_.canvas->fillRect(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), static_cast<uint32_t>(std::min(shade, 255)) << 24,
+                             kModeNormal);
+}
+
+// planetarian_SnowGlobe.exe 0x14030c200 and KOUSAI_TOSHI.exe 0x140350950 do the same behind their lists of languages.
+bool ShortcutMenuMinimum::overOptionsNow(Engine& engine) {
+    OptionsMenu& options = engine.optionsMenu();
+    return options.startedWithParents() && options.list().page == kOptionsPage;
+}
+
+void ShortcutMenuMinimum::drawShadeOverOptions(Engine& engine, int shade, const std::function<int()>& now) {
+    const int width = engine.width, height = engine.height;
     const auto fill = [&](const Rect& r, int alpha) {
-        engine_.canvas->fillRect(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.w), static_cast<float>(r.h),
+        engine.canvas->fillRect(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.w), static_cast<float>(r.h),
                                  static_cast<uint32_t>(std::min(alpha, 255)) << 24, kModeNormal);
     };
-    if (!overOptions_) {
-        fill({0, 0, width, height}, shade);
-        return;
-    }
     // The second page of the options' list (0x1417d2408) and the height of a row of its options page (0x1417d2428, +0x3570).
-    const ItemSelect& list = engine_.optionsMenu().list();
+    const ItemSelect& list = engine.optionsMenu().list();
     if (list.pages.size() <= static_cast<size_t>(kOptionsPage) || list.pages[kOptionsPage]->options == nullptr)
         fail("Luca System: the options have no second page");
     const ItemSelect::Page& page = *list.pages[kOptionsPage];
     const bool sized = page.width != 0 && page.height != 0;
-    const Rect at{sized ? page.x : 0, sized ? page.y : 0, sized ? page.width : engine_.width, 0};
+    const Rect at{sized ? page.x : 0, sized ? page.y : 0, sized ? page.width : width, 0};
     const std::array<Rect, 5> rects = shadeRects(width, height, at, page.options->rowHeight);
     // The exe asks the fader for its value before each of the five.
     fill(rects[0], shade);
-    for (size_t i = 1; i < 4; ++i) fill(rects[i], shade_.now(engine_));
-    fill(rects[4], shade_.now(engine_) * kLighter / 255);
+    for (size_t i = 1; i < 4; ++i) fill(rects[i], now());
+    fill(rects[4], now() * kLighter / 255);
 }
 
 // The arithmetic of 0x14037bbc0.

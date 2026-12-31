@@ -52,6 +52,9 @@ struct ScreenRules {
     std::vector<int> listed = {1, 3, 4, 5, 6, 7};
     // Image::above of a listed picture is its group, 4 counting as 5, on both sides (CARTAGRA.exe 0x1403c1b10); else 0.
     bool aboveIsGroup = false;
+    // ... or the group's number as it is: 1 on the new side alone, 2 on both. planetarian_SnowGlobe.exe 0x1403661f0, HarmoniaFHD.exe
+    // 0x14033c190.
+    int aboveIsPlainGroup = 0;
     // A picture that gives way to another keeps its sepia level (+0xf6b): Kanon.exe 0x1401e7340, LUNARiA.exe 0x1401e4930, AIR.exe
     // 0x1401ecd70. CARTAGRA.exe 0x14024c260 doesn't.
     bool keepsSepia = true;
@@ -69,6 +72,19 @@ struct ScreenRules {
     // of the second part of its place. The list is written out in the exe's set-up (35 names, 0x1403c3151 to 0x1403c3476, into the map
     // 0x14187cfd0) and read from the player's exe.
     bool placesByName = false;
+    // load(), KOUSAI_TOSHI.exe 0x1403b5af0: a picture of group 1, or of the archive CHARCG, begins at the middle of the width and at
+    // this y; any other one with an anchor in the screen's middle. 0: not so.
+    float figuresY = 0.0f;
+    // load(), HarmoniaFHD.exe 0x14033d710: a picture whose name begins with the word at figureWord, or that is no IMAGEUPDATE and has an
+    // anchor, begins in the screen's middle. Then those whose name begins with "CG", any letter and "_SI" get the x of the first
+    // of `wideNames` that theirs begins with, in 1280ths of the width, else 0. While the scenario runs the pictures 10001 to
+    // 11999 have their anchor in the middle of their width.
+    uint64_t figureWord = 0;
+    std::vector<std::pair<uint64_t, int>> wideNames;
+    // load(), planetarian_SnowGlobe.exe 0x1403677b0: this picture always runs through the steps at `flickers` (0x140367bd0), and an event
+    // picture is not scrolled if its name begins with the word at stillEvents or variable 2 is set.
+    int flickering = 0;
+    uint64_t flickers = 0, stillEvents = 0;
     // load(), LUNARiA.exe 0x140352c30: the second part of the place of a picture of this group gets half the screen's width as
     // x (and 0 as y when a picture was loaded). -1: no group.
     int middleGroup = -1;
@@ -164,6 +180,7 @@ public:
     // Puts a picture that is asked for into its place, with everything else asked of it. False: its file is still being read.
     // 0x140355680 / 0x1403c34a0.
     bool load(Image& image);
+    void placeByWords(Image& image);
     // A picture's file: is it in memory (a picture without one counts as there); asks for it; asks for it when nothing else is
     // wanted. 0x1401edff0 / 0x140252db0, 0x1401ee0e0 / 0x140252ea0, 0x1401ee070.
     bool fileThere(int picture);
@@ -359,6 +376,7 @@ private:
     Image* optional_ = nullptr;       // +0x226da0: ScreenRules::optionalPicture
     // ScreenRules::placesByName: names in small letters and their x (CARTAGRA.exe 0x14187cfd0).
     std::vector<std::pair<std::string, int>> placesByName_;
+    std::vector<Image::ListKey> flickers_;  // ScreenRules::flickers
     void readPlacesByName();
     ImageList list_, oldList_;
 };

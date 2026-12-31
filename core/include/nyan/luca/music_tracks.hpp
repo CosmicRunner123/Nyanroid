@@ -18,7 +18,8 @@ struct MusicTrack {
     int number = 0;       // +0x00; 0 = none
     float volume = 0.0f;  // +0x04: in dB (Kanon.exe 0x140082050 takes tenths of it)
     std::array<std::u16string, kMostLanguages> title;  // +0x08, by language; an empty one is another's
-    // Only LUNARiA.exe has them, in a second table (0x1416e4ec8, 0xf0 bytes each, 0x14001d3e0): who wrote it, who sings it.
+    // Who wrote it, who sings it. LUNARiA.exe has them in a second table (0x1416e4ec8, 0xf0 bytes each, 0x14001d3e0),
+    // KOUSAI_TOSHI.exe in the record (0x14001d3b0); the others have none.
     std::array<std::array<std::u16string, kMostLanguages>, 2> credits;
 };
 

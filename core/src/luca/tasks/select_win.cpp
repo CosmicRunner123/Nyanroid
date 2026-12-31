@@ -229,6 +229,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         }
         break;
     }
+    if (game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi) rules.readTextsOff = 1;
     return rules;
 }
 

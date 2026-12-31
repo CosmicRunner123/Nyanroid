@@ -18,6 +18,7 @@ struct ExitRules {
     // Where the exe has its questions: Japanese, English, Chinese; 0 = none.
     std::array<uint64_t, kMostLanguages> question{};         // "do you want to quit"
     std::array<uint64_t, kMostLanguages> unsavedQuestion{};  // the same, with the hint that something isn't saved
+    bool plainNeverCool = false;  // KOUSAI_TOSHI.exe: the plain question is always in brown (0x14128f091)
     // CARTAGRA.exe: no hint, but with Options::askToSaveOnExit it offers the quick save: the question and its three answers.
     bool offersSave = false;  // 0x1403344a0
     std::array<uint64_t, kMostLanguages> saveQuestion{};

@@ -292,6 +292,7 @@ void Engine::State::fillSettings() {
     settings.master = options->masterVolume;
     settings.characters = static_cast<int>(set.app->voices().characters.size());
     settings.characterVolume = options->characterVolume;
+    settings.characterFactor = optionRules.characterFactor;
     settings.characterParent = set.app->voices().parents;
     if (set.script) settings.characterQuarterDb.assign(set.script->playerQuarterDb.begin(), set.script->playerQuarterDb.end());
     rumble->setting = options->rumble;

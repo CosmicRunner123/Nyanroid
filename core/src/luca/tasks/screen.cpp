@@ -56,6 +56,11 @@ void tellTransition(TransitionState& state, const Fader<float>& fader) {
     state.value = fader.value();
 }
 
+// Large and small letters count as the same.
+bool beginsWith(std::string_view text, std::string_view word) {
+    return text.size() >= word.size() && std::equal(word.begin(), word.end(), text.begin(), [](char a, char b) { return lower(a) == lower(b); });
+}
+
 }  // namespace
 
 bool Screen::inFirstArchive(std::string_view prefix, int id) const { return engine_.files->inFirstArchive(prefix, id); }
@@ -63,7 +68,13 @@ bool Screen::inFirstArchive(std::string_view prefix, int id) const { return engi
 ScreenRules screenRulesFor(LucaGame game) {
     ScreenRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:
+            rules.aboveIsPlainGroup = 2;  // its table: 0x1404875c0, as Kanon.exe's
+            rules.figureWord = ExeImage::kHere | 0x140487460;
+            rules.wideNames = {{ExeImage::kHere | 0x140487500, 4},  {ExeImage::kHere | 0x140487520, 8}, {ExeImage::kHere | 0x140487550, 2},
+                               {ExeImage::kHere | 0x140487540, 10}, {ExeImage::kHere | 0x140487568, 6}};
+            rules.eventPicturesScroll = false;
+            break;
         case LucaGame::Kanon:
         case LucaGame::Unknown:  // as the scripts' rules and the records have it
             break;
@@ -74,7 +85,10 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.layerScaleWaits = true;
             rules.optionalPicture = 40;  // +0x1ed814, set in 0x547d90; the option 0x88e75c
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1403b44f0; its table: 0x14050f390, as Kanon.exe's
+            rules.eventPicturesScroll = false;
+            rules.figuresY = -484.0f;
+            break;
         case LucaGame::Cartagra:
             rules.listed = {1, 2, 3, 4, 5, 6, 7};  // 0x140510180
             rules.aboveIsGroup = true;
@@ -96,7 +110,12 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.anchoredMiddle = true;
             rules.customMoveDrops = false;  // screen_requests.cpp
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:
+            rules.listed = {1, 2, 3, 4, 5, 6, 7};  // 0x1404aec40
+            rules.aboveIsPlainGroup = 1;
+            rules.flickering = 22;
+            rules.flickers = ExeImage::kHere | 0x1404f69d0;
+            break;
         case LucaGame::Air:
             rules.listed = {1, 2, 4, 5, 6, 7, 8};  // 0x140498470
             rules.groups = 9;
@@ -223,12 +242,12 @@ void Screen::setUpPictures() {
     list_.add(tasksNode());
     oldList_.add(renderedTasksNode());
     for (const int group : rules_.listed) {
-        const uint8_t above = rules_.aboveIsGroup ? static_cast<uint8_t>(group == 4 ? 5 : group) : 0;
+        const uint8_t above = rules_.aboveIsGroup ? static_cast<uint8_t>(group == 4 ? 5 : group) : rules_.aboveIsPlainGroup != 0 ? static_cast<uint8_t>(group) : 0;
         for (int i = 0; i < perGroup(); ++i) {
             place(group, i);
             const size_t at = static_cast<size_t>(group * perGroup() + i);
             pictures_[at]->above = above;
-            if (rules_.aboveIsGroup) oldPictures_[at]->above = above;
+            if (rules_.aboveIsGroup || rules_.aboveIsPlainGroup == 2) oldPictures_[at]->above = above;
         }
     }
 
@@ -269,6 +288,13 @@ void Screen::setUpPictures() {
 
     if (rules_.optionalPicture >= 0) optional_ = pictures_.at(static_cast<size_t>(rules_.optionalPicture)).get();
     if (rules_.placesByName) readPlacesByName();
+    if (rules_.flickers != 0 && engine_.exe) {
+        for (uint64_t at = rules_.flickers; flickers_.empty() || flickers_.back().last == 0; at += 12) {
+            const Bytes key = engine_.exe->read(at, 12);
+            const auto n = [&key](size_t i) { return static_cast<int16_t>(readLE16(key.data() + 2 * i)); };
+            flickers_.push_back({n(0), n(1), n(2), n(3), n(4), n(5)});
+        }
+    }
 }
 
 // ScreenRules::placesByName: the end of CARTAGRA.exe's set-up, 0x1403c3151 to 0x1403c3476, puts 35 names with a number each
@@ -638,6 +664,14 @@ bool Screen::load(Image& image) {
 
     const GameFiles& files = *engine_.files;
     toMiddle(true);
+    if (rules_.figuresY != 0.0f) {
+        if (image.inScene.layer == 1 || files.inFirstArchive("CHARCG", image.picture)) {
+            image.place[1].put(static_cast<float>(width / 2), rules_.figuresY);
+        } else if (static_cast<int>(image.centreX[0]) != 0 || static_cast<int>(image.centreY[0]) != 0) {
+            image.place[1].put(static_cast<float>(width / 2), static_cast<float>(height / 2));
+        }
+    }
+    if (rules_.figureWord != 0) placeByWords(image);
     // CARTAGRA.exe 0x1403c3586 to 0x1403c35fa. The archive is asked about the number that was asked for.
     for (int group : rules_.orderedByNumber) {
         if (image.inScene.layer == group) image.order = image.inScene.number;
@@ -678,7 +712,17 @@ bool Screen::load(Image& image) {
         image.distance = halfToFloat(SaveWriter::toHalf(static_cast<float>(static_cast<double>(number) / 100.0)));
     }
 
-    if (rules_.eventPicturesScroll && files.inFirstArchive("EVENTCG", id)) {
+    if (rules_.flickering != 0 && image.picture == rules_.flickering && !flickers_.empty()) {
+        image.list.parts = nullptr;
+        image.list.next = image.list.again = flickers_.data();
+        image.list.until = engine_.motion.now;
+    }
+
+    bool scrolls = rules_.eventPicturesScroll;
+    if (scrolls && rules_.stillEvents != 0) {
+        scrolls = engine_.script().variable(2) == 0 && !beginsWith(name, engine_.exe->string(rules_.stillEvents));
+    }
+    if (scrolls && files.inFirstArchive("EVENTCG", id)) {
         const int start = static_cast<int>(files.value(FileKind::Images, image_value::kStartY, id));
         if (!rules_.early && image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
         else if (image.canvasHeight() > height) evScroll_->setTall(&image, start);
@@ -688,8 +732,27 @@ bool Screen::load(Image& image) {
                         (image.alpha.state != Fader<int>::Rising || image.alpha.delay == 0.0f);
     if (!onShow) image.show(0, 0);
     image.leavesAtEnd = true;
+    if (rules_.figureWord != 0 && image.picture > 10000 && image.picture < 12000 && engine_.script().context().notAtEnd)
+        image.centreX.fill(static_cast<float>(image.canvasWidth() / 2));
     image.setPlace3(0.0f, 0.0f);
     return true;
+}
+
+// ScreenRules::figureWord, 0x14033d7e6 to 0x14033dbbb.
+void Screen::placeByWords(Image& image) {
+    const ExeImage& exe = *engine_.exe;
+    const std::string name = engine_.files->name(FileKind::Images, image.picture);
+    if (beginsWith(name, exe.string(rules_.figureWord)) || (!image.asked.updating && (image.centreX[0] != 0.0f || image.centreY[0] != 0.0f)))
+        image.place[1].put(static_cast<float>(width / 2), static_cast<float>(height / 2));
+    if (name.size() < 6 || !beginsWith(name, "CG") || !beginsWith(std::string_view(name).substr(3), "_SI")) return;
+    int part = 0;
+    for (const auto& [word, times] : rules_.wideNames) {
+        if (beginsWith(name, exe.string(word))) {
+            part = width * times / 1280;
+            break;
+        }
+    }
+    image.place[1].x.put(static_cast<float>(part));
 }
 
 }  // namespace nyan::luca

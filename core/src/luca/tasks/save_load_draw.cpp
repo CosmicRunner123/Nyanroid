@@ -43,12 +43,16 @@ struct Picture {
 struct Colours {
     Picture background, empty, frame;
     uint32_t hint = 0, greyBox = 0, greyText = 0;
+    uint32_t hintBelow = 0, greyBoxBelow = 0;  // 0 = as above
     uint32_t mark = 0, markBelow = 0, now = 0;
     uint32_t box = 0;    // of the head (where the game draws one)
     uint32_t dots = 0;
     uint32_t light = 0;  // over the place under the cursor, without alpha
     uint32_t strip = 0;  // drawHead(): at the pages' sides
     uint32_t frameTurn = 0xffffffff;  // of the buttons that turn the pages
+    uint32_t emptyColour = 0;         // 0 = the picture's own
+    uint32_t outline = 0;             // of the place's number; 0 = see Look::outlineInHintColour
+    uint32_t boxLight = 0xffffffff;   // of the head's inner box
 };
 
 // The three languages' texts in the exe.
@@ -115,6 +119,7 @@ struct SaveLoad::Look {
     uint32_t emptyAlpha = 0;                       // 0 = as it is
     bool hintWidths = false;
     std::array<std::array<int, kMostLanguages>, 3> widths{};    // of the hints 0, 1 and 2
+    bool closeAsWide = false;                      // the hint to close is as wide in every language as in the one with the longest word
     Picture quickBackground, underFrame, savedFrame, pen;
     Addresses memoHint{};                          // what stands where a comment is missing
 
@@ -127,12 +132,18 @@ struct SaveLoad::Look {
     int turnMargin = 6, turnMargin1280 = 6;
     int turnSize = 40;                             // 0 = half the picture's width
     int turnOver = 40;                             // how far down the light one is in the picture
+    int turnTop = 0;                               // 0 = by the pages' middle
+    int turnRight = 0;                             // how much more is free at the right side
+    int turnDown = 0;
+    bool turnGlows = false;                        // but as bright as the cursor's glow while no mouse is used
     bool turnTouchMore = false;
     bool turnFaint = false;                        // drawn in one colour, half as strong without the pointer
     bool turnPlain = false;                        // drawn without what moves a picture (0x140113cd0)
 
     // drawMarks()
-    int rowRadius = 0, nowRadius = 0;              // 0 = 8 at 1280, larger on larger screens
+    int rowRadius = -1, nowRadius = -1;            // -1 = 8 at 1280, larger on larger screens
+    bool rowInFoot = false;                        // the row is as high as the hints' line, whatever the marks are
+    int nowLower = 0;                              // the box of this page's mark is so much less high
     int rowDown = 1, rowMore = 0;
     int nowIn = 2, nowDown = 3;
     int numberDown1280 = 2, numberDown = -1;       // against the middle
@@ -140,16 +151,24 @@ struct SaveLoad::Look {
     // drawFrame()
     enum class Frame { Light, LightAndLine, Pictures } frame = Frame::Light;
     int frameOut = 1;
+    int framePercent = 100;                        // of the frame's picture
+    int frameLight = 32;                           // how strong the light over the place is at most
 
     // drawInfo(): the head's box.
     bool boxEachTime = true;                       // else prepareLook() has drawn it into infoBox_
     bool hasBox = true;
     int boxX = 0xda, boxAround = 5, boxWidth = 0x40c;
-    int dotsSize = 0x1c;
+    int dotsSize = 0x1c, dotsDown = 0;
     uint64_t dotsText = 0;
     // Number and date.
     bool rightAligned = false;                     // they end at x = 0x186, and the quick save has no name
     int left = 0x10, down = 5, quickDown = 0x11;
+    int middleOf = 0;                              // the number stands in the middle of so much, as the word for the quick save would
+    int numberTop = 0, dateTop = 0, timeTop = 0;   // with middleOf
+    int dateEnd = 0;                               // a date of less than `dateMost` ends here, the time with it
+    int dateMost = 0;
+    int timeAcrossEnglish = 74;                    // at 1280
+    uint64_t frenchDate = 0, frenchMonths = 0;     // planetarian_SnowGlobe.exe: the day first, in small letters, narrower where it is long
     bool outlineInHintColour = false;              // else the outline of the number is of colour 0, which nobody sees
     int fixedDateSize = 0;                         // 0 = 0x18 at 1280, 0x26 on others
     int fixedNumberSize = 0;                       // 0 = 32 at 1280, larger on larger screens
@@ -164,6 +183,8 @@ struct SaveLoad::Look {
     uint64_t styledStart = 0, styledStart2 = 0, styledSize = 0, noNewLineTag = 0;
 
     static Look kanon();
+    static Look harmonia();
+    static Look snowGlobe();
     static Look air();
     static Look lunaria();
     static Look cartagra();
@@ -184,6 +205,61 @@ SaveLoad::Look SaveLoad::Look::kanon() {
     look.months = 0x140573ff0;
     look.quickNames = {0x14049bb30, 0x14049bb20, 0x14049bb60};
     look.styledStart = 0x14049d4e8, look.styledSize = 0x14049d4d8, look.noNewLineTag = 0x14049d518;
+    return look;
+}
+
+// HarmoniaFHD.exe 0x1402f6830 and the functions behind it (0x1402f7400, 0x1402f7960, 0x1402f89c0, 0x1402f8b10, 0x1402f8d10, 0x1402f90e0).
+SaveLoad::Look SaveLoad::Look::harmonia() {
+    constexpr auto at = [](uint64_t address) { return ExeImage::kHere | address; };
+    Look look;
+    look.load = {.background = {0xfa64}, .empty = {0xfa67}, .frame = {0xfa6a}, .hint = 0xff965a0f, .greyBox = 0x8085491b, .greyText = 0x50ffffff,
+                 .mark = 0xffb48c5a, .markBelow = 0xffd7b982, .now = 0xff965a0f, .box = 0xff965a0f, .dots = 0xffd7b982, .light = 0xfff5a0,
+                 .strip = 0x20c8ffff};
+    look.save = {.background = {0xfafe}, .empty = {0xfb01}, .frame = {0xfb02}, .hint = 0xff5028a5, .greyBox = 0x805028a5, .greyText = 0x50ffffff,
+                 .mark = 0xff8269be, .markBelow = 0xff9691c8, .now = 0xff5028a5, .box = 0xff5028a5, .dots = 0xff9691c8, .light = 0xb4b4ff,
+                 .strip = 0x20ffc8c8};
+    look.hintWidths = look.closeAsWide = true;
+    look.widths = {{{0xb3, 0xb3, 0}, {0xb0, 0xb0, 0}, {}}};
+    look.stripGap = 42, look.stripWidth = 24, look.stripMore = 2;
+    look.turnMargin = look.turnMargin1280 = 48, look.turnRight = -3, look.turnSize = 60, look.turnOver = 60, look.turnTop = 606;
+    look.rowInFoot = true, look.rowDown = 0, look.nowIn = 3, look.nowDown = 6, look.nowLower = 4, look.numberDown1280 = look.numberDown = 1;
+    look.frameOut = 2;
+    look.boxEachTime = false, look.boxX = 374, look.boxAround = 25, look.boxWidth = 1488, look.dotsSize = 38, look.dotsDown = 64;
+    look.dotsText = at(0x140484880);
+    look.outlineInHintColour = true;
+    look.middleOf = 374, look.numberTop = 31, look.dateTop = 90, look.timeTop = 140, look.dateEnd = 340, look.dateMost = 324;
+    look.numberFormat = at(0x140484944), look.englishDate = at(0x1404849b0), look.timeFormat = at(0x140484958), look.dateFormat = at(0x140484968);
+    look.months = at(0x140559c80);
+    look.quickNames = {at(0x140483070), at(0x1404830a0), at(0x140483090)};
+    look.textX = 378, look.chapterSize = 38, look.chapterDown = 26, look.wordsDown = 78;
+    look.styledStart = at(0x140484980), look.styledSize = at(0x1404849c8), look.noNewLineTag = at(0x1404849bc);
+    return look;
+}
+
+// planetarian_SnowGlobe.exe 0x14031eaa0 and the functions behind it (0x14031f320, 0x140320720, 0x140320880, 0x140320a60, 0x140321220,
+// 0x140321fe0).
+SaveLoad::Look SaveLoad::Look::snowGlobe() {
+    constexpr auto at = [](uint64_t address) { return ExeImage::kHere | address; };
+    Look look;
+    look.load = {.background = {0, at(0x1404ac7c0)}, .empty = {0, at(0x1404ac7a8)}, .frame = {0xfa5e}, .hint = 0xffffd269, .greyBox = 0x50ffd269,
+                 .greyText = 0x80ffffff, .hintBelow = 0xffaa7300, .greyBoxBelow = 0x50aa7300, .mark = 0x64c82832, .markBelow = 0x50e6505a,
+                 .now = 0xffff323c, .box = 0x50c8323c, .dots = 0xffc8323c, .light = 0xe1ffff, .strip = 0x10c8ffff, .emptyColour = 0xffc8323c,
+                 .outline = 0xffbe7878, .boxLight = 0xb4fff0f0};
+    look.save = {.background = {0, at(0x1404ac7d8)}, .empty = {0, at(0x1404ac7a8)}, .frame = {0xfa5e}, .hint = 0xffffd269, .greyBox = 0x50ffd269,
+                 .greyText = 0x80ffffff, .hintBelow = 0xffaa7300, .greyBoxBelow = 0x50aa7300, .mark = 0x648200c8, .markBelow = 0x50aa50e1,
+                 .now = 0xff8200a7, .box = 0x508200e6, .dots = 0xff8200e6, .light = 0x7d9bff, .strip = 0x10ffc8c8, .emptyColour = 0xff8200c8,
+                 .outline = 0xffa06ed2, .boxLight = 0xb4f0f0ff};
+    look.stripGap = 10, look.stripWidth = 16, look.stripMore = 1;
+    look.turnSheet = 0, look.turnMargin = look.turnMargin1280 = 0, look.turnSize = 0, look.turnOver = 0, look.turnDown = 2;
+    look.turnFaint = look.turnGlows = true;
+    look.rowRadius = 0, look.nowRadius = 18, look.rowDown = 1, look.nowIn = 2, look.nowDown = 3, look.numberDown1280 = look.numberDown = 2;
+    look.frameOut = 0, look.framePercent = 60, look.frameLight = 40;
+    look.boxX = 218, look.boxAround = 5, look.boxWidth = 1020, look.dotsSize = 30, look.dotsText = at(0x1404ac8b0);
+    look.timeAcrossEnglish = 78;
+    look.numberFormat = at(0x1404ac934), look.englishDate = at(0x1404ac978), look.timeFormat = at(0x1404ac940), look.dateFormat = at(0x1404ac950);
+    look.months = at(0x140584ee0), look.frenchDate = at(0x1404ac968), look.frenchMonths = at(0x140584e80);
+    look.quickNames = {at(0x1404aa468), at(0x1404aa458), at(0x1404ac928), at(0x1404aa480), at(0x1404aa4c0)};
+    look.textX = 218, look.chapterSize = 30, look.chapterDown = 5, look.wordsDown = 43;
     return look;
 }
 
@@ -315,12 +391,14 @@ SaveLoad::Look SaveLoad::Look::littleBusters() {
 const SaveLoad::Look& SaveLoad::look() const {
     static const Look kanon = Look::kanon(), air = Look::air(), lunaria = Look::lunaria(), cartagra = Look::cartagra(),
                       summerPockets = Look::summerPockets(), loopers = Look::loopers(),
-                      littleBusters = Look::littleBusters();
+                      littleBusters = Look::littleBusters(), harmonia = Look::harmonia(), snowGlobe = Look::snowGlobe();
     switch (rules_.look) {
         case SaveLoadRules::Look::LittleBusters: return littleBusters;
         case SaveLoadRules::Look::SummerPockets: return summerPockets;
         case SaveLoadRules::Look::Loopers: return loopers;
         case SaveLoadRules::Look::Air: return air;
+        case SaveLoadRules::Look::Harmonia: return harmonia;
+        case SaveLoadRules::Look::SnowGlobe: return snowGlobe;
         case SaveLoadRules::Look::Lunaria: return lunaria;
         case SaveLoadRules::Look::Cartagra: return cartagra;
         case SaveLoadRules::Look::Kanon: break;
@@ -342,7 +420,7 @@ void SaveLoad::openLook() {
     const Colours& colours = mode() == kSave ? look.save : look.load;
     const auto open = [this](const Picture& picture) {
         if (picture.id != 0) return track(images_.open(picture.id));
-        if (picture.name != 0) return track(images_.open(exeName(picture.name, 0)));
+        if (picture.name != 0) return track(images_.open(exeName(picture.name, width)));
         return PicturePointer<Image>();
     };
     const auto openOwn = [this](Image& image, const Picture& picture) {
@@ -361,7 +439,18 @@ void SaveLoad::openLook() {
     if (look.hintWidths) {
         leftHints_.setWidths(kDeleteHint, look.widths[kDeleteHint]);
         leftHints_.setWidths(kNewestHint, look.widths[kNewestHint]);
-        rightHints_.setWidths(kCloseHint, look.widths[kCloseHint]);
+        std::array<int, kMostLanguages> close = look.widths[kCloseHint];
+        if (look.closeAsWide) {
+            const std::array<std::u16string, kMostLanguages> words = text(FixedText::HintClose);
+            int widest = 0;
+            for (int i = 0; i < languageCount(engine_.game); ++i) {
+                const int size = engine_.style->guide.size[static_cast<size_t>(i)];
+                const TextFont* const font = engine_.fonts->find(size);
+                if (font) widest = std::max(widest, size + engine_.fonts->width(*font, static_cast<float>(size), words[static_cast<size_t>(i)], i));
+            }
+            close.fill(widest);
+        }
+        rightHints_.setWidths(kCloseHint, close);
     }
 
     background_ = open(colours.background);
@@ -369,12 +458,13 @@ void SaveLoad::openLook() {
     background2_ = open(look.quickBackground);
     empty_ = open(colours.empty);
     if (Image* picture = empty_.get(); picture && look.emptyAlpha != 0) setAlphas(*picture, look.emptyAlpha);
+    if (Image* picture = empty_.get(); picture && colours.emptyColour != 0) paint(*picture, colours.emptyColour);
     savedFrame_ = open(look.savedFrame);
     openOwn(frame_, colours.frame);
     openOwn(underFrame_, look.underFrame);
 
-    leftHints_.setColours(colours.hint, colours.hint);
-    leftHints_.setTextColours({0xffffffff, 0xffffffff, 0}, {colours.greyBox, colours.greyBox}, {colours.greyText, colours.greyText, 0});
+    leftHints_.setColours(colours.hint, colours.hintBelow != 0 ? colours.hintBelow : colours.hint);
+    leftHints_.setTextColours({0xffffffff, 0xffffffff, 0}, {colours.greyBox, colours.greyBoxBelow != 0 ? colours.greyBoxBelow : colours.greyBox}, {colours.greyText, colours.greyText, 0});
     rightHints_.copyColours(leftHints_);
     markColour_ = colours.mark;
     markColourBelow_ = colours.markBelow;
@@ -503,9 +593,9 @@ void SaveLoad::drawInfoBox(int top) {
     const float x = static_cast<float>(look.boxX), y = static_cast<float>(top + look.boxAround);
     const float w = static_cast<float>(look.boxWidth + 8 * width / 0x500), h = static_cast<float>(headHeight_ - 2 * look.boxAround);
     engine_.parts->frame(4, x, y, w, h, 0, 0x64ffffff);
-    engine_.parts->frame(4, x, y, w, h, 1, 0xffffffff);
+    engine_.parts->frame(4, x, y, w, h, 1, colours.boxLight);
     if (const TextFont* font = engine_.fonts->find(look.dotsSize)) {
-        const int down = look.boxAround + look.dotsSize;  // 0x21; LUNARiA.exe 0x30
+        const int down = look.dotsDown != 0 ? look.dotsDown : look.boxAround + look.dotsSize;  // 0x21; LUNARiA.exe 0x30
         engine_.fonts->draw(*font, static_cast<float>(look.boxX + 4 * width / 0x500), static_cast<float>(top + down - 3 * width / 0x500),
                             static_cast<float>(look.dotsSize), colours.dots, utf8ToUtf16(exeText(look.dotsText)));
     }
@@ -519,14 +609,14 @@ void SaveLoad::addTurnButtons(int y) {
     if (!sheet) return;
     const int size = look.turnSize != 0 ? look.turnSize : static_cast<int>(sheet->width) / 2;
     const int margin = width == 0x500 ? look.turnMargin1280 : look.turnMargin;
-    const int top = look.turnSize != 0 ? y - 0x13 : y - size / 2;
+    const int top = look.turnTop != 0 ? look.turnTop : (look.turnSize != 0 ? y - 0x13 : y - size / 2) + look.turnDown;
     const auto s = static_cast<int16_t>(size), over = static_cast<int16_t>(look.turnOver);
     std::vector<ItemSelect::ItemSource> buttons(2);
     for (size_t i = 0; i < 2; ++i) {
         ItemSelect::ItemSource& source = buttons[i];
         const auto from = static_cast<int16_t>(i == 0 ? 0 : size);
         source.used = true;
-        source.x = i == 0 ? margin : width - size - margin;
+        source.x = i == 0 ? margin : width - size - margin - look.turnRight;
         source.y = top;
         source.normal = source.over = sheet;
         source.normalCut = {from, 0, s, s};
@@ -555,12 +645,13 @@ void SaveLoad::drawMarks(int current, int count, int x, int y, int w, int h, flo
     if (mode() == kQuickLoad) return;
     const Look& look = this->look();
     const int radius = 8 * width / 0x500;
+    if (look.rowInFoot) h = engine_.style->guide.lineHeight, y = height - h;  // HarmoniaFHD.exe 0x1402f90e0
     const int top = y + look.rowDown;
     const auto number = [](int value) { return static_cast<float>(value); };
-    engine_.parts->frame(look.rowRadius != 0 ? look.rowRadius : radius, number(x), number(top), number(w), number(h + look.rowMore), 1, markColour_,
+    engine_.parts->frame(look.rowRadius >= 0 ? look.rowRadius : radius, number(x), number(top), number(w), number(h + look.rowMore), 1, markColour_,
                          markColourBelow_);
-    engine_.parts->frame(look.nowRadius != 0 ? look.nowRadius : radius, at + number(look.nowIn), number(y + look.nowDown),
-                         number(markWidth - 2 * look.nowIn), number(h - 2 * look.nowIn), 1, nowColour_);
+    engine_.parts->frame(look.nowRadius >= 0 ? look.nowRadius : radius, at + number(look.nowIn), number(y + look.nowDown),
+                         number(markWidth - 2 * look.nowIn), number(h - 2 * look.nowIn - look.nowLower), 1, nowColour_);
     Image* const numbers = numbers_.get();
     if (!numbers) return;
     for (int i = 0; i < count; ++i) {
@@ -574,7 +665,7 @@ void SaveLoad::drawMarks(int current, int count, int x, int y, int w, int h, flo
 
 // Kanon.exe 0x14007dc70, CARTAGRA.exe 0x1403784a0, LUNARiA.exe 0x14007d6e0, AIR.exe 0x14007e5c0: light while the pointer is on
 // it, or a finger is held on it.
-void SaveLoad::drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& /*cursor*/) {
+void SaveLoad::drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const Look& look = this->look();
     bool light = item.touched;
     const ItemSelect* const list = item.page ? &item.page->list : item.list;
@@ -586,10 +677,13 @@ void SaveLoad::drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& /*curs
     }
     if (look.turnFaint) {
         // The glow under the cursor stays at its beginning meanwhile.
-        if (ItemSelect::Page* page = list_.pageAt(list_.page)) page->cursor.since = engine_.clock->counter() + static_cast<double>(list_.glowLead);
+        const bool glows = look.turnGlows && !light && engine_.input->device != Device::Mouse;
+        const int faint = glows ? list_.glow(cursor) : 0x80;
+        ItemSelect::Page* const page = list_.pageAt(list_.page);
+        if (page && !glows) page->cursor.since = engine_.clock->counter() + static_cast<double>(list_.glowLead);
         if (!item.normal) return;
         paint(*item.normal, (mode() == kSave ? look.save : look.load).frameTurn);
-        item.normal->drawPlain(light ? 0xff : 0x80);
+        item.normal->drawPlain(light ? 0xff : faint);
         return;
     }
     Image* const picture = light ? item.over : item.normal;
@@ -647,7 +741,7 @@ void SaveLoad::drawInfo(int number, bool known) {
         }
     }
 
-    const uint32_t outline = look.outlineInHintColour ? colours.hint : 0;
+    const uint32_t outline = colours.outline != 0 ? colours.outline : look.outlineInHintColour ? colours.hint : 0;
     const auto draw = [&](float x, float y, int size, const std::u16string& text, uint32_t colour) {
         if (const TextFont* font = fonts.find(size)) fonts.draw(*font, x, y, real(size), colour, text);
     };
@@ -668,7 +762,17 @@ void SaveLoad::drawInfo(int number, bool known) {
     if (memo_) prepareMemo(number, shown);
 
     // ---- the number
-    if (look.rightAligned) {
+    std::array<std::u16string, kMostLanguages> names;
+    for (size_t i = 0; i < names.size(); ++i) names[i] = utf8ToUtf16(exeText(look.quickNames[i]));
+    if (look.middleOf != 0) {
+        // HarmoniaFHD.exe: every number begins where the Japanese word for the quick save does.
+        const int left = (look.middleOf - widthOf(46, names[0])) / 2;
+        const int which = number < rules_.quick() ? -1 : languageWithText(names, language);
+        if (number < rules_.quick())
+            drawOutlined(real(left), real(look.numberTop), 32 * width / 0x500, utf8ToUtf16(formatted(exeText(look.numberFormat), {number})));
+        else if (which >= 0)
+            drawOutlined(real(left), real(look.numberTop), width == 0x500 ? 27 : 46, names[static_cast<size_t>(which)]);
+    } else if (look.rightAligned) {
         if (number < rules_.quick()) {
             const std::u16string text = utf8ToUtf16(formatted(exeText(look.numberFormat), {number}));
             draw(real(kRightEnd - widthOf(look.fixedNumberSize, text)), real(20 * width / 0x500 + 8), look.fixedNumberSize, text, 0xffffffff);
@@ -677,8 +781,6 @@ void SaveLoad::drawInfo(int number, bool known) {
         drawOutlined(real(look.left), real(8 * width / 0x500 + look.down + top), 32 * width / 0x500,
                      utf8ToUtf16(formatted(exeText(look.numberFormat), {number})));
     } else {
-        std::array<std::u16string, kMostLanguages> names;
-        for (size_t i = 0; i < 3; ++i) names[i] = utf8ToUtf16(exeText(look.quickNames[i]));
         const int which = languageWithText(names, language);
         if (which >= 0) drawOutlined(real(look.left), real(top + look.quickDown), width == 0x500 ? 0x1b : 0x28, names[static_cast<size_t>(which)]);
     }
@@ -696,7 +798,12 @@ void SaveLoad::drawInfo(int number, bool known) {
     // ---- the date
     const SaveDate& date = info.date;
     std::u16string day;
-    if (english) {
+    const bool french = look.frenchDate != 0 && language == static_cast<int>(Language::French);
+    if (french) {
+        const unsigned month = static_cast<unsigned>(date.month) - 1u;
+        const std::string name = exeText(engine_.exe->pointer(look.frenchMonths + 8u * static_cast<uint64_t>(month > 11u ? 0u : month)));
+        day = utf8ToUtf16(formatted(exeText(look.frenchDate), {date.day, name, date.year}));
+    } else if (english) {
         const unsigned month = static_cast<unsigned>(date.month) - 1u;
         const std::string format = exeText(look.englishDate);  // (fails for an unknown build, before the table is read)
         const std::string name = exeText(engine_.exe->pointer(look.months + engine_.exe->pointerSize() * static_cast<uint64_t>(month > 11u ? 0u : month)));
@@ -705,7 +812,22 @@ void SaveLoad::drawInfo(int number, bool known) {
         day = utf8ToUtf16(formatted(exeText(look.dateFormat), {date.year, date.month, date.day}));
     }
     const std::u16string time = utf8ToUtf16(formatted(exeText(look.timeFormat), {date.hour, date.minute, date.second}));
-    if (look.rightAligned) {
+    if (french) {
+        // At most 200 pixels wide, by making the letters narrower.
+        constexpr int kSize = 24;
+        const int down = 56 * width / 0x500 + look.down + top;
+        if (const TextFont* const font = fonts.find(kSize)) {
+            StringLook narrow = StringLook::plain(real(kSize), 0xffffffff);
+            narrow.width = 200.0f * real(kSize) / std::max(200.0f, real(widthOf(kSize, day)));
+            fonts.draw(*font, 10.0f, real(down), narrow, day);
+        }
+        draw(real(205 - widthOf(kSize, time)), real(down + 32), kSize, time, 0xffffffff);
+    } else if (look.dateEnd != 0) {
+        const int size = width == 0x500 ? 0x18 : 0x26, wide = widthOf(size, day);
+        const int left = wide < look.dateMost ? look.dateEnd - wide : look.left;
+        draw(real(left), real(look.dateTop), size, day, 0xffffffff);
+        draw(real(left + wide - widthOf(size, time)), real(look.timeTop), size, time, 0xffffffff);
+    } else if (look.rightAligned) {
         const int size = look.fixedDateSize;
         draw(real(kRightEnd - widthOf(size, day)), 125.0f, size, day, 0xffffffff);
         draw(real(kRightEnd - widthOf(size, time)), real(32 * width / 0x500 + 0x7d), size, time, 0xffffffff);
@@ -713,14 +835,14 @@ void SaveLoad::drawInfo(int number, bool known) {
         const int size = width == 0x500 ? 0x18 : 0x26;
         const int down = 56 * width / 0x500 + look.down + top;
         draw(real(look.left), real(down), size, day, 0xffffffff);
-        const int across = english ? 74 * width / 0x500 : widthOf(size, day) - widthOf(size, time);
+        const int across = english ? look.timeAcrossEnglish * width / 0x500 : widthOf(size, day) - widthOf(size, time);
         draw(real(across + look.left), real(32 * width / 0x500 + down), size, time, 0xffffffff);
     }
 
     // ---- the chapter
     {
         // LUNARiA.exe sets the language to English for this one line.
-        const int spoken = look.englishChapter ? 1 : std::min(language, 2);
+        const int spoken = look.englishChapter ? 1 : std::min(language, languageCount(engine_.game) - 1);
         const Language before = engine_.language;
         if (look.englishChapter) fonts.setLanguage(spoken);
         const int down = 7 * width / 0x500 + look.chapterDown + top - (spoken == 1 ? 1 : 0);
@@ -734,7 +856,7 @@ void SaveLoad::drawInfo(int number, bool known) {
     if (number != wordsOf_ || language != wordsLanguage_) {
         words_.clear();
         words_.language = language;
-        std::string text = info.pages[static_cast<size_t>(std::min(language, 2))].text;
+        std::string text = info.pages[static_cast<size_t>(std::min(language, languageCount(engine_.game) - 1))].text;
         // One speaker's lines are smaller in the script; here they are as large as all the others, and in one piece.
         if (const std::string start = exeText(look.styledStart); findAnyCase(text, start) == 0) {
             removeAll(text, exeText(look.styledSize));
@@ -770,9 +892,9 @@ void SaveLoad::drawFrame(int x, int y, int alpha) {
     switch (look.frame) {
         case Look::Frame::Light:
             frame_.setPlace(left, top);
-            frame_.drawPlain(alpha);
+            frame_.drawPlain(alpha * look.framePercent / 100);
             engine_.canvas->fillRectAtTask(real(left), real(top), real(wide + 2 * look.frameOut), real(high + 2 * look.frameOut),
-                                           withAlpha(alpha * 32 / 0xff, colours.light), kModeAdd);
+                                           withAlpha(alpha * look.frameLight / 0xff, colours.light), kModeAdd);
             return;
         case Look::Frame::LightAndLine:
             engine_.canvas->fillRectAtTask(real(x), real(y), real(wide), real(high), withAlpha(alpha * 16 / 0xff, colours.light), kModeAdd);

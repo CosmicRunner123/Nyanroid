@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image.hpp"
@@ -54,6 +55,10 @@ public:
     static Layout layout(const Rect& rows, int width, int titleWidth, int titleHeight, int hintGap, bool hintOver);
     static std::array<Rect, 5> shadeRects(int width, int height, const Rect& page, int row);
     static std::array<int, 2> markPlace(int width, int left, int top, int height);
+
+    // The options are on show with their second page, whose sample of the texts stays lighter.
+    static bool overOptionsNow(Engine& engine);
+    static void drawShadeOverOptions(Engine& engine, int shade, const std::function<int()>& now);
 
 private:
     int* switches() const;

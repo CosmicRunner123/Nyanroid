@@ -52,6 +52,7 @@ struct MusicRules {
     int plate = 0;                         // Bars: behind the title at the bottom
     uint64_t unheardText = 0;              // where the exe has what stands for the title of a piece not heard yet
     // ---- the list
+    bool unread = false;                   // the page of this exe isn't written yet: only its MAIN says so
     int rowCount = 6;
     int stepX = 0, stepY = 0, itemWidth = 0, itemHeight = 0;
     int listWidth = 0, listY = 0;          // the list stands in the middle

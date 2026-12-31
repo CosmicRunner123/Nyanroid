@@ -128,6 +128,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
     default:
         break;
     }
+    if (game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi) rules.readTextsOn = 0;
     return rules;
 }
 

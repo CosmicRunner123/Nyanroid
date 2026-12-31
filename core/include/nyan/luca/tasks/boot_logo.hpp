@@ -26,18 +26,25 @@ struct BootLogoRules {
         uint64_t name = 0;    // where the exe has its name instead, with "%s" for a word and "%d" for the task's width
         int holdUnits = 120;  // how long it stays when it is there
         int fadeOut = 60;     // frames
+        bool pauses = true;    // pauseUnits come after it
         bool toBlack = false;  // goes to black instead of white, and what covers it when it is skipped is black, too
         bool says = false;     // the text comes with this one, and not with the first
     };
     std::vector<Logo> logos;
     int fadeIn = 60;       // frames
     int pauseUnits = 0;    // between two logos, on white
+    // The last logo goes to white if this variable is set, else to black. 0 = none. HarmoniaFHD.exe 0x1402dba7d.
+    int whiteIfSet = 0;
     uint64_t nameWord = 0;  // where the exe has the word for the names' "%s"
 
     // Where the exe has the text that is shown with the first one: Japanese, English, Chinese. 0 = none.
     std::array<uint64_t, kMostLanguages> texts{};
     bool wideTexts = false;           // they are UTF-16
     uint32_t textColour = 0xff000000;
+    bool textsShown = true;           // false: they are only filled in; a picture shows what they say
+    // The picture before the one that says something is kept once more. planetarian_SnowGlobe.exe 0x14030124e
+    bool keepsBeforeWords = false;
+    bool takesInput = false;          // also without LanguageKey::WithInput. KOUSAI_TOSHI.exe 0x140343c4c
     int textWidth = 0;                // 0: 1155 pixels of a task 1280 wide
     int lineSpacing = -1;             // -1: the style's
     // A picture that lies over everything from the beginning to the end; 0 = none.

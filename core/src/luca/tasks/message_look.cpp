@@ -15,7 +15,7 @@ std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine)
     switch (engine.game) {
     case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon: return kanonMessageLook(window, engine);
-    case LucaGame::KousaiToshi:  // UNREAD
+    case LucaGame::KousaiToshi: return kousaiMessageLook(window, engine);
     case LucaGame::Cartagra: return cartagraMessageLook(window, engine);
     case LucaGame::Lunaria: return lunariaMessageLook(window, engine);
     case LucaGame::SnowGlobe:  // UNREAD

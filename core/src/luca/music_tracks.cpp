@@ -95,6 +95,55 @@ constexpr Record kAir[] = {
     {100026, 1.3125f, {0x491c58, 0x491c58, 0x491c58}}, {100027, 1.0f, {0x491c48, 0x491c78, 0x491c68}},
 };
 
+// HarmoniaFHD.exe 0x14001bff0 (one text for all languages stands under Japanese), planetarian_SnowGlobe.exe 0x14001e860,
+// KOUSAI_TOSHI.exe 0x14001d3b0.
+constexpr Record kHarmonia[] = {
+    {0, 1.0f, {0x480760, 0x480778, 0x480768}}, {100001, 1.0f, {0x480788, 0x0, 0x0}},
+    {100002, 1.0f, {0x480780, 0x0, 0x0}}, {100003, 1.0f, {0x48079c, 0x0, 0x0}},
+    {100004, 1.0f, {0x480794, 0x0, 0x0}}, {100005, 1.0f, {0x4807b8, 0x0, 0x0}},
+    {100006, 1.0f, {0x4807a8, 0x0, 0x0}}, {100007, 1.0f, {0x4807c8, 0x0, 0x0}},
+    {100008, 1.0f, {0x4807c0, 0x0, 0x0}}, {100009, 1.0f, {0x4807d8, 0x0, 0x0}},
+    {100011, 1.0f, {0x47f9c8, 0x0, 0x0}}, {100013, 1.0f, {0x4807d0, 0x0, 0x0}},
+    {100014, 1.0f, {0x4807e8, 0x0, 0x0}}, {100015, 1.0f, {0x4807e0, 0x0, 0x0}},
+    {100016, 1.0f, {0x4807f8, 0x0, 0x0}}, {100018, 5.0f, {0x4807f0, 0x0, 0x0}},
+    {100023, 1.0f, {0x480810, 0x480800, 0x0}},
+};
+constexpr Record kSnowGlobe[] = {
+    {0, 1.0f, {0x4a59b8, 0x4a59c8, 0x4a59c8, 0x4a59c0, 0x4a59f8}},
+    {100001, 0.0f, {0x4a59d0, 0x4a5a40, 0x4a5a40, 0x4a5a00, 0x4a5a00}},
+    {100002, 0.0f, {0x4a5a90, 0x4a5a78, 0x4a5a78, 0x4a5ac8, 0x4a5ac8}},
+    {100003, 0.0f, {0x4a5ab0, 0x4a5b08, 0x4a5b08, 0x4a5ae8, 0x4a5ae8}},
+    {100004, 0.0f, {0x4a5b48, 0x4a5b18, 0x4a5b18, 0x4a5ba8, 0x4a5ba8}},
+    {100005, 0.0f, {0x4a5b70, 0x4a5c20, 0x4a5c20, 0x4a5be8, 0x4a5be8}},
+    {100006, 0.0f, {0x4a5c68, 0x4a5c50, 0x4a5c50, 0x4a5cb0, 0x4a5cb0}},
+    {100007, 0.0f, {0x4a5c80, 0x4a5d08, 0x4a5d08, 0x4a5cd0, 0x4a5cd0}},
+    {100008, 0.0f, {0x4a5d60, 0x4a5d38, 0x4a5d38, 0x4a5d98, 0x4a5d98}},
+    {100009, 0.0f, {0x4a5d88, 0x4a5de0, 0x4a5de0, 0x4a5de0, 0x4a5de0}},
+    {100010, 0.0f, {0x4a5dd0, 0x4a5e20, 0x4a5e20, 0x4a5e00, 0x4a5e00}},
+    {100011, 0.0f, {0x4a5e40, 0x4a5e40, 0x4a5e40, 0x4a5e40, 0x4a5e40}},
+    {100012, 0.0f, {0x4a5e30, 0x4a5e78, 0x4a5e78, 0x4a5e58, 0x4a5e58}},
+    {100015, 0.0f, {0x4a5ea0, 0x4a5e90, 0x4a5e90, 0x4a5ec0, 0x4a5ec0}},
+    {100014, 0.0f, {0x4a5eb0, 0x4a5f00, 0x4a5ee0, 0x4a5f28, 0x4a5f18}},
+};
+constexpr Record kKousaiToshi[] = {
+    {0, 1.0f, {0x5070c8, 0x5070e0, 0x5070d0}}, {100001, 0.0f, {0x507128, 0x0, 0x0}},
+    {100003, 0.0f, {0x5071f8, 0x0, 0x0}}, {100002, 0.0f, {0x507280, 0x0, 0x0}},
+    {100028, 0.0f, {0x507330, 0x0, 0x0}}, {100011, 0.0f, {0x5073c8, 0x0, 0x0}},
+    {100005, 0.0f, {0x5073b8, 0x0, 0x0}}, {100004, 0.0f, {0x507450, 0x0, 0x0}},
+    {100007, 0.0f, {0x5074a0, 0x0, 0x0}}, {100009, 0.0f, {0x507498, 0x0, 0x0}},
+    {100010, 0.0f, {0x5074c0, 0x0, 0x0}}, {100012, 0.0f, {0x5074b0, 0x0, 0x0}},
+    {100006, 0.0f, {0x5074e8, 0x0, 0x0}}, {100020, 0.0f, {0x5074d0, 0x0, 0x0}},
+    {100025, 0.0f, {0x507528, 0x0, 0x0}}, {100024, 0.0f, {0x5075d8, 0x0, 0x0}},
+    {100027, 0.0f, {0x507670, 0x0, 0x0}}, {100019, 0.0f, {0x507658, 0x0, 0x0}},
+    {100023, 0.0f, {0x507688, 0x0, 0x0}}, {100030, 2.0f, {0x507680, 0x0, 0x0}},
+    {100031, 2.0f, {0x507800, 0x5077f8, 0x507840}}, {100032, 2.0f, {0x507940, 0x0, 0x0}},
+    {100026, 0.0f, {0x5079f0, 0x5079d8, 0x507a28}}, {100017, 0.0f, {0x507a08, 0x507a50, 0x507a38}},
+    {100029, 0.0f, {0x507ad0, 0x507b48, 0x507b28}}, {100018, 0.0f, {0x507b90, 0x507b68, 0x507be8}},
+    {100013, 0.0f, {0x507ca0, 0x507c78, 0x507cf8}}, {100014, 0.0f, {0x507cc8, 0x507d50, 0x507d28}},
+    {100022, 0.0f, {0x507da0, 0x507d80, 0x507e10}}, {100016, 0.0f, {0x507dd8, 0x507e60, 0x507e38}},
+    {100015, 0.0f, {0x507ea8, 0x507e88, 0x507ef0}},
+};
+
 // LUNARiA.exe 0x14001d3e0: the two lines of credits of each record above, in the same order.
 constexpr uint32_t kLunariaCredits[][2][kMostLanguages] = {
     {{0x0, 0x0, 0x0}, {0x0, 0x0, 0x0}}, {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}},
@@ -115,6 +164,27 @@ constexpr uint32_t kLunariaCredits[][2][kMostLanguages] = {
     {{0x496cd8, 0x496cb0, 0x496d38}, {0x496f90, 0x496f18, 0x496f50}},
 };
 static_assert(std::size(kLunariaCredits) == std::size(kLunaria));
+
+// KOUSAI_TOSHI.exe 0x14001d3b0, likewise (at +0x90 and +0x118 of a record).
+constexpr uint32_t kKousaiCredits[][2][kMostLanguages] = {
+    {{0x0, 0x0, 0x0}, {0x0, 0x0, 0x0}}, {{0x5070e8, 0x507180, 0x507140}, {0x0, 0x0, 0x0}},
+    {{0x5071c8, 0x507228, 0x507208}, {0x0, 0x0, 0x0}}, {{0x507250, 0x5072c0, 0x507290}, {0x0, 0x0, 0x0}},
+    {{0x5072f8, 0x507378, 0x507340}, {0x0, 0x0, 0x0}}, {{0x5072f8, 0x507378, 0x507340}, {0x0, 0x0, 0x0}},
+    {{0x507420, 0x5073e0, 0x507460}, {0x0, 0x0, 0x0}}, {{0x507420, 0x5073e0, 0x507460}, {0x0, 0x0, 0x0}},
+    {{0x5072f8, 0x507378, 0x507340}, {0x0, 0x0, 0x0}}, {{0x507420, 0x5073e0, 0x507460}, {0x0, 0x0, 0x0}},
+    {{0x507250, 0x5072c0, 0x507290}, {0x0, 0x0, 0x0}}, {{0x507420, 0x5073e0, 0x507460}, {0x0, 0x0, 0x0}},
+    {{0x507420, 0x5073e0, 0x507460}, {0x0, 0x0, 0x0}}, {{0x5072f8, 0x507378, 0x507340}, {0x0, 0x0, 0x0}},
+    {{0x5074f8, 0x507568, 0x507530}, {0x0, 0x0, 0x0}}, {{0x5075a8, 0x507620, 0x5075f0}, {0x0, 0x0, 0x0}},
+    {{0x5070e8, 0x507180, 0x507140}, {0x0, 0x0, 0x0}}, {{0x507420, 0x5073e0, 0x507460}, {0x0, 0x0, 0x0}},
+    {{0x5072f8, 0x507378, 0x507340}, {0x0, 0x0, 0x0}}, {{0x5076e8, 0x5076a0, 0x507758}, {0x507700, 0x5077c8, 0x507780}},
+    {{0x5076e8, 0x507810, 0x5078b0}, {0x507850, 0x507180, 0x507140}}, {{0x5076e8, 0x507810, 0x5078b0}, {0x5078e0, 0x507990, 0x507950}},
+    {{0x5075a8, 0x507620, 0x5075f0}, {0x0, 0x0, 0x0}}, {{0x507aa0, 0x507a68, 0x507af8}, {0x0, 0x0, 0x0}},
+    {{0x5072f8, 0x507378, 0x507340}, {0x0, 0x0, 0x0}}, {{0x507bb8, 0x507c40, 0x507c10}, {0x0, 0x0, 0x0}},
+    {{0x5075a8, 0x507620, 0x5075f0}, {0x0, 0x0, 0x0}}, {{0x507bb8, 0x507c40, 0x507c10}, {0x0, 0x0, 0x0}},
+    {{0x5075a8, 0x507620, 0x5075f0}, {0x0, 0x0, 0x0}}, {{0x5072f8, 0x507378, 0x507340}, {0x0, 0x0, 0x0}},
+    {{0x5071c8, 0x507228, 0x507208}, {0x0, 0x0, 0x0}},
+};
+static_assert(std::size(kKousaiCredits) == std::size(kKousaiToshi));
 
 // The two exes whose code can't be read. Data: the titles, and which files there are. fitted: which title belongs to which file, from
 // the order of both, from which scripts play them and, in SummerPocketsRB.exe, from the painted lists, whose order this is. guess:
@@ -174,12 +244,12 @@ constexpr Record kLoopers[] = {
 
 std::span<const Record> recordsOf(LucaGame game) {
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return kHarmonia;
         case LucaGame::Kanon: return kKanon;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return kKousaiToshi;
         case LucaGame::Cartagra: return kCartagra;
         case LucaGame::Lunaria: return kLunaria;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return kSnowGlobe;
         case LucaGame::Air: return kAir;
         case LucaGame::Loopers: return kLoopers;
         case LucaGame::SummerPocketsRB: return kSummerPockets;
@@ -216,9 +286,10 @@ std::vector<MusicTrack> readMusicTracks(const Services& services) {
     const std::span<const Record> records = exe.knownBuild ? recordsOf(exe.game) : std::span<const Record>();
     if (exe.knownBuild && exe.game == LucaGame::LittleBusters) return readEarlyTracks(*services.exe);
     if (records.empty()) fail("Luca System: the titles of the music can't be read from this build of the exe");
-    const auto text = [&](uint32_t at) {
-        return at ? utf8ToUtf16(services.exe->string(services.exe->base() + uint64_t{at})) : std::u16string();
-    };
+    // The three newest games' addresses are their own exes'; the others' are the reference build's, which ExeImage looks up.
+    const bool own = exe.game == LucaGame::Harmonia || exe.game == LucaGame::SnowGlobe || exe.game == LucaGame::KousaiToshi;
+    const uint64_t base = services.exe->base() | (own ? ExeImage::kHere : 0);
+    const auto text = [&](uint32_t at) { return at ? utf8ToUtf16(services.exe->string(base + uint64_t{at})) : std::u16string(); };
     std::vector<MusicTrack> tracks;
     tracks.reserve(records.size());
     for (const Record& record : records) {
@@ -226,8 +297,9 @@ std::vector<MusicTrack> readMusicTracks(const Services& services) {
         track.number = record.number;
         track.volume = record.volume;
         for (size_t i = 0; i < track.title.size(); ++i) track.title[i] = text(record.titles[i]);
-        if (exe.game != LucaGame::Lunaria) continue;
-        const auto& credits = kLunariaCredits[tracks.size() - 1];
+        const bool kousai = exe.game == LucaGame::KousaiToshi;
+        if (exe.game != LucaGame::Lunaria && !kousai) continue;
+        const auto& credits = kousai ? kKousaiCredits[tracks.size() - 1] : kLunariaCredits[tracks.size() - 1];
         for (size_t line = 0; line < track.credits.size(); ++line) {
             for (size_t i = 0; i < track.title.size(); ++i) track.credits[line][i] = text(credits[line][i]);
         }

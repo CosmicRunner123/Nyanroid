@@ -111,9 +111,15 @@ struct OptionsRules {
     Options defaults;
     bool videoVolume = false;        // there is a seventh volume
     bool skipSpeed = false;          // there is a speed for skipping
-    // LUNARiA.exe (0x1401d7080, 0x140214850): Options::readTexts is a switch where 0 is on and 1 is off.
+    // LUNARiA.exe (0x1401d7080, 0x140214850) and what came after it: Options::readTexts is a switch where 0 is on and 1 is off.
     bool readTextsOffIsOne = false;
     bool ownMissingIsZero = false;   // Kanon.exe, AIR.exe: 0 for the own value if the file ends before it, no default
+    // planetarian_SnowGlobe.exe: the first of the own values are two bytes long (0x140062fb0), and all have what stands here for them
+    // if the file ends before it (0x140063020).
+    int ownWords = 0;
+    std::vector<int> ownMissing;
+    // HarmoniaFHD.exe: some voices are quieter whatever the player sets. By character; no one can change it, no file has it.
+    std::vector<int> characterFactor;
     int ownSwitches = 0;             // CARTAGRA.exe: this many of the own values, the last ones, are read as 0 or 1
     // LOOPERS.exe: how its settings lie in the file is not known. Only a file with blocks as long as the ones written
     // here is read, so that nothing is taken from a wrong place.
@@ -133,6 +139,9 @@ struct OptionsRules {
     static OptionsRules cartagra(int characters, int language);       // CARTAGRA.exe 0x1400b31c0
     static OptionsRules lunaria(int characters, int language);        // LUNARiA.exe 0x14005eaf0
     static OptionsRules air(int characters, int language);            // AIR.exe 0x140061210
+    static OptionsRules harmonia(int characters, int language);       // HarmoniaFHD.exe 0x14005be30
+    static OptionsRules snowGlobe(int characters, int language);      // planetarian_SnowGlobe.exe 0x140062e70
+    static OptionsRules kousaiToshi(int characters, int language);    // KOUSAI_TOSHI.exe 0x140094550
     // Not checked in SummerPocketsRB.exe. fitted: the values of one config.dat, whose player may have changed some. The
     // functions for the game's own values are as long as AIR.exe's (59 and 122 bytes).
     static OptionsRules summerPockets(int characters, int language);

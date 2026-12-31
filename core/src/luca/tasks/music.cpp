@@ -213,6 +213,7 @@ MusicRules musicRulesFor(LucaGame game) {
             }
             break;
     }
+    rules.unread = game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi;
     return rules;
 }
 
@@ -228,7 +229,7 @@ float Music::gainOf(int tenths) { return std::pow(10.0f, static_cast<float>(tent
 void Music::init() {
     const LucaExe exe = engine_.exe ? identifyExe(*engine_.exe) : LucaExe{};
     // Without the exe's table the page stays empty; MAIN says so if somebody opens it.
-    if (!exe.knownBuild) return;
+    if (!exe.knownBuild || musicRules_.unread) return;
     pieces_ = listedMusicTracks(engine_);
     if (musicRules_.unheardText != 0) unheardTitle_[0] = utf8ToUtf16(engine_.exe->string(musicRules_.unheardText));
     count_ = static_cast<int>(pieces_.size());
@@ -522,6 +523,7 @@ bool Music::closeAsked() {
 // 0x1400822d0, CARTAGRA.exe 0x1400d9d40, LUNARiA.exe 0x140082160, AIR.exe 0x140082ca0.
 void Music::main() {
     if (!stage) fail("Luca System: a page without a stage");
+    if (musicRules_.unread) fail("not written yet: task::Music of this game");
     if (pieces_.empty()) fail("Luca System: the titles of the music can't be read from this build of the exe");
     openPictures();
     addItems();

@@ -24,14 +24,22 @@ constexpr double kFull = 255.0;      // Kanon.exe 0x1404a5618, CARTAGRA.exe 0x14
 }  // namespace
 
 ExitRules exitRulesFor(LucaGame game) {
+    constexpr auto at = [](uint64_t address) { return ExeImage::kHere | address; };
     ExitRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x1402b2ab0
+            rules.question = {at(0x14047e0a0), at(0x14047e078), at(0x14047e0c8)};
+            rules.unsavedQuestion = {at(0x14047df90), at(0x14047e030), at(0x14047dff0)};
+            break;
         case LucaGame::Kanon:  // 0x1402d14e0
             rules.question = {0x1404967e0, 0x140496858, 0x140496840};
             rules.unsavedQuestion = {0x140496780, 0x140496730, 0x140496808};
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x14030bff0
+            rules.question = {at(0x1405031d0), at(0x140503248), at(0x140503230)};
+            rules.unsavedQuestion = {at(0x140503170), at(0x140503120), at(0x1405031f8)};
+            rules.plainNeverCool = true;
+            break;
         case LucaGame::Cartagra:  // 0x1403344a0
             rules.question = {0x140506830, 0x140506808, 0x140506858};
             rules.offersSave = true;
@@ -46,7 +54,10 @@ ExitRules exitRulesFor(LucaGame game) {
             rules.question = {0x140492000, 0x140492078, 0x140492060};
             rules.unsavedQuestion = {0x140491fa0, 0x140491f50, 0x140492028};
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x1402d8a40
+            rules.question = {at(0x1404a2ff8), at(0x1404a3088), at(0x1404a3058), at(0x1404a30c8), at(0x1404a30b0)};
+            rules.unsavedQuestion = {at(0x1404a2f00), at(0x1404a2eb0), at(0x1404a2fa0), at(0x1404a2f60), at(0x1404a3020)};
+            break;
         case LucaGame::Air:  // 0x1402d03f0
             rules.question = {0x14048ec10, 0x14048ebe8, 0x14048ec38};
             rules.unsavedQuestion = {0x14048eb00, 0x14048eba0, 0x14048eb60};
@@ -109,7 +120,9 @@ bool Exit::mayQuit() {
     }
     dialog.buttonWidth = engine_.dialog().buttonWidth;
     dialog.buttonStep = engine_.dialog().buttonStep;
-    dialog.ask(Dialog::kQuestion, exeTexts(*engine_.exe, canSave && !rules_.offersSave ? rules_.unsavedQuestion : rules_.question));
+    const bool plain = !canSave || rules_.offersSave;
+    if (plain && rules_.plainNeverCool) dialog.neverCool = true;
+    dialog.ask(Dialog::kQuestion, exeTexts(*engine_.exe, plain ? rules_.question : rules_.unsavedQuestion));
     while (dialog.open()) Fiber::yield();
     return dialog.answer == 1;
 }

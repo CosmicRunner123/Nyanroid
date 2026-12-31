@@ -13,6 +13,7 @@
 #include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/language_indicator.hpp"
 #include "nyan/luca/tasks/screen.hpp"
+#include "nyan/luca/tasks/script.hpp"
 #include "nyan/luca/tasks/title_menu.hpp"
 
 namespace nyan::luca {
@@ -36,9 +37,26 @@ std::string filledIn(std::string text, const std::string& word, int number) {
 }  // namespace
 
 BootLogoRules bootLogoRulesFor(LucaGame game) {
+    constexpr auto at = [](uint64_t address) { return ExeImage::kHere | address; };
     BootLogoRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:
+            // HarmoniaFHD.exe 0x1402db540, 0x1402dc1a0, 0x1402dc680; the files: 0x1402db100. What is said first is a picture.
+            rules.logos = {{60047, 0, 540, 75, false, true},
+                           {0, at(0x14047fe90), 120, 75},
+                           {0, at(0x14047fec0), 120, 75},
+                           {0, at(0x14047feb0), 120, 75},
+                           {0, at(0x14047fea0), 120, 75, true, true}};
+            rules.whiteIfSet = 12013;
+            rules.files = {60047};
+            rules.fileNames = {at(0x14047fea0), at(0x14047fe90), at(0x14047fec0), at(0x14047feb0)};
+            rules.fadeIn = 75;
+            rules.pauseUnits = 18;  // 0x14048c5f0
+            rules.texts = {at(0x14047fbf0), at(0x14047fde0), at(0x14047fd10)};
+            rules.textsShown = false;
+            rules.languageKey = BootLogoRules::LanguageKey::WithText;
+            rules.overStep = DrawStep::SceneOver;
+            break;
         case LucaGame::Kanon:
         case LucaGame::Unknown:
             // Kanon.exe 0x1402f8d50, 0x1402f9440; the texts: 0x14001bd80.
@@ -50,7 +68,7 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
             break;
         case LucaGame::LittleBusters:
             // LITBUS_WIN32.exe 0x523ba0, 0x523f30; the files: 0x523ac0 (without the third). The words are last, on black.
-            rules.logos = {{60010, 0, 120, 60}, {60011, 0, 120, 60}, {60012, 0, 120, 60}, {kBlack, 0, 600, 60, true, true}};
+            rules.logos = {{60010, 0, 120, 60}, {60011, 0, 120, 60}, {60012, 0, 120, 60}, {kBlack, 0, 600, 60, true, true, true}};
             rules.files = {60010, 60011, 60012};
             rules.texts = {0x79b368, 0x79b500, 0};
             rules.wideTexts = true;
@@ -60,7 +78,17 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
             rules.languageKey = BootLogoRules::LanguageKey::WithText;
             rules.overStep = DrawStep::SceneOver;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:
+            // planetarian_SnowGlobe.exe 0x140300cb0, 0x140301760, 0x140301b80; the files: 0x140300b60; the texts: 0x14001e260. The words are
+            // last, on white, and go to black. (Before the second logo it asks for system voice 0, which there never is, 0x14015dcf0.)
+            rules.logos = {{0, at(0x1404a5040), 120, 60}, {60019, 0, 120, 60}, {60020, 0, 120, 60}, {60021, 0, 120, 60},
+                           {kWhite, 0, 600, 60, true, true, true}};
+            rules.files = {60019, 60020};
+            rules.fileNames = {at(0x1404a5040)};
+            rules.texts = {at(0x1404a4e10), at(0x1404a4da0), at(0x1404a4f80), at(0x1404a4ee0), at(0x1404a5050)};
+            rules.keepsBeforeWords = true;
+            rules.languageKey = BootLogoRules::LanguageKey::WithText;
+            break;
         case LucaGame::Air:
             // AIR.exe 0x1402f7d90, 0x1402f8410; the texts: 0x14001c200.
             rules.logos = {{kWhite, 0, 600, 60}, {60029, 0, 120, 60}, {60030, 0, 120, 60}, {60028, 0, 120, 60}};
@@ -78,7 +106,12 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
             rules.pauseUnits = 18;
             rules.languageKey = BootLogoRules::LanguageKey::WithInput;
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:
+            // KOUSAI_TOSHI.exe 0x140343ac0, 0x140344130, 0x140344550; the files: 0x140343a60. It sets up three texts and never fills them.
+            rules.logos = {{60292, 0, 600, 60}, {60252, 0, 120, 60}, {60253, 0, 120, 60}, {60254, 0, 120, 60}, {60250, 0, 120, 60}};
+            rules.files = {60251, 60252, 60253, 60254, 25031};
+            rules.takesInput = true;
+            break;
         case LucaGame::Cartagra:
             // CARTAGRA.exe 0x14035c880, 0x14035d200; the word: 0x14035c280.
             rules.logos = {{0, 0x140508758, 120, 60}, {0, 0x140508780, 120, 60}, {0, 0x140508770, 120, 120}};
@@ -196,7 +229,14 @@ void BootLogo::show(const BootLogoRules::Logo& logo) {
     Screen& screen = engine_.screen();
     shows_ = true;
     blackCover_ = logo.toBlack;
-    if (logo.says && rules_.texts[0] != 0) fillTexts();
+    if (rules_.whiteIfSet != 0 && &logo == &rules_.logos.back()) blackCover_ = engine_.script().variable(rules_.whiteIfSet) == 0;
+    if (logo.says && rules_.texts[0] != 0) {
+        if (rules_.keepsBeforeWords) {
+            screen.forgetOldPicture();
+            screen.keepOldPicture(true, false);
+        }
+        fillTexts();
+    }
     int picture = logo.picture;
     if (logo.name != 0) picture = engine_.files->find(FileKind::Images, nameOf(logo.name)).value_or(-1);
     if (picture > 0) {
@@ -212,10 +252,10 @@ void BootLogo::show(const BootLogoRules::Logo& logo) {
 
     screen.forgetOldPicture();
     screen.keepOldPicture(true, false);
-    screen.showPicture(logo.toBlack ? kBlack : kWhite, logo.fadeOut);
+    screen.showPicture(blackCover_ ? kBlack : kWhite, logo.fadeOut);
     for (Text& text : texts_) text.clear();
     waitForScreen();
-    if (rules_.pauseUnits != 0) waitUnits(rules_.pauseUnits);
+    if (rules_.pauseUnits != 0 && logo.pauses) waitUnits(rules_.pauseUnits);
     skip_ = Skip::No;
     const bool waits = cover_.state == Fader<int>::Rising && cover_.delay != 0.0f;
     if (!waits && cover_.state != Fader<int>::Off) cover_.switchOff();
@@ -234,13 +274,13 @@ void BootLogo::main() {
     }
     screen.wipeKeepsLength = true;
     screen.asksOnce = false;
-    if (rules_.languageKey == BootLogoRules::LanguageKey::WithInput) {
+    if (rules_.takesInput || rules_.languageKey == BootLogoRules::LanguageKey::WithInput) {
         takesInput = true;
         tasks().findActive();
     }
     // (Here, CARTAGRA.exe at the end, the exe waits until its thread has loaded what App's MAIN has waited for already,
     // 0x141048a90 = 3.)
-    if (words) {
+    if (words && !rules_.keepsBeforeWords) {
         screen.forgetOldPicture();
         screen.keepOldPicture(true, false);
         if (std::none_of(rules_.logos.begin(), rules_.logos.end(), [](const BootLogoRules::Logo& logo) { return logo.says; })) fillTexts();
@@ -283,7 +323,7 @@ void BootLogo::afterFibers() {
 void BootLogo::draw(DrawStep step) {
     if (step == DrawStep::Scene) {
         if (overlay_) overlay_->draw(255);
-        if (rules_.texts[0] == 0) return;
+        if (rules_.texts[0] == 0 || !rules_.textsShown) return;
         Text& text = texts_[static_cast<size_t>(engine_.language)];
         text.y = (height - text.textHeight()) / 2;
         text.x = (width - text.widest) / 2;

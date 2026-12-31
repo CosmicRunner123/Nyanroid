@@ -64,7 +64,7 @@ EffectRules effectRulesFor(LucaGame game) {
         r.slats = true;
         r.wavesWithoutLengthTurnPage = true;
         break;
-    case LucaGame::KousaiToshi:  // UNREAD
+    case LucaGame::KousaiToshi:  // UNREAD but for the faces' mask (0x1403a7df0)
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:
         r.maskPlaces = EffectRules::MaskPlaces::Cartagra;
@@ -72,7 +72,8 @@ EffectRules effectRulesFor(LucaGame game) {
         r.bigMasks = true;
         r.maskTaskKind = 7;
         r.partsMustFit = true;
-        r.faceMaskIsSine = true;
+        r.faceMaskIsSine = game != LucaGame::KousaiToshi;
+        if (game == LucaGame::KousaiToshi) r.faceMaskShare = 4, r.faceMaskOpen = 300, r.faceMaskIsLong = true;
         r.softEdgesFromSource = true;
         // Data: 0x140155f70 and 0x140156770 are as long as Kanon.exe's (2041, 2091 bytes; CARTAGRA.exe's 2108, 2102); the three soft edges
         // (0x140153910, 0x140153bc0, 0x140153eb0) are longer than Kanon.exe's by what CARTAGRA.exe's start needs.
@@ -446,14 +447,22 @@ RenderPicture* PictureEffects::mergeParts(const PartsPlace& place, const std::fu
 
 void PictureEffects::drawFaceMask(RenderPicture& into, int windowWidth, int windowHeight) {
     Canvas& canvas = *services_.canvas;
-    into.resize(windowWidth / 5, windowHeight);
+    into.resize(windowWidth / rules_.faceMaskShare, windowHeight);
     into.begin();
     const float h = whole(windowHeight);
-    canvas.fillRectAtTask(0.0f, 0.0f, whole(windowWidth / 5), h, kBlack, kModeNormal);
+    canvas.fillRectAtTask(0.0f, 0.0f, whole(windowWidth / rules_.faceMaskShare), h, kBlack, kModeNormal);
     canvas.fillRectAtTask(0.0f, 0.0f, whole(rules_.faceMaskOpen), h, 0xffffffff, kModeNormal);
-    for (int i = 0; i < 60; ++i) {
+    for (int i = 0; i < (rules_.faceMaskIsLong ? 120 : 60); ++i) {
         int v;
-        if (rules_.faceMaskIsSine) {
+        if (rules_.faceMaskIsLong) {  // KOUSAI_TOSHI.exe 0x1403a88a0
+            if (i <= 48) {
+                v = truncated(255.0f - (whole(i) * whole(i) / 48.0f / 48.0f + 0.0f) * 128.0f);
+            } else {
+                const float d = whole(i - 48) - 64.0f;
+                v = truncated(127.0f - (1.0f - d * d * 0.015625f * 0.015625f) * 127.0f);
+            }
+            v = std::min(v, 255);
+        } else if (rules_.faceMaskIsSine) {
             if (i <= 24)
                 v = std::min(255, truncated(255.0f - (1.0f - std::fabs(exeSin(whole(24 - i) * kPi / 48.0f))) * 128.0f));
             else
