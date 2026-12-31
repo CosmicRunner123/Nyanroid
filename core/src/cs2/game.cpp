@@ -92,6 +92,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         // The same two, Fruit's (0x09685f) and Ikinari's (0x092f76), let the voices play on under a
         // `fes` / `fesjs` screen; the later ones stop them (ScenePlayer::setScreenStopsVoices).
         player_.setScreenStopsVoices(laterSscript);
+        player_.setWipeSetup(laterSscript ? 1 : 0);
         // The pick map's read (native 897) is in the choice screen's start of the sscripts that give
         // the options their read flags (local 150 + i; see openChoiceScreen): once each in
         // Cyanotype's / Happiness 2's, Amakano 2's and Yukikoi's, in no other sscript.
@@ -1645,6 +1646,7 @@ void Game::openMenu(const std::string& name) {
         open();
         return;
     }
+    player_.closeEffects();
     // A `fex` screen up (sscript states 20 / 21) sleeps as the menu starts (native 647 with 1:
     // Amakano 2 sscript 0x0f3871 / 0x0f38bf / 0x0f390d for requests 1004 / 1000 / 1001, 0x0f3341 /
     // 0x0f3444 / 0x0f381d for 19 / 20 / 23; Amakano 1 0x0d9edd..; Amakano+ 0x0dc617..): its script
@@ -2651,6 +2653,7 @@ bool Game::openExtraButton(int32_t n) {
 
 bool Game::quickSave() {
     if (quickStart_ < 0 || quickCount_ <= 0) return false;
+    if (sceneRunning_) player_.closeEffects();
     auto f = captureSave(false);
     if (!f) return false;
     int32_t slot = rotatingSlot(quickStart_, quickCount_);
@@ -2772,12 +2775,13 @@ void Game::tick() {
     player_.setSceneAnimations(conf("enable_sceneanm", 1) != 0);
     stepFade();
     stepMenu();
+    player_.setLinesHeld(menuStep_ != MenuStep::None);
     player_.tick();
     // The load and the returns hide it too (MES_SHOW 0) until their step runs (ScenePlayer::retypeStep).
     window_->setDramaHidden(player_.dramaVoice() || player_.rerunPending());
     stepTouch();
     // The scene's own auto mode (`auto on`) runs whatever the player's auto button says.
-    if (player_.sceneAuto() && !systemScreen_ && !selectScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
+    if (player_.sceneAuto() && !systemScreen_ && menuStep_ == MenuStep::None && !selectScreen_ && !loading() && !touchMode() && autoDue()) player_.advance();
     if (sceneRunning_ && player_.state() == ScenePlayer::State::Ended) {
         // The story returned to the title (`title` command or end of the route).
         sceneRunning_ = false;

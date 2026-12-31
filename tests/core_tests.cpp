@@ -5539,6 +5539,7 @@ void testTransitionsLeft() {
         std::vector<std::pair<T, std::string>> all;
         for (const auto& l : lines) {
             if (l.empty()) all.push_back({T::Message, "One"}), all.push_back({T::Input, ""});
+            else if (l == "\x01") all.push_back({T::Message, "A line that takes its time"});
             else all.push_back({T::Command, l});
         }
         files.push_back({name + ".cst", cstFile(all)});
@@ -5551,6 +5552,9 @@ void testTransitionsLeft() {
     }
     scene("effects", {"pl 1 $ff0000ff 10 10", "wait 1", "pl 1 $ff00ff00 10 10", "draw 60 1", "pl 2 $ff0000ff 10 10", "pl 2 pos 0 0", "pl 2 move 60 100 0", "",
                       "pl 3 $ff0000ff 10 10", "rdraw 30", ""});
+    const std::string text = "\x01";  // a line of text without a stop
+    for (const std::string wait : {"wait", "wait 100"})
+        scene("typing" + wait, {"wait 1", "pl 1 $ff0000ff 10 10", "pl 1 move 60 100 0", "eg 0 $ff0000ff 10 10 0 0", "rdraw 40", text, wait, "#1 = 1", "wait 30", ""});
     scene("auto", {"auto on 0 0", "eg 0 $ff0000ff 10 10 0 0", "rdraw 200", "", ""});
     std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
     {
@@ -5616,6 +5620,107 @@ void testTransitionsLeft() {
             CHECK_EQ((t.redrawn && t.from && t.from->planeFades.empty() && t.from->planes.count(3) == 0), true);
             CHECK_EQ((t.from && t.from->planes.at(2).x.done(0) && t.from->planes.at(2).x.value(0) == end), true);
         }
+    }
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        // A click in a wait while the text comes in ends the text alone: a bare `wait` goes on waiting for the transition,
+        // the lines after `wait N` run with it up. The next click ends what runs; the lines go on in the frame after.
+        for (const std::string wait : {"wait", "wait 100"}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setTextTiming(4, 5, false);
+            p.start("typing" + wait);
+            while (!p.stage().transition.render && p.frame() < 20) p.tick();
+            for (int k = 0; k < 8; ++k) p.tick();
+            const auto& w = p.stage().window;
+            CHECK_EQ((w.revealed > 0 && w.revealed < w.revealTotal()), true);
+            p.advance();
+            p.tick();
+            CHECK_EQ(w.revealed, w.revealTotal());
+            CHECK_EQ(p.stage().transition.up(p.frame()), true);
+            CHECK_EQ(p.stage().planes.at(1).x.done(p.frame()), false);
+            CHECK_EQ(vars.get(1), wait == "wait" ? 0 : 1);
+            p.tick();
+            CHECK_EQ(p.stage().transition.up(p.frame()), true);
+            CHECK_EQ(vars.get(1), wait == "wait" ? 0 : 1);
+            p.advance();
+            p.tick();
+            CHECK_EQ(p.stage().transition.up(p.frame()), false);
+            CHECK_EQ(p.stage().planes.at(1).x.done(p.frame()), true);
+            CHECK_EQ(p.state(), wait == "wait" ? State::WaitAnimation : State::WaitFrames);
+            p.tick();
+            CHECK_EQ(vars.get(1), 1);
+            CHECK_EQ(p.state(), wait == "wait" ? State::WaitFrames : State::Input);
+        }
+        // Fruit's `rwipe` can be ended from the frame after its keyword.
+        for (const uint32_t setup : {1u, 0u}) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setWipeSetup(setup);
+            p.start("page1");
+            while (p.stage().transition.kind == Kind::Cut && p.frame() < 20) p.tick();
+            p.revealAll();
+            p.advance();
+            p.tick();
+            CHECK_EQ(p.stage().transition.kind, setup ? Kind::Wipe : Kind::Fade);
+        }
+        // `motcut`: what a line starts is over in its frame.
+        for (size_t i = 0; i < keywords.size(); ++i) {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setMotionCut(true);
+            p.start("bare" + std::to_string(i));
+            while (p.stage().layer(Layer::Eg).empty() && p.frame() < 20) p.tick();
+            const uint64_t start = p.frame();
+            CHECK_EQ(p.stage().transition.up(start), false);
+            while (vars.get(1) == 0 && p.frame() < 200) p.tick();
+            CHECK_EQ(p.frame() - start, uint64_t{1});
+        }
+        {
+            VarStore vars;
+            ScenePlayer p(assets, vars);
+            p.setMotionCut(true);
+            p.start("effects");
+            for (int k = 0; k < 10; ++k) {
+                p.tick();
+                CHECK_EQ(p.stage().planeFades.empty(), true);
+            }
+            CHECK_EQ(p.stage().planes.at(2).x.done(p.frame()), true);
+        }
+    }
+    // The config and save screens and a quick save end what runs, one just begun too.
+    fs::create_directories(dir / "config");
+    std::ofstream(dir / "config/adv.xml") << "<document><save><quicksave><start>10</start><count>2</count></quicksave></save></document>";
+    for (const int how : {0, 1, 2}) {
+        for (const char* name : {"page2", "page0", "effects"}) {
+            Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+            auto& p = game.player();
+            game.playScene(name);
+            while (p.state() != State::Input && p.framesRun() < 20) game.tick();
+            CHECK_EQ(p.busy(), true);
+            if (how == 2) CHECK_EQ(game.quickSave(), true);
+            else if (how) game.openSaveMenu(false);
+            else game.openMenu("config");
+            CHECK_EQ(p.busy(), false);
+        }
+    }
+    {
+        // Under the menu no line runs, though what the `wait` waited for is over.
+        Game game(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr);
+        auto& p = game.player();
+        game.playScene("bare0");
+        while (p.state() != State::WaitAnimation && p.framesRun() < 20) game.tick();
+        const size_t line = p.lineIndex();
+        game.openMenu("config");
+        int held = 0;
+        for (; game.menuFading() && held < 100; ++held) {
+            CHECK_EQ(p.lineIndex(), line);
+            game.tick();
+        }
+        CHECK_EQ(held, 16 + 2 + 30);  // (no such script here: the way back at once)
+        for (int k = 0; k < 40; ++k) game.tick();
+        CHECK_EQ(p.lineIndex() > line, true);
     }
     {
         // Auto mode leaves the page when the transition is over, not before.

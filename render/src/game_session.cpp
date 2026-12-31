@@ -243,7 +243,8 @@ void GameSession::step() {
         if (auto_) auto_ = windowHidden_ = false;
     }
     bool menuOpen = game_->systemScreen() != nullptr || game_->menuFading() || game_->choiceScreenOpen();
-    p.setDrama(auto_ && game_->conf("motcut", 0) != 0);  // ScenePlayer::setDrama
+    p.setDrama(auto_ && game_->conf("dorama", 0) != 0);
+    p.setMotionCut(game_->conf("motcut", 0) != 0);
     if (game_->loading()) skipping_ = jumping_ = auto_ = false;  // sscript: a load ends skip and auto
     if (game_->touchMode()) skipping_ = jumping_ = false;      // touch mode leaves the story mode
     stepJump();

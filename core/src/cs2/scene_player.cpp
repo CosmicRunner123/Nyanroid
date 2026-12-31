@@ -1214,35 +1214,34 @@ void ScenePlayer::tick() {
     // (0x08a670: the flag |= the skip test 0x016081; Fruit 0x064c0c, Nekopara 0x086f2e, Amakano 2 0x089bda).
     // The classic motions and the planes' effects end with it (sscript's per-frame update, Nekopara 0x0888aa,
     // Cyanotype 0x08c213).
+    // The scene's step comes before that check. In a `wait N` or a bare `wait` it finds the flag up first: its first use is
+    // the window's drawing (MES_ISDRAW: its fade, the text still coming), which ends and takes the flag with it (0x0020aa /
+    // 0x002422: MES_DRAW, MES_SKIP), so the effects run on; `wait N` is over with that. With nothing drawing but something
+    // running the step still waits, the update ends that, and the lines go on in the next frame (Nekopara 0x085dd6;
+    // Cyanotype's bare wait 0x0896b0, `wait N` 0x08a4e8, Fruit's 0x064098 / 0x064aa6).
+    const bool flag = skipFlag_ && keySkip_ != 0;
+    bool waits = false;
+    if (flag && !linesHeld_ && (state_ == State::WaitFrames || state_ == State::WaitAnimation)) {
+        if (windowDrawing()) {
+            finishWindowDrawing();
+            setSkipFlag(false, state_ == State::WaitFrames ? "window drawing (wait N)" : "window drawing (wait)");
+        } else {
+            waits = !animationsDone();
+        }
+    }
     if (skips()) endEffects(frame_);
+    if (waits && endedAt_ == frame_) ++endedAt_;  // for the lines of the frame they go on in
     // The 2D transitions over by now (0x09ca3e clears their marks on the plane).
     for (Stage* st : {&shown_, &pending_}) std::erase_if(st->planeFades, [&](const Transition& f) { return !f.active(frame_); });
-    // The waits with the flag up (Nekopara's per-frame checks 0x085dd6): its first use is the
-    // window's drawing (MES_ISDRAW: its fade, the text still coming), which ends and takes the
-    // flag with it (0x0020aa / 0x002422: MES_DRAW, MES_SKIP).
-    const bool flag = skipFlag_ && keySkip_ != 0;
+    if (linesHeld_) return;
     switch (state_) {
     case State::WaitFrames:
-        // `wait N` (0x086da6): with the flag through once nothing is drawing or moving, else at its frame.
-        if (flag) {
-            if (windowDrawing()) {
-                finishWindowDrawing();
-                setSkipFlag(false, "window drawing (wait N)");
-                state_ = State::Running;
-            } else if (animationsDone()) {
-                state_ = State::Running;
-            }
-        } else if (frame_ >= waitUntil_) {
-            state_ = State::Running;
-        }
+        // `wait N` (0x086da6): with the flag through once nothing is moving, else at its frame.
+        if (flag ? !waits : frame_ >= waitUntil_) state_ = State::Running;
         break;
     case State::WaitAnimation:
         // A bare `wait` (0x085efc): until no transition or classic motion runs.
-        if (flag && windowDrawing()) {
-            finishWindowDrawing();
-            setSkipFlag(false, "window drawing (wait)");
-        }
-        if (animationsDone()) state_ = State::Running;
+        if (!waits && animationsDone()) state_ = State::Running;
         break;
     case State::WaitSe:
     case State::WaitPcm:
@@ -1280,6 +1279,8 @@ void ScenePlayer::tick() {
         break;
     }
     if (state_ == State::Running && !rerunAt_) run();  // not while a load fades back
+    // The `motcut` setting: with the skip flag down the update after the lines ends everything, set up or not (setMotionCut).
+    if (motionCut_ && !skips()) endEffects(frame_ + 1, true);
 }
 
 bool ScenePlayer::skips() const {
@@ -1305,17 +1306,18 @@ bool ScenePlayer::startsRender() {
     return false;
 }
 
-void ScenePlayer::endEffects(uint64_t step) {
+void ScenePlayer::endEffects(uint64_t step, bool always) {
     // What a page that is left (a click, auto, skipping: the scene step's end, Cyanotype 0x08a5da) and the skip flag
     // end, in one call (Cyanotype 0x08e1d1, Nekopara 0x08a765, Fruit 0x067d78): each object's group 0 motions, its 2D
     // effects (`draw`, `wipe`, `wipe2`, `wipe3`: the mark at +292, Cyanotype 0x0a0b7f, their tasks closed by 0x09feba) and
     // the render transition (effect kinds 2-8: Cyanotype 0x0bcdbd, Nekopara 0x0b79e1). All of it or, while the
     // transition is still being set up (Cyanotype 0x0bec29, Nekopara 0x0b984d, by its record's phase), nothing: the keyword's own update
     // and that of its frame take the first two steps (0x0bd061), so in the frame after only `rwipe` (phases 1-3) and
-    // `rwmos` (1-4, another frame) are. (Fruit's and Ikinari's `rwipe` is through a frame sooner; not followed.)
+    // `rwmos` (1-4, another frame) are. (Fruit's and Ikinari's hold `rwipe` in the phases 0-1 only, which those two steps are:
+    // 0x08cafd, 0x089602; see setWipeSetup.) `always`: without that check.
     const Transition& tr = shown_.transition;
-    if (tr.up(frame_)) {
-        const uint64_t setup = tr.kind == Transition::Kind::Wipe ? 1 : tr.kind == Transition::Kind::Mosaic ? 2 : 0;
+    if (!always && tr.up(frame_)) {
+        const uint64_t setup = tr.kind == Transition::Kind::Wipe ? wipeSetup_ : tr.kind == Transition::Kind::Mosaic ? 2 : 0;
         if (step <= tr.start + setup) return;
     }
     const bool running = tr.up(frame_) || !animationsDone();
