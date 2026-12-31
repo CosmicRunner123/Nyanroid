@@ -2394,18 +2394,24 @@ void testTransitionPictures(const nyan::Bytes& font) {
         }
     }
     // A picture of two parts is put together where it is first drawn, in the middle of its plane: with the plane's own
-    // blend (added to the grey below) the first time as after.
-    for (const bool savings : {true, false}) {
+    // blend (added to the grey below) the first time as after, a mask on the plane or none.
+    for (int k = 0; k < 2 * 5 * 5; ++k) {
+        const bool savings = k % 2;
         StageRenderer r(assets, font, o);
         r.setSavings(savings);
         StageRendererTest::patterns(r, turn);
         Stage s;
         s.planes[1] = plane(0xFF606060u, 0, kW);
-        s.planes[2].blendMode = 1;
+        s.planes[2].blendMode = static_cast<uint8_t>(1 + k / 2 % 5);
         StageImage img;
         img.parts = {"@p1", "@p2"};
         img.plane = 2, img.x = Tween::constant(20), img.y = Tween::constant(20), img.alpha = Tween::constant(128);
         s.layer(Layer::Cg)[0] = img;
+        if (k / 10) {
+            StageImage mask = img;
+            mask.parts = {"@p3"}, mask.maskChannel = static_cast<uint8_t>(k / 10), mask.alpha = Tween::constant(255), mask.x = Tween::constant(30);
+            s.layer(Layer::Cg)[1] = mask;
+        }
         s.transition.id = 1;
         const nyan::Bytes first = shown(r, s, 1);
         shown(r, Stage{}, 2);

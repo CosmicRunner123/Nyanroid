@@ -2657,6 +2657,7 @@ GLuint StageRenderer::maskedSurface(const cs2::Stage& stage, int32_t n, const st
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
     begin(w, h);
+    setBlendMode(0);  // the plane's own mode is for the whole, by the caller
     const PlaneXform flat;
     auto draw = [&](const PlaneItem& it, ImageMask* mask) {
         auto sh = opt_.imageShift.find({it.layer, it.index});
