@@ -223,8 +223,12 @@ public:
     uint64_t frame() const { return frame_; }
     // Whether the next tick may run lines of the scene, and so put up another stage (Transition::id), an
     // input's advance() apart. In doubt yes. For smooth motion: the frame up now is what a transition
-    // starts from, so it has to be drawn then even where only pictures between frames were shown.
+    // starts from, so it has to be drawn then even where only pictures between frames were shown. (Not those after
+    // a screen the scene started, overlay(): they run once it ends, which Game::foreseeMenus looks for.)
     bool mayCommitNext() const;
+    // Whether the message now coming in may be whole by the next tick. `wipeEnds`: a wipe the renderer draws is
+    // about to be through.
+    bool mayRevealAllNext(bool wipeEnds) const;
     // Smooth motion: the shown E-mote banks' way from this frame to the next (EmotePlayer::ahead), foreseen
     // by the step the next tick will give each player, on a copy. The players, their springs, random
     // numbers and all else of the game stay as they are. Lines the next tick runs are not foreseen: what

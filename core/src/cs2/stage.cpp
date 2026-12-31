@@ -625,9 +625,6 @@ MotionState evaluate(const std::vector<Motion>& motions, Moment moment) {
     return s;
 }
 
-namespace {
-// Whether a motion moves the object on the way from this frame to the next. `turns`: it is drawn with
-// its motions' turns and scales (a plane, an E-mote bank; an image slot's picture is not).
 bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
     if (frame < m.start || !m.active(frame)) return false;
     switch (m.kind) {
@@ -645,7 +642,6 @@ bool motionMoves(const Motion& m, uint64_t frame, bool turns) {
     default: return true;
     }
 }
-}  // namespace
 
 bool drawsOutside(const Stage& stage, float from, float to, int32_t mplFaceFrom) {
     auto out = [&](float depth) { return depth < from || depth >= to; };

@@ -1747,15 +1747,31 @@ bool ScenePlayer::animationsDone(uint64_t at) const {
 }
 
 bool ScenePlayer::mayCommitNext() const {
-    if (skipFlag_ || rerunAt_ || overlay_ || sceneAuto()) return true;
+    if (overlay_ && state_ == State::Fes) return false;
+    if (skipFlag_ || rerunAt_ || (sceneAuto() && (state_ == State::Input || state_ == State::WaitKey))) return true;
     switch (state_) {
     case State::Input:
     case State::WaitKey:
     case State::Choice: return false;  // until a click or a pick
     case State::WaitFrames: return frame_ + 1 >= waitUntil_;
     case State::WaitAnimation: return animationsDone(frame_ + 1);
+    // While the window fades no line runs (stepView, stepFrameFade: the step the next frame takes).
+    case State::View: return viewStep_ != 0 && viewStep_ != 1 && viewStep_ != 5;
+    case State::FrameFade: return viewStep_ != 1 && (viewStep_ != 0 || frameFadeOn_);
     default: return true;
     }
+}
+
+bool ScenePlayer::mayRevealAllNext(bool wipeEnds) const {
+    const auto& w = shown_.window;
+    if (w.revealed >= w.revealTotal() || held_ || rerunAt_) return false;
+    if (wipe_) return wipeEnds;
+    if (textInstant_ || strframeTenths_ * textFrame_ <= 0 || revealText_ != w.wipeStart || revealFrame_ != textFrame_ || revealStrframe_ != strframeTenths_) return true;
+    // (updateReveal: the time counted goes on by mag / 10 a frame.)
+    uint32_t last = 0;
+    for (const auto* due : {&w.due, &w.subDue})
+        for (const uint32_t t : *due) last = std::max(last, t);
+    return w.dueNow + static_cast<uint32_t>(std::max(0, textMag_)) / 10 + 1 >= last;
 }
 
 void ScenePlayer::commit() {

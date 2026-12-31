@@ -1,5 +1,6 @@
 #include "nyan/cs2/game.hpp"
 
+#include "nyan/cs2/fes_ahead.hpp"
 #include "nyan/cs2/font_select.hpp"
 #include "nyan/cs2/kcs_code.hpp"
 #include "nyan/cs2/pe_resources.hpp"
@@ -1389,12 +1390,6 @@ void Game::startResidents() {
     }
 }
 
-bool Game::mayWipeNext() const {
-    auto may = [](const std::unique_ptr<FesInstance>& f) { return f && f->mayWipeNext(); };
-    return restartFlow_ || may(flow_) || std::any_of(residents_.begin(), residents_.end(), may) ||
-           std::any_of(player_.displayScripts().begin(), player_.displayScripts().end(), may);
-}
-
 void Game::residentLabel(const std::string& label, const std::vector<int32_t>& args) {
     for (auto& r : residents_) {
         if (r && r->hasLabel(label)) r->invoke(label, args);
@@ -1741,12 +1736,17 @@ void Game::menuClosed(bool save, int32_t code) {
     window_->setMenuHidden(false);
 }
 
-float Game::menuFade() const {
+float Game::menuFade(float part) const {
     if (menuBlack_) return 1.0f;
-    if (menuStep_ == MenuStep::Out) return static_cast<float>(menuFrame_) / static_cast<float>(kMenuFadeOut);
+    if (menuStep_ == MenuStep::Out) return (static_cast<float>(menuFrame_) + part) / static_cast<float>(kMenuFadeOut);
     if (menuStep_ != MenuStep::In) return 0.0f;
     if (menuFrame_ < kMenuHold) return 1.0f;
-    return 1.0f - static_cast<float>(menuFrame_ - kMenuHold) / static_cast<float>(kMenuFadeIn);
+    return 1.0f - (static_cast<float>(menuFrame_ - kMenuHold) + part) / static_cast<float>(kMenuFadeIn);
+}
+
+bool Game::fadeTurnsNext() const {
+    return (menuStep_ == MenuStep::Out && menuFrame_ + 1 >= kMenuFadeOut) || (menuStep_ == MenuStep::In && menuFrame_ + 1 >= kMenuHold + kMenuFadeIn) ||
+           (fadeStep_ != FadeStep::None && fadeFrame_ + 1 >= kLoadFadeFrames);
 }
 
 std::map<std::string, int32_t> Game::confGroup(const std::string& prefix) const {
@@ -2697,8 +2697,8 @@ void Game::stepFade() {
     }
 }
 
-float Game::screenFade() const {
-    float t = static_cast<float>(fadeFrame_) / static_cast<float>(kLoadFadeFrames);
+float Game::screenFade(float part) const {
+    const float t = (static_cast<float>(fadeFrame_) + part) / static_cast<float>(kLoadFadeFrames);
     switch (fadeStep_) {
     case FadeStep::Out: return t;
     case FadeStep::In: return 1.0f - t;
@@ -2742,6 +2742,7 @@ void Game::syncWindowEvents() {
 }
 
 void Game::tick() {
+    menusAhead_.reset(), menusBefore_.reset();
     // The glossary's handle is the engine's: restored variables (global data, a save) never take
     // it away.
     if (dictionaryVar_ >= 0 && dictionary_.loaded() && vars_.get(dictionaryVar_) != 1) vars_.set(dictionaryVar_, 1);

@@ -113,6 +113,47 @@ void main() {
 }
 )";
 
+// The same for particles, whose quads nearly always have one colour: it does not have to be worked out for
+// each pixel, which those that cover the screen forty times over are drawn for. On no tilted plane.
+const char* kFlatVs = R"(#version 300 es
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+uniform vec2 uTarget;
+out vec2 vUv;
+flat out vec4 vColor;
+void main() {
+    vUv = aUv;
+    vColor = aColor;
+    vec2 p = aPos / uTarget * 2.0 - 1.0;
+    gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+}
+)";
+const char* kFlatFs = R"(#version 300 es
+precision highp float;
+in vec2 vUv;
+flat in vec4 vColor;
+uniform sampler2D uTex;
+out vec4 outColor;
+void main() {
+    outColor = texture(uTex, vUv) * vColor;
+}
+)";
+
+// What of a picture leaves nothing of what is under it, for the depth buffer (hideParticles).
+const char* kHideFs = R"(#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec4 vColor;
+uniform sampler2D uTex;
+uniform int uSolid;
+out vec4 outColor;
+void main() {
+    if ((uSolid == 1 ? 1.0 : texture(uTex, vUv).a) * vColor.a < 0.9999) discard;
+    outColor = vec4(0.0);
+}
+)";
+
 const char* kTransitionVs = R"(#version 300 es
 out vec2 vUv;
 void main() {
@@ -328,6 +369,8 @@ void engineColorMode(cs2::RgbaImage& img, int mode) {
     }
 }
 
+constexpr float kHideFrom = 6;  // screens of particles from which it is worth finding out what hides them
+
 }  // namespace
 
 StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options options)
@@ -356,6 +399,16 @@ StageRenderer::StageRenderer(const cs2::AssetIndex& assets, Bytes font, Options 
     uPlainRhw_ = glGetUniformLocation(plainProgram_, "uRhw");
     glUseProgram(plainProgram_);
     glUniform1i(glGetUniformLocation(plainProgram_, "uTex"), 0);
+    flatProgram_ = link(kFlatVs, kFlatFs);
+    uFlatTarget_ = glGetUniformLocation(flatProgram_, "uTarget");
+    glUseProgram(flatProgram_);
+    glUniform1i(glGetUniformLocation(flatProgram_, "uTex"), 0);
+    hideProgram_ = link(kQuadVs, kHideFs);  // (the vertices as the pictures' own)
+    uHideTarget_ = glGetUniformLocation(hideProgram_, "uTarget");
+    uHideRhw_ = glGetUniformLocation(hideProgram_, "uRhw");
+    uHideSolid_ = glGetUniformLocation(hideProgram_, "uSolid");
+    glUseProgram(hideProgram_);
+    glUniform1i(glGetUniformLocation(hideProgram_, "uTex"), 0);
     transitionProgram_ = link(kTransitionVs, kTransitionFs);
     uPrev_ = glGetUniformLocation(transitionProgram_, "uPrev");
     uNext_ = glGetUniformLocation(transitionProgram_, "uNext");
@@ -437,6 +490,8 @@ StageRenderer::~StageRenderer() {
     glDeleteVertexArrays(1, &emptyVao_);
     glDeleteProgram(quadProgram_);
     glDeleteProgram(plainProgram_);
+    glDeleteProgram(flatProgram_);
+    glDeleteProgram(hideProgram_);
     glDeleteRenderbuffers(1, &sceneStencil_);
     glDeleteProgram(transitionProgram_);
     if (mosaicProgram_) glDeleteProgram(mosaicProgram_);
@@ -974,6 +1029,7 @@ void StageRenderer::flush() {
     if (batchMode_ == Mode::Mix) op.tex2 = batchTex2_, op.mix = batchMix_;
     op.grids = static_cast<uint32_t>(batchGrids_);
     op.count = static_cast<uint32_t>(batch_.size());
+    op.particle = batchParticle_;
     if (recording_) {
         op.first = static_cast<uint32_t>(list_.vertices.size());
         list_.vertices.insert(list_.vertices.end(), batch_.begin(), batch_.end());
@@ -1011,8 +1067,11 @@ void StageRenderer::run(const DrawOp& op, const Vertex* vertices) {
     }
     const Mode mode = static_cast<Mode>(op.mode);
     const bool plain = savings_ && mode == Mode::Texture && !op.premul && !op.multiply && !op.alphaTest && !op.mask;
-    if (const GLuint program = plain ? plainProgram_ : quadProgram_; program != program_) glUseProgram(program_ = program);
-    if (plain) {
+    const bool flat = plain && op.particle == 2 && op.rhw == std::array<float, 3>{0, 0, 1};
+    if (const GLuint program = flat ? flatProgram_ : plain ? plainProgram_ : quadProgram_; program != program_) glUseProgram(program_ = program);
+    if (flat) {
+        glUniform2f(uFlatTarget_, targetW_, targetH_);
+    } else if (plain) {
         glUniform2f(uPlainTarget_, targetW_, targetH_);
         glUniform3f(uPlainRhw_, op.rhw[0], op.rhw[1], op.rhw[2]);
     } else {
@@ -1062,7 +1121,90 @@ void StageRenderer::real() {
     if (!recording_) return;
     recording_ = false;
     startScene();
-    for (const DrawOp& op : list_.ops) run(op, list_.vertices.data() + op.first);
+    const size_t hidden = hideParticles();
+    for (size_t i = 0; i < list_.ops.size(); ++i) {
+        const DrawOp& op = list_.ops[i];
+        const bool behind = i < hidden && op.particle;
+        if (behind) glEnable(GL_DEPTH_TEST), glDepthMask(GL_FALSE);
+        run(op, list_.vertices.data() + op.first);
+        if (behind) glDisable(GL_DEPTH_TEST), glDepthMask(GL_TRUE);
+    }
+}
+
+// Four corners that go round, as what they cover of a w x h screen, in screens.
+static float coveredScreens(std::array<std::array<float, 2>, 4> corners, float w, float h) {
+    std::array<std::array<float, 2>, 8> p{}, q{};
+    std::copy(corners.begin(), corners.end(), p.begin());
+    size_t n = 4;
+    for (size_t side = 0; side < 4 && n; ++side) {
+        const size_t k = side / 2;
+        const auto in = [&](const std::array<float, 2>& v) { return side % 2 ? (k ? h : w) - v[k] : v[k]; };
+        size_t m = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const auto &a = p[i], &b = p[(i + 1) % n];
+            const float da = in(a), db = in(b);
+            if (da >= 0 && m < q.size()) q[m++] = a;
+            if ((da >= 0) != (db >= 0) && m < q.size()) {
+                const float t = da / (da - db);
+                q[m++] = {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t};
+            }
+        }
+        p = q, n = m;
+    }
+    float twice = 0;
+    for (size_t i = 0; i < n; ++i) twice += p[i][0] * p[(i + 1) % n][1] - p[i][1] * p[(i + 1) % n][0];
+    return std::fabs(twice) / (2 * w * h);
+}
+
+size_t StageRenderer::hideParticles() {
+    if (!(particleScreens_ >= kHideFrom)) return 0;
+    const auto& ops = list_.ops;
+    size_t last = 0;
+    for (size_t i = 0; i < ops.size(); ++i) {
+        if (ops[i].particle) last = i + 1;
+    }
+    // The plain pictures after them that are drawn over what is there with all their alpha.
+    std::vector<size_t> over;
+    bool stencil = false, covers = true;  // begin()'s blend
+    float area = 0;
+    for (size_t i = 0; i < ops.size(); ++i) {
+        const DrawOp& op = ops[i];
+        if (op.kind == DrawOp::Blend) covers = op.v[0] == GL_SRC_ALPHA && op.v[1] == GL_ONE_MINUS_SRC_ALPHA;
+        if ((op.kind == DrawOp::Enable || op.kind == DrawOp::Disable) && op.v[0] == GL_STENCIL_TEST) stencil = op.kind == DrawOp::Enable;
+        if (i < last || op.kind != DrawOp::Draw || stencil || !covers || op.grids || op.premul || op.multiply || op.alphaTest || op.mask) continue;
+        if (op.mode != static_cast<int32_t>(Mode::Texture) && op.mode != static_cast<int32_t>(Mode::Solid)) continue;
+        if (op.rhw != std::array<float, 3>{0, 0, 1}) continue;
+        const Vertex* v = &list_.vertices[op.first];
+        if (!std::all_of(v, v + op.count, [](const Vertex& x) { return x.a >= 1; })) continue;
+        for (uint32_t k = 0; k + 6 <= op.count; k += 6, v += 6)
+            area += coveredScreens({{{v[0].x, v[0].y}, {v[1].x, v[1].y}, {v[4].x, v[4].y}, {v[2].x, v[2].y}}}, targetW_, targetH_);
+        over.push_back(i);
+    }
+    if (!(area >= 0.1f)) return 0;
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthRangef(0, 0);  // before all that is drawn
+    glUseProgram(program_ = hideProgram_);
+    glUniform2f(uHideTarget_, targetW_, targetH_);
+    glUniform3f(uHideRhw_, 0, 0, 1);
+    glActiveTexture(GL_TEXTURE0);
+    size_t next = 0;
+    for (size_t i = 0; i < ops.size() && next < over.size(); ++i) {
+        const DrawOp& op = ops[i];
+        const bool switched = op.kind == DrawOp::Enable || op.kind == DrawOp::Disable;
+        if (op.kind == DrawOp::Scissor || (switched && op.v[0] == GL_SCISSOR_TEST)) run(op, nullptr);
+        if (i != over[next]) continue;
+        ++next;
+        glUniform1i(uHideSolid_, op.mode == static_cast<int32_t>(Mode::Solid));
+        glBindTexture(GL_TEXTURE_2D, op.tex);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(op.count * sizeof(Vertex)), &list_.vertices[op.first], GL_STREAM_DRAW);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(op.count));
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glDepthRangef(0, 1);
+    glDisable(GL_DEPTH_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    return last;
 }
 
 void StageRenderer::direct() {
@@ -1073,7 +1215,7 @@ void StageRenderer::direct() {
 
 bool StageRenderer::DrawList::same(const DrawList& o) const {
     // Byte for byte: what differs only in how a number is written (-0) counts as different.
-    static_assert(sizeof(DrawOp) == 25 * 4 && sizeof(Vertex) == 8 * 4, "no padding: compared as bytes");
+    static_assert(sizeof(DrawOp) == 26 * 4 && sizeof(Vertex) == 8 * 4, "no padding: compared as bytes");
     const auto equal = [](const auto& a, const auto& b) {
         return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
     };
@@ -2092,6 +2234,7 @@ void StageRenderer::startScene() {
 void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at, float from, float to, bool over) {
     list_.ops.clear();
     list_.vertices.clear();
+    particleScreens_ = 0;
     recording_ = savings_ && !over;
     if (over) {
         bindScene();
@@ -2168,7 +2311,7 @@ void StageRenderer::drawScene(const cs2::Stage& stage, cs2::Moment at, float fro
             continue;
         }
         if (n <= kParticleKey) {
-            drawParticles(stage, stage.particles.at(kParticleKey - n), at);
+            drawParticles(particleDraw(stage, stage.particles.at(kParticleKey - n), at));
             continue;
         }
         if (n <= kBankKey) {
@@ -2684,63 +2827,92 @@ void StageRenderer::drawPlaneContent(const cs2::Stage& stage, int32_t n, const s
     }
 }
 
-void StageRenderer::drawParticles(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at) {
+StageRenderer::ParticleDraw StageRenderer::particleDraw(const cs2::Stage& stage, const cs2::ParticleLayer& p, cs2::Moment at) {
     // The engine's draw callback (Happiness 0x4fcf70, Amakano 2 0x586b90) works in screen terms
     // (cs2::projectParticles) and applies only what the layer is attached to: sscript attaches
     // every layer to the camera (native 1068 -> message 0x250, Happiness sscript 0x09f8e1), whose
     // position, scale and matrix (0x580d00 / 0x580db0 / 0x580d50) give C - P + S R (v - C). The
     // plane is not applied: the plugins follow it themselves from the fields the engine fills
     // (ParticleEffect::setPlanePos). Nor are the plane's alpha, colour or visibility.
+    ParticleDraw d;
     const Texture* t = texture(p.texture + "|canvas");
-    if (!t) return;
-    direct();
+    if (!t) return d;
+    d.tex = t->id;
     PlaneXform xf;
     cameraXform(stage, at, xf);
     int32_t alpha = cs2::particleLayerOpacity(static_cast<int32_t>(std::lround(p.alpha.at(at))));
-    auto quads = cs2::projectParticles(*p.effect, static_cast<float>(opt_.virtualWidth), static_cast<float>(opt_.virtualHeight), alpha,
-                                        p.effect->ahead(at.frame), at.part);
-    // The layer's own blend (the plugin's, cs2::ParticleEffect::blend()), then the one before.
-    const uint8_t before = blendMode_;
-    const uint8_t blend = static_cast<uint8_t>(std::clamp(p.effect->blend(), 0, 5));
-    if (blend != before) {
-        flush();
-        setBlendMode(blend);
-    }
-    // The plugin's sampler states (cs2::ParticleEffect::samplerStates): the texture's address
-    // modes for this layer's draw only. Otherwise the engine's MIRROR, which within the texture's
-    // [0, 1] samples as the renderer's CLAMP_TO_EDGE does.
-    const auto& sampler = p.effect->samplerStates();
-    bool addressed = false;
-    for (const auto& s : sampler) {
-        if (s.type != 1 && s.type != 2) continue;
-        const GLint mode = s.value == 1 ? GL_REPEAT : s.value == 2 ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE;
-        if (!addressed) flush();
-        addressed = true;
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, t->id);
-        glTexParameteri(GL_TEXTURE_2D, s.type == 1 ? GL_TEXTURE_WRAP_S : GL_TEXTURE_WRAP_T, mode);
-    }
+    const auto quads = cs2::projectParticles(*p.effect, static_cast<float>(opt_.virtualWidth), static_cast<float>(opt_.virtualHeight), alpha,
+                                             p.effect->ahead(at.frame), at.part);
+    d.blend = static_cast<uint8_t>(std::clamp(p.effect->blend(), 0, 5));
+    d.sampler = &p.effect->samplerStates();
+    d.quads.reserve(quads.size());
     for (const auto& q : quads) {
         if ((q.alpha[0] | q.alpha[1] | q.alpha[2] | q.alpha[3]) == 0) continue;
         // Record corners are top-left, top-right, bottom-left, bottom-right; each keeps its own
         // colour and alpha (the engine's vertices, a two-triangle strip: 0x580bf0 type 5).
-        Vec2 c[4] = {xf.apply(q.c[0][0], q.c[0][1]), xf.apply(q.c[1][0], q.c[1][1]), xf.apply(q.c[3][0], q.c[3][1]),
-                     xf.apply(q.c[2][0], q.c[2][1])};
         auto argb = [&](int k) { return static_cast<uint32_t>(q.alpha[k]) << 24 | q.rgb[k]; };
-        const uint32_t col[4] = {argb(0), argb(1), argb(3), argb(2)};
-        quadCorners(Mode::Texture, t->id, c, q.u0, q.v0, q.u1, q.v1, col);
+        d.quads.push_back({{xf.apply(q.c[0][0], q.c[0][1]), xf.apply(q.c[1][0], q.c[1][1]), xf.apply(q.c[3][0], q.c[3][1]),
+                            xf.apply(q.c[2][0], q.c[2][1])},
+                           {argb(0), argb(1), argb(3), argb(2)}, q.u0, q.v0, q.u1, q.v1});
+    }
+    return d;
+}
+
+void StageRenderer::particleQuads(const ParticleDraw& d) {
+    flush();
+    bool flat = true;
+    for (const auto& q : d.quads) {
+        flat = flat && std::equal(q.argb + 1, q.argb + 4, q.argb);
+        quadCorners(Mode::Texture, d.tex, q.c, q.u0, q.v0, q.u1, q.v1, q.argb);
+    }
+    batchParticle_ = flat ? 2 : 1;
+    flush();
+    batchParticle_ = 0;
+}
+
+void StageRenderer::drawParticles(const ParticleDraw& d) {
+    if (!d.tex) return;
+    // The plugin's sampler states (cs2::ParticleEffect::samplerStates): the texture's address
+    // modes for this layer's draw only. Otherwise the engine's MIRROR, which within the texture's
+    // [0, 1] samples as the renderer's CLAMP_TO_EDGE does.
+    const bool addressed = std::any_of(d.sampler->begin(), d.sampler->end(), [](const auto& s) { return s.type == 1 || s.type == 2; });
+    if (addressed) direct();
+    // The layer's own blend (the plugin's, cs2::ParticleEffect::blend()), then the one before.
+    const uint8_t before = blendMode_;
+    if (d.blend != before) {
+        flush();
+        setBlendMode(d.blend);
     }
     if (addressed) {
         flush();
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, t->id);
+        glBindTexture(GL_TEXTURE_2D, d.tex);
+        for (const auto& s : *d.sampler) {
+            if (s.type != 1 && s.type != 2) continue;
+            const GLint mode = s.value == 1 ? GL_REPEAT : s.value == 2 ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE;
+            glTexParameteri(GL_TEXTURE_2D, s.type == 1 ? GL_TEXTURE_WRAP_S : GL_TEXTURE_WRAP_T, mode);
+        }
+    }
+    if (recording_) {
+        for (const auto& q : d.quads) particleScreens_ += screens(q);
+    }
+    particleQuads(d);
+    if (addressed) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, d.tex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    if (blend != before) {
-        flush();
-        setBlendMode(before);
-    }
+    if (d.blend != before) setBlendMode(before);
+}
+
+float StageRenderer::screens(const ParticleDraw::Quad& q) const {
+    const float w = static_cast<float>(opt_.virtualWidth), h = static_cast<float>(opt_.virtualHeight);
+    const auto [x0, x1] = std::minmax({q.c[0].x, q.c[1].x, q.c[2].x, q.c[3].x});
+    const auto [y0, y1] = std::minmax({q.c[0].y, q.c[1].y, q.c[2].y, q.c[3].y});
+    const float box = std::max(0.0f, std::min(x1, w) - std::max(x0, 0.0f)) * std::max(0.0f, std::min(y1, h) - std::max(y0, 0.0f));
+    const float own = std::fabs((q.c[2].x - q.c[0].x) * (q.c[3].y - q.c[1].y) - (q.c[3].x - q.c[1].x) * (q.c[2].y - q.c[0].y)) / 2;
+    return std::min(box, own) / (w * h);
 }
 
 void StageRenderer::drawRaster(const cs2::Stage& stage, int32_t n, const std::vector<PlaneItem>& items,
@@ -4033,7 +4205,13 @@ void StageRenderer::drawWindowFaces(const cs2::Stage& stage, uint64_t frame) {
     flush();
 }
 
-void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
+float StageRenderer::wipeHeadAt(uint64_t frame) const {
+    const uint64_t elapsed = frame > wipeDoneStart_ ? frame - wipeDoneStart_ : 0;
+    const float pos = wipeSpeed_ <= 0 ? 1e9f : static_cast<float>(wipeSize_ * elapsed * 2 / static_cast<uint64_t>(wipeSpeed_));
+    return pos * viewScale_ - wipeWidth_;
+}
+
+void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame, float part) {
     float W = static_cast<float>(opt_.virtualWidth), H = static_cast<float>(opt_.virtualHeight);
     auto toScreen = [&](Rect r) {
         return Rect{viewX_ + r.x * viewScale_, viewY_ + r.y * viewScale_, r.w * viewScale_, r.h * viewScale_};
@@ -4042,6 +4220,7 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
     novelEnd_.reset();
     // Fade-outs (`frameoff fade N`) keep drawing until the alpha tween reaches zero.
     float winAlpha = std::clamp(w.alpha.value(frame), 0, 255) / 255.0f;
+    if (part > 0 && w.alpha.moves(frame)) winAlpha += (std::clamp(w.alpha.value(frame + 1), 0, 255) / 255.0f - winAlpha) * part;
     // The style's own window, whether the novel flag is on or not: novel pages are drawn as the
     // style's text object lays them out (an NVSTRING page, whatever the style is called),
     // as the window script that gets the messages is the style's (see ScenePlayer::applyViewStyle).
@@ -4223,14 +4402,14 @@ void StageRenderer::drawUi(const cs2::Stage& stage, uint64_t frame) {
                         // `layout scrolltype 1` (grisaia.exe 0x54c2b0): the new text appears behind a wipe
                         // running along it line after line, size x frames x 2 / frame pixels in.
                         const int32_t speed = liveLayout_.frame >= 0 ? liveLayout_.frame : messageSpeed_;
-                        const uint64_t elapsed = frame > w.wipeStart ? frame - w.wipeStart : 0;
-                        const float pos = speed <= 0 ? 1e9f : static_cast<float>(static_cast<uint64_t>(sizes[2]) * elapsed * 2 / static_cast<uint64_t>(speed));
-                        const float total = placeWipe(glyphs, w.wipeFrom);
-                        wipeWidth_ = static_cast<float>(liveLayout_.wipeWidth) * viewScale_;
-                        wipeHead_ = pos * viewScale_ - wipeWidth_;
-                        wipeOn_ = true;
-                        wipeDone_ = wipeHead_ >= total;
+                        wipeSpeed_ = speed, wipeSize_ = static_cast<uint64_t>(sizes[2]);
                         wipeDoneStart_ = w.wipeStart;
+                        wipeTotal_ = placeWipe(glyphs, w.wipeFrom);
+                        wipeWidth_ = static_cast<float>(liveLayout_.wipeWidth) * viewScale_;
+                        wipeHead_ = wipeHeadAt(frame);
+                        wipeOn_ = true;
+                        wipeDone_ = wipeHead_ >= wipeTotal_;
+                        if (part > 0 && speed > 0) wipeHead_ += (wipeHeadAt(frame + 1) - wipeHead_) * part;
                         drawGlyphs(glyphs, {glyphs.size()}, winAlpha, true, textColor_, textEdge_);
                         wipeOn_ = false;
                     } else {
@@ -4710,7 +4889,9 @@ void StageRenderer::drawTextBox(const cs2::FesQuad& q) {
     float head = 0;
     if (wipe) {
         const auto s = static_cast<uint64_t>(std::max(1.0f, size));
-        head = static_cast<float>(s * static_cast<uint64_t>(q.revealElapsed) * 2 / static_cast<uint64_t>(q.revealSpeed)) - ww;
+        const auto headAt = [&](int64_t elapsed) { return static_cast<float>(s * static_cast<uint64_t>(elapsed) * 2 / static_cast<uint64_t>(q.revealSpeed)) - ww; };
+        head = headAt(q.revealElapsed);
+        if (q.part > 0) head += (headAt(q.revealElapsed + 1) - head) * q.part;
     }
     auto ramp = [&](float off) {
         const float k = off - head;
@@ -5023,7 +5204,7 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, cs2
         wipeStart_ = start;
         wipeFromSnapshot_ = haveLastFrame_ && lastFrameAt_ + 1 >= start;
     }
-    const float t = std::clamp(static_cast<float>(at.frame - start) / static_cast<float>(std::max(1ULL, frames)), 0.0f, 1.0f);
+    const float t = std::clamp((static_cast<float>(at.frame - start) + w->part) / static_cast<float>(std::max(1ULL, frames)), 0.0f, 1.0f);
     const Texture* m = mask.empty() ? nullptr : texture(mask);
     flush();
     glViewport(static_cast<GLint>(viewX_), static_cast<GLint>(viewY_), static_cast<GLsizei>(vw), static_cast<GLsizei>(vh));
@@ -5074,7 +5255,8 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
         }
     } drop{*this};
     windowQuads_ = window;
-    lastOverlay_ = overlay;
+    hadOverlay_ = !overlay.empty();
+    if (at.part <= 0 && keepsFrame_) lastOverlay_ = overlay;
     // As a story starts over a menu that stays up, the menu is what was on screen, so it is what the
     // story's first transition starts from. Its first frame drawn may be past that transition's
     // start (a late frame runs several updates), which would fade from the last story's picture.
@@ -5134,7 +5316,7 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     depthDrawn_ = false;
     if (!storyHidden_) {
         drawQuads(overlay);
-        drawUi(stage, frame);
+        drawUi(stage, frame, windowGoesOn_ ? at.part : 0.0f);
         drawScreenWipe(overlay, at, vw, vh);
     }
     if (!depthDrawn_) drawQuads(depthQuads_);  // no window script drawn: over all of it, as before
@@ -5144,7 +5326,7 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     glDisable(GL_SCISSOR_TEST);
     // While an FE script shows (and no wipe runs), keep the finished game area: a `rwipe` starts
     // from it.
-    if (!overlay.empty() && wipeStart_ == UINT64_MAX && at.part <= 0) {
+    if (!overlay.empty() && wipeStart_ == UINT64_MAX && at.part <= 0 && keepsFrame_) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, lastFrame_.fbo);
         glBlitFramebuffer(static_cast<GLint>(viewX_), static_cast<GLint>(viewY_), static_cast<GLint>(viewX_ + vw),
