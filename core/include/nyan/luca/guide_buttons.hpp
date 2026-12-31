@@ -14,6 +14,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/text_layout.hpp"
@@ -42,11 +43,11 @@ struct GuideStyle {
     int touchAbove = 0;                                   // +0xcc8: the place to touch begins so much higher
     int gap = 4;                                          // +0xccc: between two hints
     int shine = 200;                                      // +0xcd0: alpha
-    std::array<int, 3> size{27, 27, 27};                  // +0xcd4: of the text, by language
-    std::array<int, 3> leftPad{12, 12, 12};               // +0xce0
-    std::array<int, 3> rightPad{12, 12, 12};              // +0xcec
-    std::array<Offset, 3> iconOffset{{{0.0f, 5.0f}, {0.0f, 5.0f}, {0.0f, 5.0f}}};  // +0xcf8
-    std::array<Offset, 3> textOffset{{{0.0f, 5.0f}, {0.0f, 4.0f}, {0.0f, 5.0f}}};  // +0xd10
+    std::array<int, kMostLanguages> size{27, 27, 27};                  // +0xcd4: of the text, by language
+    std::array<int, kMostLanguages> leftPad{12, 12, 12};               // +0xce0
+    std::array<int, kMostLanguages> rightPad{12, 12, 12};              // +0xcec
+    std::array<Offset, kMostLanguages> iconOffset{{{0.0f, 5.0f}, {0.0f, 5.0f}, {0.0f, 5.0f}}};  // +0xcf8
+    std::array<Offset, kMostLanguages> textOffset{{{0.0f, 5.0f}, {0.0f, 4.0f}, {0.0f, 5.0f}}};  // +0xd10
     int highlightKind = 4;                                // +0xd28: 0 none, 1 to 3 rings so wide, 4 the box, 5 a line around it
     int bottomMargin = 0;                                 // +0xd30
     int sideMargin = 0;                                   // cDefine +0x5b8 (Kanon.exe 0x141640708): added to `margin`
@@ -72,7 +73,7 @@ class GuideButtons : public ObjectLink {
 public:
     enum Side { kNone = 0, kLeft = 1, kRight = 2 };
     enum State { kUsable = 0, kHidden = 1, kGrey = 2 };
-    using Texts = std::array<std::u16string, 3>;  // Japanese, English, Chinese
+    using Texts = std::array<std::u16string, kMostLanguages>;  // Japanese, English, Chinese
 
     explicit GuideButtons(Services& services);
 
@@ -86,10 +87,10 @@ public:
     // 0 becomes 1, below 0 becomes 20. `sound`: a system sound at the tap, 0 = none. `widths`: instead of its own, by language,
     // 0 = its own. Sets the row up at the right if nobody has.
     // Kanon.exe 0x14021f9a0, CARTAGRA.exe 0x140285100.
-    void add(int id, uint64_t keys, const Texts& texts, int sound = 0, int delay = 0, const std::array<int, 3>& widths = {});
+    void add(int id, uint64_t keys, const Texts& texts, int sound = 0, int delay = 0, const std::array<int, kMostLanguages>& widths = {});
     // One text: the Japanese one, which the other languages fall back to, in its font.
     // Kanon.exe 0x14021f840, CARTAGRA.exe 0x140284f90 (a delay of 0 becomes 20).
-    void add(int id, uint64_t keys, std::u16string_view text, int sound = 0, int delay = 0, const std::array<int, 3>& widths = {});
+    void add(int id, uint64_t keys, std::u16string_view text, int sound = 0, int delay = 0, const std::array<int, kMostLanguages>& widths = {});
     void clear() { entries_.clear(); }
     bool empty() const { return entries_.empty(); }
 
@@ -127,7 +128,7 @@ public:
         greyText_ = greyText;
     }
     // The widths of a hint that is there, as add() takes them. LUNARiA.exe 0x14021bd30.
-    void setWidths(int id, const std::array<int, 3>& widths);
+    void setWidths(int id, const std::array<int, kMostLanguages>& widths);
     // Everything a page can paint a row in; CARTAGRA.exe 0x1403baac0 and LUNARiA.exe 0x14034d270 write the fields themselves.
     struct Look {
         std::array<uint32_t, 2> box{}, over{}, shine{};
@@ -152,10 +153,10 @@ public:
 
     Place place;                     // +0x30, +0xc0: the row
     Place shift;                     // +0x150, +0x1e0: added to it
-    std::array<Place, 3> textPlace;  // +0x270: by language
-    std::array<Place, 3> iconPlace;  // +0x5d0
+    std::array<Place, kMostLanguages> textPlace;  // +0x270: by language
+    std::array<Place, kMostLanguages> iconPlace;  // +0x5d0
     Place padPlace;                  // +0xa48: of a controller's pictures
-    std::array<float, 3> scale{1.0f, 1.0f, 1.0f};  // +0x944: of the text, by language
+    std::array<float, kMostLanguages> scale{1.0f, 1.0f, 1.0f};  // +0x944: of the text, by language
     std::array<int, 4> boxChange{};  // +0x994: added to the box: x, y, width, height
     bool skipUpdate = false;         // +0x9ac: leaves out the next update()
     bool mayLeaveScreen = false;     // +0x9ae: else it is cut off at the bottom edge
@@ -192,12 +193,12 @@ private:
         int sound = 0;               // +0xb8
         bool onTap = true;           // +0xbc
         bool updated = false;        // +0xbd
-        std::array<int, 3> widths{}; // +0xc0
+        std::array<int, kMostLanguages> widths{}; // +0xc0
     };
 
     Entry* find(int id);
     const Entry* find(int id) const;
-    Entry& append(int id, uint64_t keys, int sound, int delay, const std::array<int, 3>& widths);
+    Entry& append(int id, uint64_t keys, int sound, int delay, const std::array<int, kMostLanguages>& widths);
     const TextFont* font(int language) const;
     // The width of a text with this row's size and scale.
     int measured(const TextFont* font, std::u16string_view text, int language) const;
@@ -213,7 +214,7 @@ private:
     std::vector<Entry> entries_;      // +0x9b8
     int side_ = kNone;                // +0x930
     int icons_ = 0;                   // +0x934
-    std::array<int, 3> size_{};       // +0x938
+    std::array<int, kMostLanguages> size_{};       // +0x938
     int lineHeight_ = 0;              // +0x950
     int touchAbove_ = 0;              // +0x954
     int clipHeight_ = 0;              // +0x958

@@ -78,12 +78,15 @@ EvScrollRules evScrollRulesFor(LucaGame game) {
         rules.pictureMayRefuse = true;
     };
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.leaveKeys = 0x0ffffa0f0f007c0f;
             rules.hideWindowNumber = 19;
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
         case LucaGame::Lunaria:
             older();

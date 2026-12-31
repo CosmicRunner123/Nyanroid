@@ -25,6 +25,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/task.hpp"
@@ -108,13 +109,13 @@ enum class FixedText {
     Count
 };
 
-using LanguageStrings = std::array<std::u16string, 3>;  // Japanese, English, Chinese
+using LanguageStrings = std::array<std::u16string, kMostLanguages>;  // Japanese, English, Chinese
 
 // Throws nyan::Error if this exe isn't one whose places are known, or hasn't got the text.
 LanguageStrings fixedText(const ExeImage& exe, FixedText which);
 // Any three strings of the exe (UTF-8, ended by a 0), as its functions put them together; 0 = an empty one. For what a task
 // holds itself; ask LucaExe::knownBuild before.
-LanguageStrings exeTexts(const ExeImage& exe, const std::array<uint64_t, 3>& addresses);
+LanguageStrings exeTexts(const ExeImage& exe, const std::array<uint64_t, kMostLanguages>& addresses);
 
 // Where the exes differ: the numbers and pictures the first function of each sets at the start (Kanon.exe 0x1402f9b20 and
 // AIR.exe 0x1402f8ab0 have the same ones; LUNARiA.exe 0x1402f37a0, CARTAGRA.exe 0x14035d820), and what their code does.
@@ -126,6 +127,9 @@ struct DialogRules {
         Rows,   // a large picture cut to the box; buttons are rows of a picture. CARTAGRA.exe
         Plain,  // guess: plain frames in the game's colours (`plain`), for LOOPERS.exe and SummerPocketsRB.exe, whose archives have no
                 // picture with the parts of a dialog
+        Sheet,  // a picture as large as the screen shows through the box; plain buttons. HarmoniaFHD.exe
+        Bands,  // a part of a picture in the box; buttons go from one colour to another. planetarian_SnowGlobe.exe
+        Stretched,  // pictures of whole boxes, whose middles are stretched; buttons are lines in lines. KOUSAI_TOSHI.exe
         Glass,  // box and buttons are cells of a white picture, coloured by the exe; a choice is a strip. LITBUS_WIN32.exe
     };
     struct Ink {
@@ -136,9 +140,9 @@ struct DialogRules {
     Look look = Look::Cells;
     int framePicture = 0xfa30, buttonPicture = 0xfa30, listPicture = 0xfa23, listMask = 0xfa24;
     uint64_t listPictureName = 0;  // where the exe has its name, instead of the number
-    std::array<int, 3> textSize{32, 32, 32};       // by language
-    std::array<int, 3> letterSpacing{1, 0, 1};
-    std::array<int, 3> lineSpacing{16, 16, 16};
+    std::array<int, kMostLanguages> textSize{32, 32, 32};       // by language
+    std::array<int, kMostLanguages> letterSpacing{1, 0, 1};
+    std::array<int, kMostLanguages> lineSpacing{16, 16, 16};
     int textWidth = 1200;          // +0xdf8: lines end here
     int listWidth = 1280;          // +0xdfc: of a choice
     int choiceHeight = 74;         // +0xe00
@@ -155,6 +159,10 @@ struct DialogRules {
     int narrow = 800, medium = 0x492;  // a box narrower than these stands out further, twice ...
     int widening = 22;                 // ... or once so far on each side
     int choiceBottom = 0x28b;      // of the choices, with the option that has them at the bottom
+    int textLower = 0;             // with buttons the text begins so much lower, and the box is meant to be so much higher
+    std::array<int, 8> boxPictures{};  // Look::Stretched: box and shape, of a question and of a notice, brown and then blue
+    uint32_t coolText = 0;         // the text's colour in a blue box (Dialog::cool())
+    bool boxesMerged = false;      // all other boxes are always drawn into a picture first (planetarian_SnowGlobe.exe 0x1401c35b0: +0xc4c0)
     bool choicesMerged = true;     // choices are always drawn into a picture first: +0xa2fc is 2 (Kanon.exe 0x1401b8ca0, AIR.exe
                                    // 0x1401bd390); 1 in CARTAGRA.exe 0x14021a0c0, LUNARiA.exe 0x1401b5bd0
     bool choiceTouch = true;       // a choice reacts 154 pixels from its ends on (Kanon.exe 0x1401b73a0, AIR.exe 0x1401bbcf0)
@@ -246,6 +254,8 @@ public:
     bool languageKey = false;    // +0x4241: the key for the next language works while it is open
     bool downCancels = false;    // +0x4242: the down key cancels, too
     bool silent = false;         // +0x4243: no sounds of its own
+    // KOUSAI_TOSHI.exe +0xece0 and +0xece1: its box is blue, or brown, whatever is going on. They go back when it closes.
+    bool alwaysCool = false, neverCool = false;
     bool changed = true;         // +0x4244: the box has to be drawn anew
     float slideX = 0.0f;         // +0x42e8: how far the box comes from the side, and where it goes when it is cancelled
     float slideY = 0.0f;         // +0x42ec
@@ -318,7 +328,20 @@ private:
     void drawGlassFrame(const Box& inside, int alpha);
     void drawGlassButton(ItemSelect::Item& item, int alpha);
     void drawGlassChoice(ItemSelect::Item& item, int alpha);
-    bool alwaysMerged() const { return kind == kList && rules_.choicesMerged; }
+    void drawCut(int radius, const Box& box, int fromX, int fromY, int alpha);
+    void drawSheetFrame(const Box& box, int alpha, bool mask);
+    void drawBandsFrame(const Box& box, int alpha, bool mask);
+    void drawStretchedFrame(const Box& inside, int alpha, bool mask);
+    void drawStretched(Image& picture, const Box& box, int alpha, const std::array<int, 6>& columns, const std::array<int, 6>& rows);
+    void drawSheetButton(ItemSelect::Item& item, int alpha, int glow);
+    void drawBandsButton(ItemSelect::Item& item, int alpha, int glow);
+    void drawRingsButton(ItemSelect::Item& item, int alpha, int glow);
+    void drawNewChoice(ItemSelect::Item& item, int alpha, int glow, bool mask);
+    bool newLook() const {
+        return rules_.look == DialogRules::Look::Sheet || rules_.look == DialogRules::Look::Bands || rules_.look == DialogRules::Look::Stretched;
+    }
+    bool cool() const;
+    bool alwaysMerged() const { return kind == kList ? rules_.choicesMerged : rules_.boxesMerged; }
     Box boxNow();
     Box framed(Box box) const;  // where its frame stands
 
@@ -360,7 +383,9 @@ private:
     RenderPicture merged_;         // +0x43b8: the box as it was drawn last, for fading as one picture
     RenderPicture contents_;       // +0x6350: the same before
     RenderPicture mask_;           // +0x82e8: its shape in white
+    bool intoPicture_ = false;     // CARTAGRA.exe 0x140661ef4: what is drawn now goes into a render
     std::unique_ptr<Image> frame_, buttons_, choices_, choicesMask_;
+    std::array<std::unique_ptr<Image>, 8> boxes_;  // DialogRules::boxPictures
     std::array<std::optional<LanguageStrings>, static_cast<size_t>(FixedText::Count)> fixed_;
 };
 

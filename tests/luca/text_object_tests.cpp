@@ -446,7 +446,7 @@ void vertical() {
 }
 
 void languages() {
-    using Texts = std::array<std::u16string, 3>;
+    using Texts = std::array<std::u16string, kMostLanguages>;
     CHECK_EQ(languageWithText(Texts{u"a", u"b", u"c"}, 2), 2);
     CHECK_EQ(languageWithText(Texts{u"a", u"b", u""}, 2), 1);  // English for Chinese
     CHECK_EQ(languageWithText(Texts{u"a", u"", u""}, 2), 0);

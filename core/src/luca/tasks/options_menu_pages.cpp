@@ -64,6 +64,7 @@ int rowOf(const OptionsPage& page, const int* setting) {
 OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
     OptionsPagesRules r;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             // CARTAGRA.exe 0x14036c920, 0x14036fd20, 0x140370e10
             r.englishHigher = true;
@@ -119,6 +120,7 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             r.windowSizeNote = {0x49a330, 0x49a5b0, 0x49a490};
             r.versionWords = 0x49a228;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             r.noteColour = 0xfffaf0e1;
             r.systemNoteNarrower = 0x12;
@@ -130,6 +132,7 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             r.windowSizeNote = {0x4948d0, 0x494b50, 0x494a30};
             r.versionWords = 0x4947c8;
             break;
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::SummerPocketsRB:
         case LucaGame::LittleBusters:  // not used: it has its own page, early_config_win.hpp
@@ -442,7 +445,7 @@ void OptionsMenu::drawMouseNotes(OptionsPage& page) {
 void OptionsMenu::makeSystemPage() {
     OptionsPage& page = makePage(OptionsTab::System);
     setUpNote(systemNote_, 5);
-    for (int l = 0; l < 3; ++l) {
+    for (int l = 0; l < languageCount(engine_.game); ++l) {
         const int lines = 5;
         systemNote_[l].create(noteWidth_ - pagesRules.systemNoteNarrower, lines, engine_.style->keptLines * lines, lines);
     }

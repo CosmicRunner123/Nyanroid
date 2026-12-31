@@ -42,13 +42,16 @@ Services& checked(Engine& engine) {
 SystemMenuRules systemMenuRulesFor(LucaGame game) {
     SystemMenuRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:  // 0x140315270
             rules.closeText = {0x140488098, 0x1404880a4, 0x1404896c0};
             return rules;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:  // 0x140315b80
             rules.closeText = {0x140480228, 0x140480234, 0x140481850};
             rules.keepsAfterScene = true;
             return rules;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // 0x14037d320
             rules.background = rules.icons = 0;
             rules.backgroundName = 0x14050dec0;

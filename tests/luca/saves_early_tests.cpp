@@ -74,7 +74,7 @@ void fileTests() {
     CHECK(rules.check == SaveCheck::Md5 && rules.systemHasPicture && rules.info.plainRecord);
     const Bytes content = {1, 2, 3, 4, 5}, picture = {0x89, 'P', 'N', 'G'};
     const SaveDate date{2020, 2, 29, 23, 59, 58, 999};
-    std::array<SaveInfo::Page, 3> pages;
+    std::array<SaveInfo::Page, kMostLanguages> pages;
     pages[0] = {std::string(200, 'c'), std::string(600, 't')};
     pages[1] = {"Chapter", "Some text"};
 

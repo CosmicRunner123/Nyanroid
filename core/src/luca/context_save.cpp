@@ -63,7 +63,7 @@ bool textsAt(const ScriptFile* script, uint32_t offset, int languages, ShownText
     out.offset = static_cast<int32_t>(offset);
     out.text[0] = textAt(data, at, first);
     at += first == 0 ? 2 : (first > 0 ? static_cast<size_t>(first) * 2 + 2 : static_cast<size_t>(-first) + 1);
-    for (int language = 1; language < languages && language < 3; ++language) {
+    for (int language = 1; language < languages && language < int(kMostLanguages); ++language) {
         if (at + 2 > data.size()) break;
         const int32_t count = wordAt(data, at);
         at += 2;
@@ -94,7 +94,7 @@ void lineTextsAt(const ScriptFile& script, uint32_t offset, int languages, Shown
     int32_t bytes = length < 0 ? -length : length * 2;
     out.text[0] = piece(offset, bytes, length >= 0);
     size_t at = offset;
-    for (int language = 1; language < languages && language < 3; ++language) {
+    for (int language = 1; language < languages && language < int(kMostLanguages); ++language) {
         at += static_cast<size_t>((length < 0 ? 1 : 2) + bytes);
         if (at + 2 > data.size()) break;
         length = wordAt(data, at);
@@ -184,7 +184,7 @@ void SavedState::write(const StateWorld& world, Context& context, SaveWriter& ou
 
     out.u16(0);  // the length, known at the end
     if (format.version) out.string(world.version);
-    out.u8(3);  // languages
+    out.u8(static_cast<uint32_t>(format.languages));
     {
         Bytes variables;
         context.variables.writeState(variables);  // 0x140105eb0
@@ -197,7 +197,7 @@ void SavedState::write(const StateWorld& world, Context& context, SaveWriter& ou
         for (int32_t i = 1; i <= counts.stringVariables; ++i) {
             const StringVariables::Choice choice = i < StringVariables::kChoices ? context.strings.choice(i) : StringVariables::Choice{};
             if (format.stringNumbers == 3) {
-                for (const int32_t number : choice.numbers) out.u16(static_cast<uint32_t>(number));
+                for (size_t l = 0; l < static_cast<size_t>(format.languages); ++l) out.u16(static_cast<uint32_t>(choice.numbers[l]));
             } else {
                 out.u16(static_cast<uint32_t>(choice.script));
                 out.u16(static_cast<uint32_t>(choice.numbers[0]));
@@ -213,7 +213,7 @@ void SavedState::write(const StateWorld& world, Context& context, SaveWriter& ou
     } else {
         out.u16(static_cast<uint32_t>(counts.ownStrings));
         for (int32_t i = 0; i < counts.ownStrings; ++i) {
-            for (int language = 0; language < 3; ++language) out.string16(context.strings.get(101 + i, language));  // 0x14019f2a0
+            for (int language = 0; language < format.languages; ++language) out.string16(context.strings.get(101 + i, language));  // 0x14019f2a0
         }
     }
 
@@ -515,9 +515,9 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
             // One number per language of the state; languages it doesn't have get the first one's.
             for (int language = 0; language < languages; ++language) {
                 const int32_t number = in.i16();
-                if (language < 3) choice.numbers[static_cast<size_t>(language)] = number;
+                if (language < int(kMostLanguages)) choice.numbers[static_cast<size_t>(language)] = number;
             }
-            for (int language = std::max(languages, 0); language < 3; ++language) choice.numbers[static_cast<size_t>(language)] = choice.numbers[0];
+            for (int language = std::max(languages, 0); language < format.languages; ++language) choice.numbers[static_cast<size_t>(language)] = choice.numbers[0];
         } else {
             choice.script = in.i16();
             choice.numbers[0] = in.i16();
@@ -529,9 +529,9 @@ void SavedState::read(const StateWorld& world, Context& into, SaveReader& outer,
         for (int language = 0; language < languages; ++language) {
             const std::u16string text = in.string16();
             if (language == 0) first = text;
-            if (language < 3) into.strings.set(101 + i, language, text);  // 0x14019f7c0
+            if (language < int(kMostLanguages)) into.strings.set(101 + i, language, text);  // 0x14019f7c0
         }
-        for (int language = std::max(languages, 0); language < 3; ++language) into.strings.set(101 + i, language, first);
+        for (int language = std::max(languages, 0); language < format.languages; ++language) into.strings.set(101 + i, language, first);
     }
 
     const int script = in.u16();

@@ -41,9 +41,11 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
     // Names can only be looked up in the build that was read; in another one no picture has a rule of its own.
     const bool known = services.exe && identifyExe(*services.exe).knownBuild;
     switch (services.game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             if (known) rules.scrolling = {{Name{0x140486808}, 1}, {Name{0x140486810}, 2}, {Name{0x140486818}, 3}};
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: {
             rules.placesTall = rules.placesFromMiddle = rules.upDownToo = rules.signsNearNumber = true;
             rules.viewerLevel = 2;
@@ -90,6 +92,7 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
             rules.notFromMiddle = {starts(0x820), starts(0x824)};
             break;
         }
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:  // 0x140072c70, 0x140075020
             rules.music = 0;  // 0x140076890
             break;

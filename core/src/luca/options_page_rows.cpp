@@ -104,13 +104,13 @@ OptionsPage::Row& OptionsPage::addChoices(const TextLooks& nameLook, const TextL
     row.lineBelow = lineBelow;
 
     const int width = choicesWidth - insetRight;
-    std::array<int, 3> x;
+    std::array<int, kMostLanguages> x;
     x.fill(namesEnd());
     for (int i = 0; i < row.places; ++i) {
         const size_t place = static_cast<size_t>(i);
         Texts texts;
         bool given = false;
-        for (size_t language = 0; language < 3; ++language) {
+        for (size_t language = 0; language < static_cast<size_t>(languageCount(services_.game)); ++language) {
             int& own = row.widths[language][place];
             own = ((i + 1) * width) / row.places - (i * width) / row.places;
             if (!choices.empty()) {
@@ -144,11 +144,11 @@ OptionsPage::Row& OptionsPage::addChoicesByWidth(const TextLooks& nameLook, cons
     row.lineBelow = true;
 
     const int width = choicesWidth - insetRight;
-    std::array<int, 3> all{};
+    std::array<int, kMostLanguages> all{};
     for (int i = 0; i < count && !choices.empty(); ++i) {
         const Texts& texts = choices[static_cast<size_t>(i)];
         row.choices.push_back(texts);
-        for (int language = 0; language < 3; ++language) {
+        for (int language = 0; language < languageCount(services_.game); ++language) {
             const size_t l = static_cast<size_t>(language);
             const TextFont* font = services_.fonts->find(choiceLook[l].size, language);
             if (font == nullptr) fail("no font for the choices of an options page");
@@ -158,7 +158,7 @@ OptionsPage::Row& OptionsPage::addChoicesByWidth(const TextLooks& nameLook, cons
             all[l] += wide;
         }
     }
-    for (size_t l = 0; l < 3 && count > 0; ++l) {
+    for (size_t l = 0; l < static_cast<size_t>(languageCount(services_.game)) && count > 0; ++l) {
         // Each begins where its text would if they were all written side by side, stretched over the width.
         std::vector<int> from(static_cast<size_t>(count) + 1, 0);
         for (size_t i = 1; i < static_cast<size_t>(count); ++i) from[i] = row.widths[l][i - 1] + from[i - 1];
@@ -290,7 +290,7 @@ OptionsPage::Row& OptionsPage::addSlider(const TextLooks& nameLook, const Texts&
 }
 
 // Kanon.exe 0x140051c00, CARTAGRA.exe 0x14005bf80, LUNARiA.exe 0x140051ce0, AIR.exe 0x140051a80.
-void OptionsPage::addHint(int hint, uint64_t keys, const Texts& texts, int sound, const std::array<int, 3>& widths) {
+void OptionsPage::addHint(int hint, uint64_t keys, const Texts& texts, int sound, const std::array<int, kMostLanguages>& widths) {
     if (sound == 0)
         for (const std::unique_ptr<Row>& row : rows_) {
             if (hint == kRowAction && row->onAction) sound = row->actionSound;

@@ -472,8 +472,10 @@ GameValueRules GameValueRules::summerPockets() {
 
 GameValueRules gameValueRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return GameValueRules::cartagra();
         case LucaGame::Lunaria: return GameValueRules::lunaria();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return GameValueRules::air();
         case LucaGame::Loopers: return GameValueRules::loopers();
         case LucaGame::SummerPocketsRB: return GameValueRules::summerPockets();
@@ -505,7 +507,7 @@ void ScriptMachine::boot() {
     // Only the rooms for the scripts' own strings (VARSTR_ALLOC) depend on it, and those two games have none.
     if (const auto file = scripts_->script(dialect_.buildCounts ? "_build_count" : "_build_time")) {
         ScriptBuildTimes times = dialect_.buildCounts ? ScriptBuildTimes::parseCounts(file->data()) : ScriptBuildTimes::parse(file->data());
-        if (!dialect_.buildCounts) dialect_.languages = std::clamp(times.languages, 1, 3);
+        if (!dialect_.buildCounts) dialect_.languages = std::clamp(times.languages, 1, int(kMostLanguages));
         scripts_->setBuildTimes(std::move(times));
     }
     const auto names = strings.names;
@@ -807,7 +809,7 @@ void ScriptVm::setString() {
     if (dialect.stringsFromZero) {  // LITBUS_WIN32.exe 0x4894a0, case 11
         if (variable >= counts.stringVariables) return host().log("VARSTR: no string variable " + std::to_string(variable));
         for (int language = 0; variable >= 0 && language < dialect.languages; ++language) {
-            std::array<int32_t, 3>& numbers = strings.choice(variable).numbers;
+            std::array<int32_t, kMostLanguages>& numbers = strings.choice(variable).numbers;
             const int32_t string = operands_.i16(-1);
             numbers[static_cast<size_t>(language)] = string != -1 ? string : language > 0 ? numbers[0] : 0;
         }

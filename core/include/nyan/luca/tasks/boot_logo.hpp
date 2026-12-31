@@ -10,6 +10,7 @@
 
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/text_object.hpp"
 
@@ -34,7 +35,7 @@ struct BootLogoRules {
     uint64_t nameWord = 0;  // where the exe has the word for the names' "%s"
 
     // Where the exe has the text that is shown with the first one: Japanese, English, Chinese. 0 = none.
-    std::array<uint64_t, 3> texts{};
+    std::array<uint64_t, kMostLanguages> texts{};
     bool wideTexts = false;           // they are UTF-16
     uint32_t textColour = 0xff000000;
     int textWidth = 0;                // 0: 1155 pixels of a task 1280 wide
@@ -84,7 +85,7 @@ private:
     bool blackCover_ = false;   // LITBUS_WIN32.exe: +0xbec is 65001, and the cover its other fade +0xb18
     Skip skip_ = Skip::No;      // +0x1180
     bool shows_ = false;        // +0x1184, the colour of that cover: 65000 as soon as there is a logo
-    std::array<Text, 3> texts_;  // +0x11a0, by language
+    std::array<Text, kMostLanguages> texts_;  // +0x11a0, by language
 };
 
 }  // namespace nyan::luca

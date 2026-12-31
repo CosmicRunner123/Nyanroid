@@ -24,11 +24,13 @@ constexpr int kBlack = 65001;
 AllOutRules allOutRulesFor(LucaGame game) {
     AllOutRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // 0x1403c4550
         case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, whose slots are as long; not checked in SummerPocketsRB.exe
             rules.endsSoundsAfter = true;
             break;
         case LucaGame::Lunaria:  // 0x1403545e0
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:      // 0x140356c30
         case LucaGame::Loopers:  // guess: as in LUNARiA.exe, not checked in LOOPERS.exe
             rules.groups = 9;

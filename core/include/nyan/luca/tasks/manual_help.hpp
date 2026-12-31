@@ -20,6 +20,7 @@
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/tasks/manual.hpp"  // ManualName, ManualChapters: the same code in both classes
@@ -59,8 +60,8 @@ struct ManualHelpPages {
         int target = 0;  // the page it leads to, from 1 on
     };
 
-    std::array<std::vector<int>, 3> ids;       // +0xf8a0: by language and page: the page's picture
-    std::array<ManualChapters, 3> chapters{};  // +0xf8e8, +0xf960, +0xf9d8
+    std::array<std::vector<int>, kMostLanguages> ids;       // +0xf8a0: by language and page: the page's picture
+    std::array<ManualChapters, kMostLanguages> chapters{};  // +0xf8e8, +0xf960, +0xf9d8
 
     // `files`: all pictures of the archives. The first part of MAIN, Kanon.exe 0x1400272a9 to 0x14002893e.
     void find(const std::vector<int>& files, const Names& name);
@@ -82,7 +83,7 @@ public:
     void onLanguageChange() override;          // 68
 
 private:
-    static constexpr size_t kLanguages = 3;
+    static constexpr size_t kLanguages = kMostLanguages;
     static constexpr int kLinks = 32;                     // of a page
     static constexpr int kSteps = 256;                    // back that are kept
     enum Hint { kCloseHint = 0, kBackHint = 1, kLinkHint = 2 };
@@ -147,7 +148,7 @@ private:
     std::array<int, kLanguages> stepCounts_{};                    // +0xf7f0
     std::array<int, kLanguages> stepEnds_{};                      // +0xf7fc: the same after a link; nobody reads it
     ManualHelpPages found_;                                       // +0xf8a0 to +0xfbb7; the chapters stay when the page closes
-    std::array<std::vector<int>, kLanguages>& pagePictureIds_ = found_.ids;
+    std::array<std::vector<int>, kMostLanguages>& pagePictureIds_ = found_.ids;
     std::array<ManualChapters, kLanguages>& chapters_ = found_.chapters;
 };
 

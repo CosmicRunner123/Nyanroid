@@ -39,6 +39,11 @@ struct TextureRules {
     // Curve 3 is made by that formula where the table has none. LITBUS_WIN32.exe has the table's curves only (0x42e090 is the
     // one place that writes them).
     bool toneFormula = true;
+    // The first curve of that table is number 1, not 0. KOUSAI_TOSHI.exe 0x140310190. (It also keeps a number behind each
+    // curve, +0x340, that nothing reads.)
+    int toneTableFrom = 0;
+    // The name of a file whose first 256 bytes HarmoniaFHD.exe 0x1402b6b00 makes seven curves of; it has no other files.
+    uint64_t toneSource = 0;
     // Of the plain pictures only 65000, 65001 and 65004. LITBUS_WIN32.exe 0x513980.
     bool threeSolids = false;
 };

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
@@ -15,12 +16,12 @@ class Engine;
 
 struct ExitRules {
     // Where the exe has its questions: Japanese, English, Chinese; 0 = none.
-    std::array<uint64_t, 3> question{};         // "do you want to quit"
-    std::array<uint64_t, 3> unsavedQuestion{};  // the same, with the hint that something isn't saved
+    std::array<uint64_t, kMostLanguages> question{};         // "do you want to quit"
+    std::array<uint64_t, kMostLanguages> unsavedQuestion{};  // the same, with the hint that something isn't saved
     // CARTAGRA.exe: no hint, but with Options::askToSaveOnExit it offers the quick save: the question and its three answers.
     bool offersSave = false;  // 0x1403344a0
-    std::array<uint64_t, 3> saveQuestion{};
-    std::array<uint64_t, 3> save{}, dontSave{}, cancel{};
+    std::array<uint64_t, kMostLanguages> saveQuestion{};
+    std::array<uint64_t, kMostLanguages> save{}, dontSave{}, cancel{};
     int sound = 0;      // of SYSSE.PAK, when it is asked for; 0 = none
     bool fades = true;  // false: gone at once (the exe waits 100 ms, then closes the window)
     int narrowButton = 0, narrowStep = 0;  // Dialog::buttonWidth and ::buttonStep for the three

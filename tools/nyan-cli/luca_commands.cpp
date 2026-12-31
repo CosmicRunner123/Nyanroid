@@ -94,6 +94,9 @@ const char* kindName(FileKind kind) {
 
 const char* gameName(LucaGame game) {
     switch (game) {
+    case LucaGame::Harmonia: return "Harmonia Full HD Edition";
+    case LucaGame::SnowGlobe: return "planetarian Snow Globe";
+    case LucaGame::KousaiToshi: return "KOUSAI TOSHI";
     case LucaGame::Kanon: return "Kanon";
     case LucaGame::Cartagra: return "Cartagra";
     case LucaGame::SummerPocketsRB: return "Summer Pockets REFLECTION BLUE";

@@ -91,10 +91,12 @@ struct SkipEndRules {
 
 SkipEndRules skipEndRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return SkipEndRules::cartagra();
         case LucaGame::SummerPocketsRB: return SkipEndRules::cartagra();  // not checked in SummerPocketsRB.exe
         case LucaGame::Lunaria: return SkipEndRules::lunaria();
         case LucaGame::Loopers: return SkipEndRules::lunaria();  // not checked in LOOPERS.exe. guess: the nearest in age
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return SkipEndRules::air();
         case LucaGame::LittleBusters: return SkipEndRules::littleBusters();
         default: return SkipEndRules::kanon();
@@ -118,9 +120,11 @@ std::shared_ptr<ScriptLibrary> openScripts(const GameFiles& files) {
 
 MotionRules motionRulesOf(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return MotionRules::cartagra();
         case LucaGame::SummerPocketsRB: return MotionRules::summerPockets();
         case LucaGame::Lunaria: return MotionRules::lunaria();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return MotionRules::air();
         case LucaGame::Loopers: return MotionRules::loopers();
         case LucaGame::LittleBusters: return MotionRules::littleBusters();
@@ -130,9 +134,11 @@ MotionRules motionRulesOf(LucaGame game) {
 
 ScriptDialect dialectFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return ScriptDialect::cartagra();
         case LucaGame::SummerPocketsRB: return ScriptDialect::summerPockets();
         case LucaGame::Lunaria: return ScriptDialect::lunaria();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return ScriptDialect::air();
         case LucaGame::Loopers: return ScriptDialect::loopers();
         case LucaGame::LittleBusters: return ScriptDialect::littleBusters();
@@ -423,7 +429,8 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
         const auto names = systemDataNames(*exe, game);
         namesWithoutFile.assign(names[1].begin(), names[1].end());
     }
-    s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile), systemDataRulesFor(game).earlyForm);
+    s.systemData = std::make_unique<SystemData>(counts, std::move(namesWithoutFile), systemDataRulesFor(game).earlyForm,
+                                                static_cast<size_t>(languageCount(game)));
     makeScript(*this, s.set, *s.commands);
     s.scriptSounds = std::make_unique<ScriptSounds>(*s.sound, s.set.script->context().sounds);
     s.sound->scriptMarks = [&s](SoundFrame& frame) { s.tellSounds(frame); };
@@ -797,7 +804,7 @@ std::vector<Language> Engine::languages() {
     std::vector<Language> all;
     const std::vector<int>& offered = state_->optionRules.languages;
     if (offered.empty()) {
-        for (int i = 0; i < 3; ++i) all.push_back(static_cast<Language>(i));
+        for (int i = 0; i < languageCount(game); ++i) all.push_back(static_cast<Language>(i));
     } else {
         for (const int language : offered) all.push_back(static_cast<Language>(language));
     }

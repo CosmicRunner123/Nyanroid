@@ -52,7 +52,7 @@ constexpr int8_t kPlaces[PlaceChoice::kDays][12] = {
 // Data: the map's round pictures show who is met, in the order of the numbers; the names are among the exe's texts, by language.
 struct Who {
     int8_t place;
-    std::array<uint64_t, 3> name;
+    std::array<uint64_t, kMostLanguages> name;
 };
 constexpr Who kWho[] = {
     {0, {0x1406fa918, 0x1406fa950, 0x1406fa940}}, {1, {0x1406fa970, 0x1406fa960, 0x1406fa990}},
@@ -129,7 +129,7 @@ void PlaceChoice::startFromScript(ScriptVm& vm) {
     const int day = c.operands().i16();
     const std::span<const int8_t> places = placesOf(day);
     if (places.empty()) return;
-    std::array<std::u16string, 3> texts;
+    std::array<std::u16string, kMostLanguages> texts;
     for (size_t l = 0; l < texts.size(); ++l) {
         std::vector<std::u16string> names;
         for (const int8_t place : places) {

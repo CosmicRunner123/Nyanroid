@@ -171,7 +171,7 @@ void readEarlyState(const StateWorld& world, Context& into, SaveReader& outer, S
     in.skip(into.variables.readState(in.rest(), true));     // 0x44c340
     const int strings = std::min<int>(in.i16(), kStrings);  // more are not passed over
     for (int i = 0; i < strings; ++i) {
-        std::array<int32_t, 3>& numbers = into.strings.choice(i).numbers;
+        std::array<int32_t, kMostLanguages>& numbers = into.strings.choice(i).numbers;
         for (size_t language = 0; language < 2; ++language) numbers[language] = in.i16();
         numbers[2] = numbers[0];
     }

@@ -422,7 +422,7 @@ size_t ScriptStrings::units() const { return static_cast<size_t>(std::max({count
 StringVariables::StringVariables(const ScriptStrings& strings) : strings_(&strings), units_(strings.units(), u'\0') {}
 
 std::u16string StringVariables::get(int32_t variable, int language) const {
-    if (!strings_ || language < 0 || language > 2) return {};
+    if (!strings_ || language < 0 || language >= int(kMostLanguages)) return {};
     if (strings_->dialect().stringsFromZero) {
         // LITBUS_WIN32.exe 0x490cb0, for names. In the texts on show (0x490c70) 1 and 2 are no exception; those get 1 and 2 through
         // held().
@@ -446,7 +446,7 @@ std::u16string StringVariables::get(int32_t variable, int language) const {
 
 const std::u16string& StringVariables::held(int32_t variable, int language) const {
     static const std::u16string empty;
-    if (!strings_ || variable < 0 || variable >= strings_->counts().stringVariables || language < 0 || language > 2) return empty;
+    if (!strings_ || variable < 0 || variable >= strings_->counts().stringVariables || language < 0 || language >= int(kMostLanguages)) return empty;
     return strings_->constant(0, choice(variable).numbers[static_cast<size_t>(language)], language);
 }
 

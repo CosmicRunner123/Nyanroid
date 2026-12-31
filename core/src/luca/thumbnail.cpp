@@ -21,12 +21,15 @@ ThumbnailRules ThumbnailRules::littleBusters() { return {228, 128}; }
 
 ThumbnailRules thumbnailRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi: return {264, 149};  // KOUSAI_TOSHI.exe 0x140331130
         case LucaGame::Cartagra: return ThumbnailRules::cartagra();
         case LucaGame::SummerPocketsRB: return ThumbnailRules::summerPockets();
+        case LucaGame::SnowGlobe: return {286, 161};  // planetarian_SnowGlobe.exe 0x1402faa00
         case LucaGame::Air: return ThumbnailRules::air();
         case LucaGame::Lunaria: return ThumbnailRules::lunaria();
         case LucaGame::Loopers: return ThumbnailRules::loopers();
         case LucaGame::LittleBusters: return ThumbnailRules::littleBusters();
+        case LucaGame::Harmonia: return {368, 208};  // HarmoniaFHD.exe 0x1402d4380
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

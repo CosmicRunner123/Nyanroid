@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstring>
 
 #include "nyan/common/error.hpp"
@@ -82,6 +83,17 @@ constexpr ExeMove kAirMoves[] = {
 #include "exe_moves_air.inc"
 };
 
+// The three below are other games, but what the port's tables name stands in them, too.
+constexpr ExeMove kHarmoniaMoves[] = {
+#include "exe_moves_harmonia.inc"
+};
+constexpr ExeMove kSnowGlobeMoves[] = {
+#include "exe_moves_planet.inc"
+};
+constexpr ExeMove kKousaiMoves[] = {
+#include "exe_moves_kousai.inc"
+};
+
 constexpr KnownExe kKnownExes[] = {
     {LucaGame::Kanon, "Kanon", 0x68352FDE},                                   // Kanon.exe 1.5.0.6
     {LucaGame::Cartagra, "CARTAGRA", 0x6A5725B0},                             // CARTAGRA.exe 1.0.0.2
@@ -90,6 +102,9 @@ constexpr KnownExe kKnownExes[] = {
     {LucaGame::Air, "AIR", 0x6853A287, true, kAirMoves},                      // AIR.exe 1.2.1.3, also as "RGver v25.06.19"
     {LucaGame::Lunaria, "LUNARiA", 0x66CDAF19},                               // LUNARiA.exe 1.0.0.0
     {LucaGame::Loopers, "LOOPERS", 0x667BC590},                               // LOOPERS.exe 1.1.0.1
+    {LucaGame::Harmonia, "Harmonia Full HD Edition", 0x65E9C005, true, kHarmoniaMoves},  // HarmoniaFHD.exe 1.0.0.0
+    {LucaGame::SnowGlobe, "planetarian～雪圏球～", 0x6811C3BD, true, kSnowGlobeMoves},  // planetarian_SnowGlobe.exe 1.0.0.0
+    {LucaGame::KousaiToshi, "虹彩都市", 0x6B273129, true, kKousaiMoves},  // KOUSAI_TOSHI.exe 1.0.0.0
     // LITBUS_WIN32.exe 1.2.4.0; its shaders are loose files.
     {LucaGame::LittleBusters, "Little Busters! English Edition", 0x5AB8E714, false},
 };
@@ -239,9 +254,17 @@ bool ExeImage::contains(uint64_t address, uint64_t length) const {
     return at && sectionOf(*at, length) != nullptr;
 }
 
+namespace {
+std::string hexText(uint64_t v) {
+    char out[20];
+    std::snprintf(out, sizeof out, "0x%llx", static_cast<unsigned long long>(v));
+    return out;
+}
+}  // namespace
+
 Bytes ExeImage::read(uint64_t address, size_t length) const {
     const std::optional<uint64_t> place = own(address, length);
-    if (!place) fail(name_ + ": a place that isn't known in this build of it");
+    if (!place) fail(name_ + ": a place that isn't known in this build of it (" + hexText(address) + ")");
     address = *place;
     const ExeSection* s = sectionOf(address, length);
     if (!s) fail(name_ + ": no section holds the bytes asked for");
@@ -271,9 +294,10 @@ double ExeImage::f64(uint64_t address) const {
 }
 
 std::string ExeImage::string(uint64_t address) const {
+    if (address == 0) return {};
     // Only its start has to be in the list: a text may be longer in another build.
     const std::optional<uint64_t> place = own(address, 1);
-    if (!place) fail(name_ + ": a text that isn't known in this build of it");
+    if (!place) fail(name_ + ": a text that isn't known in this build of it (" + hexText(address) + ")");
     std::string out;
     for (uint64_t at = *place;;) {
         const ExeSection* s = sectionOf(at, 1);
@@ -288,8 +312,9 @@ std::string ExeImage::string(uint64_t address) const {
 }
 
 std::string ExeImage::wideString(uint64_t address) const {
+    if (address == 0) return {};
     const std::optional<uint64_t> place = own(address, 2);
-    if (!place) fail(name_ + ": a text that isn't known in this build of it");
+    if (!place) fail(name_ + ": a text that isn't known in this build of it (" + hexText(address) + ")");
     std::u16string out;
     for (uint64_t at = here(*place);; at += 2) {
         const char16_t c = static_cast<char16_t>(u16(at));

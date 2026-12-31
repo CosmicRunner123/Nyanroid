@@ -24,6 +24,7 @@
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -164,7 +165,7 @@ protected:
     static constexpr int kFirstVoice = -8;
 
     // By language, as the exe keeps them; an unknown language counts as the first one.
-    using ByLanguage = std::array<int, 3>;
+    using ByLanguage = std::array<int, kMostLanguages>;
     int language() const;  // 0x140514d64, 0 when it is above 2
     int here(const ByLanguage& numbers) const { return numbers[static_cast<size_t>(language())]; }
 

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/save_info.hpp"
 
 namespace nyan::luca {
@@ -77,6 +78,9 @@ struct SlotFormat {
     // The title menu keeps its open page behind the states (slot 51). In LITBUS_WIN32.exe only the tasks of the battles have
     // something there (slot 42).
     bool titlePage = true;
+
+    // How many languages a state counts and has its strings in; planetarian_SnowGlobe.exe 0x14018cbb0: five.
+    int languages = 3;
 
     static SlotFormat littleBusters() { return {false, 2, 0x48, 0x34, 5, 0, 20, 500, false, 14, false, true, false}; }
     static SlotFormat kanon() { return {false, 3, 0x60, 0x88, 9, 4, 30, 500, true}; }

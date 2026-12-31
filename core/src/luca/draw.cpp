@@ -10,12 +10,15 @@ namespace nyan::luca {
 
 DrawRules drawRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return DrawRules::cartagra();
         case LucaGame::SummerPocketsRB: return DrawRules::summerPockets();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return DrawRules::air();
         case LucaGame::Lunaria: return DrawRules::lunaria();
         case LucaGame::Loopers: return DrawRules::loopers();
         case LucaGame::LittleBusters: return DrawRules::littleBusters();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

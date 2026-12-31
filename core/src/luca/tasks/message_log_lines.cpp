@@ -115,6 +115,7 @@ void putAt(Fader<T>& fader, T value, const MotionRules& rules) {
 MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
     MessageLogLinesRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.newLineTagEndsLine = true;
             rules.lastLineWithoutGlyphsGoes = true;
@@ -122,9 +123,11 @@ MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
             rules.taskChoiceAsksUndo = true;
             break;
         case LucaGame::Lunaria:
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.returnLooksAtMouse = true;
             break;
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             break;
         case LucaGame::Loopers:

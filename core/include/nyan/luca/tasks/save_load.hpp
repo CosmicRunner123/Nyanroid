@@ -19,6 +19,7 @@
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/png_cache.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/save_file.hpp"
@@ -38,9 +39,9 @@ struct SaveLoadRules {
     int cellWidth = 0xe5, cellHeight = 0x83;
     int cutMargin = 9;          // the pages are cut to the cells and so much more at both sides
     // The head: four lines of text (in the text's size, by language) and so much around them.
-    std::array<int, 3> textSize{0x1c, 0x1b, 0x1c};
-    std::array<int, 3> letterSpacing{0, 0, 0};
-    std::array<int, 3> lineSpacing{2, 3, 2};
+    std::array<int, kMostLanguages> textSize{0x1c, 0x1b, 0x1c};
+    std::array<int, kMostLanguages> letterSpacing{0, 0, 0};
+    std::array<int, kMostLanguages> lineSpacing{2, 3, 2};
     int headMargin = 0x1f;
     int marksGap = 0xc;         // +0xe3c, by the screen's width; nothing ported reads it
     // The row of marks for the pages (ItemSelect::setMarks): how high one is, how wide at most, what is free beside the row.
@@ -294,7 +295,7 @@ private:
     int headHeight_ = 0;                          // +0xdf8
     int marksGap_ = 0;                            // +0xe3c: SaveLoadRules::marksGap for this screen's width
     int footHeight_ = 0;                          // +0x8058: hints and marks
-    std::array<int, 3> textSize_{}, letterSpacing_{}, lineSpacing_{};  // +0xe00, +0xe0c, +0xe18
+    std::array<int, kMostLanguages> textSize_{}, letterSpacing_{}, lineSpacing_{};  // +0xe00, +0xe0c, +0xe18
     uint32_t footColour_ = 0;                     // +0xe28: a bar behind the hints; 0 = none
     uint32_t markColour_ = 0, nowColour_ = 0;     // +0xe2c, +0xe30: the row of marks, the light one
     uint32_t markColourBelow_ = 0;                // LUNARiA.exe +0xe34: the row's lower edge

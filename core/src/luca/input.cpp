@@ -1147,12 +1147,15 @@ InputRules InputRules::loopers() { return {&kKanonKeys, 0, kKanonCompanions, fal
 
 InputRules inputRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return InputRules::cartagra();
         case LucaGame::SummerPocketsRB: return InputRules::summerPockets();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return InputRules::air();
         case LucaGame::Lunaria: return InputRules::lunaria();
         case LucaGame::Loopers: return InputRules::loopers();
         case LucaGame::LittleBusters: return InputRules::littleBusters();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

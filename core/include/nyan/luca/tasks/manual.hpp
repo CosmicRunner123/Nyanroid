@@ -19,6 +19,7 @@
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
 
@@ -106,7 +107,7 @@ public:
     void onLanguageChange() override;  // 68
 
 private:
-    static constexpr int kLanguages = 3;
+    static constexpr int kLanguages = static_cast<int>(kMostLanguages);
     static constexpr int kHintBack = 1, kHintLink = 2, kHintClose = 0;
     static constexpr int kLinks = 32;     // of a page
     static constexpr int kHistory = 256;  // steps back that are kept

@@ -36,6 +36,7 @@ constexpr int kSoundClose = 2, kSoundLink = 4, kSoundBack = 6;
 ManualHelpRules manualHelpRulesFor(LucaGame game) {
     ManualHelpRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.turnPicture = 0;
             rules.marksHeight = 0x2b;
@@ -60,6 +61,7 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
             rules.hintBox = game == LucaGame::Loopers ? 0xff9600e6 : 0xffd7462d;  // guess: the pink of its system menu
             rules.closeWidth = 0x9a;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: rules.turnPicture = 0xfa79; break;  // 0x1402ffb20 has Kanon.exe's numbers
         // guess: SummerPocketsRB.exe as Kanon.exe, its neighbour in date; not checked in SummerPocketsRB.exe.
         case LucaGame::SummerPocketsRB: {

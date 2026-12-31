@@ -43,20 +43,23 @@ size_t flagBytes(int32_t count) { return count > 0 ? (static_cast<size_t>(count)
 
 SystemDataRules systemDataRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi: return SystemDataRules::kousaiToshi();
         case LucaGame::Cartagra: return SystemDataRules::cartagra();
         case LucaGame::SummerPocketsRB: return SystemDataRules::summerPockets();
+        case LucaGame::SnowGlobe: return SystemDataRules::snowGlobe();
         case LucaGame::Air: return SystemDataRules::air();
         case LucaGame::Lunaria: return SystemDataRules::lunaria();
         case LucaGame::Loopers: return SystemDataRules::loopers();
         case LucaGame::LittleBusters: return SystemDataRules::littleBusters();
+        case LucaGame::Harmonia: return SystemDataRules::harmonia();
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
     return SystemDataRules::kanon();
 }
 
-std::array<std::array<std::u16string, 3>, 2> systemDataNames(const ExeImage& exe, LucaGame game) {
-    std::array<std::array<std::u16string, 3>, 2> names;
+std::array<std::array<std::u16string, kMostLanguages>, 2> systemDataNames(const ExeImage& exe, LucaGame game) {
+    std::array<std::array<std::u16string, kMostLanguages>, 2> names;
     if (!identifyExe(exe).knownBuild) return names;
     const SystemDataRules rules = systemDataRulesFor(game);
     for (size_t which = 0; which < names.size(); ++which) {
@@ -68,9 +71,10 @@ std::array<std::array<std::u16string, 3>, 2> systemDataNames(const ExeImage& exe
     return names;
 }
 
-SystemData::SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile, bool earlyForm)
+SystemData::SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile, bool earlyForm, size_t languages)
     : counts_(counts),
       earlyForm_(earlyForm),
+      languages_(languages),
       namesWithoutFile_(std::move(namesWithoutFile)),
       pictures_(kPictureBytes),
       music_(kMusicBytes),
@@ -153,9 +157,9 @@ Bytes SystemData::write(const Parts& parts, ByteSpan front) {
         out.u32(static_cast<uint32_t>(choices));
         out.bytes(ByteSpan(choices_).first(choices));
         out.bytes(ByteSpan(endingChoices_).first(choices));
-        out.u8(kLanguages);
+        out.u8(static_cast<uint32_t>(languages_));
     }
-    for (size_t language = 0; !earlyForm_ && language < kLanguages; ++language) {
+    for (size_t language = 0; !earlyForm_ && language < languages_; ++language) {
         for (size_t which : {1, 0}) {  // string variable 3 comes first
             const std::vector<std::u16string>& names = parts.names[which];
             std::u16string_view name = language < names.size() ? std::u16string_view(names[language]) : std::u16string_view{};
@@ -244,15 +248,15 @@ void SystemData::read(ByteSpan data, const Parts& parts) {
             const int size = in.i8();
             const ByteSpan name = in.bytes(size > 0 ? static_cast<size_t>(size) : 0);
             // The exes ask for the count here, not for the language: with the three they write no name is ever taken.
-            if (size <= 0 || languages >= static_cast<int>(kLanguages)) continue;
+            if (size <= 0 || languages >= static_cast<int>(languages_)) continue;
             std::vector<std::u16string>& names = parts.names[which];
-            if (names.size() < kLanguages) names.resize(kLanguages);
+            if (names.size() < languages_) names.resize(languages_);
             std::u16string text;
             for (size_t i = 0; i + 1 < name.size(); i += 2) text.push_back(static_cast<char16_t>(readLE16(&name[i])));
             names[static_cast<size_t>(language)] = std::move(text);
         }
     }
-    for (size_t language = static_cast<size_t>(std::max(languages, 0)); language < kLanguages; ++language) {
+    for (size_t language = static_cast<size_t>(std::max(languages, 0)); language < languages_; ++language) {
         for (std::vector<std::u16string>& names : parts.names) {
             if (language < names.size()) names[language] = language < namesWithoutFile_.size() ? namesWithoutFile_[language] : u"";
         }

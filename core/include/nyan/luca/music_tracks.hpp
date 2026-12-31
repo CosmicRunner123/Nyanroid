@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/language.hpp"
 
 namespace nyan::luca {
 
@@ -16,9 +17,9 @@ struct Services;
 struct MusicTrack {
     int number = 0;       // +0x00; 0 = none
     float volume = 0.0f;  // +0x04: in dB (Kanon.exe 0x140082050 takes tenths of it)
-    std::array<std::u16string, 3> title;  // +0x08, by language; an empty one is another's
+    std::array<std::u16string, kMostLanguages> title;  // +0x08, by language; an empty one is another's
     // Only LUNARiA.exe has them, in a second table (0x1416e4ec8, 0xf0 bytes each, 0x14001d3e0): who wrote it, who sings it.
-    std::array<std::array<std::u16string, 3>, 2> credits;
+    std::array<std::array<std::u16string, kMostLanguages>, 2> credits;
 };
 
 // All records, the first of which stands for "none" and is no piece of its own. Read from the player's exe; nyan::Error for one
@@ -31,6 +32,6 @@ std::vector<MusicTrack> listedMusicTracks(const Services& services);
 
 // The titles as a list shows them; `use`: a TitleUse. An empty one stays empty.
 // Kanon.exe 0x1400818b0, CARTAGRA.exe 0x1400d90f0.
-std::array<std::u16string, 3> shownTitles(const MusicTrack& track, int use);
+std::array<std::u16string, kMostLanguages> shownTitles(const MusicTrack& track, int use);
 
 }  // namespace nyan::luca

@@ -34,6 +34,7 @@ float orNaN(int value) { return value != kUnset ? static_cast<float>(value) : kN
 ManualHelpDrawRules manualHelpDrawRulesFor(LucaGame game) {
     ManualHelpDrawRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.bandBehindHints = true;
             rules.marksDown = 0;

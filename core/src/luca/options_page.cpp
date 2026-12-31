@@ -53,9 +53,11 @@ void OptionsLayout::place(int screenWidth, int screenHeight) {
 OptionsPageRules optionsPageRulesFor(LucaGame game) {
     OptionsPageRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             rules.knobTakesTap = false;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.stillMouseIsQuiet = true;
             break;
@@ -64,6 +66,7 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
             rules.opensWithoutRows = true;  // Data: slot 3 (0x140081a90) is as long as CARTAGRA.exe's, 695 bytes; Kanon.exe's has 996
             rules.drawnChoiceBox = true;   // guess: its sheet's plate is one flat colour with round corners
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.opensWithoutRows = true;
             rules.rollsByTime = true;

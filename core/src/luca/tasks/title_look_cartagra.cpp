@@ -94,7 +94,7 @@ constexpr uint64_t kFirstScript = 0x14050e850;
 
 // StartEffect: 0x140388a40.
 // The notice before the first title, in the three languages (UTF-8): only the exe has it. Named in 0x140388730.
-constexpr std::array<uint64_t, 3> kNotice{0x140508630, 0x14050e760, 0x14050e860};
+constexpr std::array<uint64_t, kMostLanguages> kNotice{0x140508630, 0x14050e760, 0x14050e860};
 constexpr int kNoticeLines = 16;
 constexpr int kNoticeSpacing = 40;                        // between its lines
 constexpr int kNoticeSize = 44, kNoticeSizeEnglish = 40;  // of its letters, and the system font of that size
@@ -300,7 +300,7 @@ private:
     RenderPicture noticeRender_;        // +0x4440: the notice's letters, white on black: the mask of noticePicture_
     Text notice_;                       // +0x3c78
     Language noticeLanguage_{};         // +0x4438: the one it was drawn in
-    std::array<std::u16string, 3> noticeTexts_;  // +0x3bf0
+    std::array<std::u16string, kMostLanguages> noticeTexts_;  // +0x3bf0
     bool introHasSpecks_ = false;       // +0x3b65
     PicturePointer<Image> groundCopy_, introPicture_, noticePicture_;  // +0x1710, +0x1748, +0x1780
 };

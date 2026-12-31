@@ -40,6 +40,7 @@ constexpr int kCloseSound = 2, kRefused = 5;  // of SYSSE.PAK
 LanguageListRules languageListRulesFor(LucaGame game) {
     LanguageListRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.present = false;  // its object 0x1417c5680 is built (0x14001eca0) and let go (0x1404be6f0), never used
             break;
@@ -114,6 +115,7 @@ LanguageListRules languageListRulesFor(LucaGame game) {
                 rules.hintBox = {0xff9600e6, 0xff9600e6};  // guess: its other pages'
             }
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.rowGlow = 0xfffaf0e1;
             rules.rowGlowMost = 40;

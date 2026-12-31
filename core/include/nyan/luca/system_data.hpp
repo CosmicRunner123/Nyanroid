@@ -7,6 +7,7 @@
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vars.hpp"
 
@@ -25,7 +26,7 @@ struct SystemDataRules {
     // language, as UTF-16 in the exe; 0 = empty. The exes' definitions (Kanon.exe 0x1402f5110, CARTAGRA.exe 0x140357c50, LUNARiA.exe
     // 0x1402e0e70, AIR.exe 0x1402f3f30) say which: only LUNARiA.exe has its third language's in the third place, the others write them
     // over the first one's.
-    std::array<std::array<uint64_t, 3>, 2> names{};
+    std::array<std::array<uint64_t, kMostLanguages>, 2> names{};
     // The oldest form, LITBUS_WIN32.exe's (writer 0x46f390, reader 0x46f9c0): the block at the start holds the settings, which count
     // until config.dat is read behind it (0x50f2d0); the choices are one array of 4 bits each; a name is two arrays of 10 bytes,
     // in one language, and really taken.
@@ -44,6 +45,22 @@ struct SystemDataRules {
     static SystemDataRules air() {
         return {false, {{{0x1404905e8, 0x1404905d8, 0}, {0x1404905e4, 0x1404905c8, 0}}}};
     }
+    // Defined in HarmoniaFHD.exe 0x1402d6660, only in Japanese; the reader 0x1401583a0 and the reset 0x140156850 are Kanon.exe's.
+    static SystemDataRules harmonia() {
+        return {false, {{{ExeImage::kHere | 0x14047f9e8}, {ExeImage::kHere | 0x14047f9d8}}}};
+    }
+    // Defined in planetarian_SnowGlobe.exe 0x1402fc970 (the third language's stands for French there and is the Chinese one);
+    // the reader 0x140164fe0 leaves the names empty as AIR.exe's does, five of each; the reset 0x1401632c0.
+    static SystemDataRules snowGlobe() {
+        return {false,
+                {{{ExeImage::kHere | 0x1404a4c50, ExeImage::kHere | 0x1404a4c68, ExeImage::kHere | 0x1404a4c7c},
+                  {ExeImage::kHere | 0x1404a4c48, ExeImage::kHere | 0x1404a4c58, ExeImage::kHere | 0x1404a4c78}}}};
+    }
+    // Defined in KOUSAI_TOSHI.exe 0x140333710; the reader 0x1401978b0 puts string variable 3's into both, as CARTAGRA.exe's.
+    static SystemDataRules kousaiToshi() {
+        return {true,
+                {{{ExeImage::kHere | 0x1405048f8, ExeImage::kHere | 0x140504910}, {ExeImage::kHere | 0x140504920, ExeImage::kHere | 0x140504938}}}};
+    }
     // Data: the names in its file are empty, though the exe counted the room for its defaults. guess: when it is written, as
     // Kanon.exe (not checked in SummerPocketsRB.exe). TODO: the names of these two are empty here, their code can't be read.
     static SystemDataRules summerPockets() { return {}; }
@@ -52,7 +69,7 @@ struct SystemDataRules {
 };
 SystemDataRules systemDataRulesFor(LucaGame game);  // Kanon's for an unknown one
 // SystemDataRules::names from the player's exe; empty for a build that isn't known.
-std::array<std::array<std::u16string, 3>, 2> systemDataNames(const ExeImage& exe, LucaGame game);
+std::array<std::array<std::u16string, kMostLanguages>, 2> systemDataNames(const ExeImage& exe, LucaGame game);
 
 class SystemData {
 public:
@@ -68,7 +85,8 @@ public:
     // `namesWithoutFile`, by language: the exe's default for string variable 3 if SystemDataRules::defaultNames, else empty.
     // A file always has names, but the exes skip them for a slip in the code: the count is compared where the language
     // should be. So from the second start on the names are the game's defaults.
-    explicit SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile = {}, bool earlyForm = false);
+    explicit SystemData(const VariableCounts& counts, std::vector<std::u16string> namesWithoutFile = {}, bool earlyForm = false,
+                        size_t languages = 3);
 
     // Numbers count from 1; others are neither seen nor kept.
     bool pictureSeen(int cgNumber) const { return flag(pictures_, cgNumber, counts_.pictureFlags); }  // 0x14015a7c0
@@ -114,7 +132,6 @@ public:
 private:
     // The exe's arrays have a fixed size whatever `_varnum` says.
     static constexpr size_t kPictureBytes = 250, kMusicBytes = 125, kScriptBytes = 250, kChoices = 6000;
-    static constexpr size_t kLanguages = 3;
     static constexpr size_t kEarlyNameUnits = 5, kEarlyNameRoom = 10;  // of a name: in the file, in the exe
 
     static bool flag(const Bytes& flags, int number, int count);
@@ -127,6 +144,7 @@ private:
 
     VariableCounts counts_;
     bool earlyForm_ = false;
+    size_t languages_ = 3;
     std::vector<std::u16string> namesWithoutFile_;
     Bytes pictures_, music_, scripts_;
     Bytes choices_, endingChoices_;  // item + 1

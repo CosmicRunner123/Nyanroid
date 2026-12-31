@@ -37,6 +37,7 @@ void letGo(const FiberTask& task) {
 ExtraRules extraRulesFor(LucaGame game) {
     ExtraRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             rules.seenLook = ExtraRules::SeenLook::TwoCaptions;
             rules.captionPicture = 60009;
@@ -44,6 +45,7 @@ ExtraRules extraRulesFor(LucaGame game) {
             rules.englishCaption = true;
             rules.digitsMove = true;
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // 0x1400d24d0, 0x14002dec0, 0x14002cad0
             rules.pictures = {60003, 60019, 60016, 60017, 60018, 60021, 0};
             rules.music = -1;
@@ -59,6 +61,7 @@ ExtraRules extraRulesFor(LucaGame game) {
             rules.digitPicture = 60011;
             rules.sceneGroups = 9;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:  // 0x140079e10, 0x140023a40, 0x140022420
             rules.pictures = {60027, 60011, 60012, 0, 0, 0, 0};
             rules.music = 0;

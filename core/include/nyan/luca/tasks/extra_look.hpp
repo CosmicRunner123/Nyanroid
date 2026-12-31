@@ -10,6 +10,7 @@
 
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image_list.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/services.hpp"
 
 namespace nyan::luca {
@@ -69,7 +70,7 @@ public:
 
     // CARTAGRA.exe's (extra_look_cartagra.cpp; its offsets).
     PicturePointer<Image> background;    // +0x5e68: under everything; LUNARiA.exe +0x6068
-    std::array<PicturePointer<Image>, 3> languageTitles;  // +0x5f10, +0x5f48, +0x5f80: 400 x 112, one per language
+    std::array<PicturePointer<Image>, kMostLanguages> languageTitles;  // +0x5f10, +0x5f48, +0x5f80: 400 x 112, one per language
     PicturePointer<Image> bigTitle;      // LUNARiA.exe +0x6110: 440 x 100
     PicturePointer<Image> bigTitleBelow; // +0x5fb8, LUNARiA.exe +0x6148: `titleBelow`, not shown yet
     PicturePointer<Image> list;          // +0x6418

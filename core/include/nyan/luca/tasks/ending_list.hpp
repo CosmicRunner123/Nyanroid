@@ -20,6 +20,7 @@
 
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/tasks/extra_look.hpp"
 
@@ -34,7 +35,7 @@ struct Ending {
     int32_t variable = 0;                  // +0x04: set by the script when it has been reached
     std::string script;                    // +0x08
     std::string label;                     // +0x30: where it begins in the script; empty: at its top
-    std::array<std::u16string, 3> title;   // +0x58: by language
+    std::array<std::u16string, kMostLanguages> title;   // +0x58: by language
 };
 // The endings of a game; empty for all but CARTAGRA.exe (0x1400160e0).
 std::vector<Ending> endings(const ExeImage& exe);

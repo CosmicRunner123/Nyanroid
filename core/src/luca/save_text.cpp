@@ -178,12 +178,15 @@ std::vector<SaveTextPiece> earlyChoicePieces(std::u16string_view text, const std
 
 SaveTextRules saveTextRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return {true, true};
         // guess: S as CARTAGRA.exe, whose form of a state it has (not checked in SummerPocketsRB.exe).
         case LucaGame::SummerPocketsRB: return {true, true};
         case LucaGame::LittleBusters: return {false, false, true};
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Lunaria:
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
         case LucaGame::Loopers:  // guess: as LUNARiA.exe (not checked in LOOPERS.exe)
         case LucaGame::Unknown: break;
@@ -210,7 +213,7 @@ std::vector<SaveTextLine> saveTextLines(const TextLayout& box) {
 
 std::u16string savedSceneText(const SaveTextRules& rules, Context& context, int language, int current, const SaveTextSources& sources) {
     if (language < 0) language = current;
-    if (language < 0 || language > 2) language = 0;
+    if (language < 0 || language >= int(kMostLanguages)) language = 0;
     if (rules.early) return earlySceneText(context, language < 2 ? language : 0, sources);
     const auto l = static_cast<size_t>(language);
     const ShownBlock& shown = context.shown;

@@ -43,7 +43,7 @@ Engine& checked(Engine& engine) {
 
 int languageIndex(const Services& services) {
     const int language = static_cast<int>(services.language);
-    return language < 3 ? language : 0;
+    return language < int(kMostLanguages) ? language : 0;
 }
 
 }  // namespace
@@ -56,10 +56,12 @@ int languageIndex(const Services& services) {
 SaveLoadRules saveLoadRulesFor(LucaGame game) {
     SaveLoadRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             rules.look = SaveLoadRules::Look::Kanon;
             rules.numbersName = 0x14048ec70, rules.saveArrowsName = 0x14048ec90, rules.loadArrowsName = 0x14048eca0;
             return rules;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.look = SaveLoadRules::Look::Air;
             rules.numbersName = 0x140486fd0, rules.saveArrowsName = 0x140486ff0, rules.loadArrowsName = 0x140487000;
@@ -78,6 +80,7 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.textWidth = 0x5c8;
             rules.numbersName = 0x14048bcc0, rules.saveArrowsName = 0x14048bce0, rules.loadArrowsName = 0x14048bcf0;
             return rules;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.look = SaveLoadRules::Look::Cartagra;
             rules.cellWidth = 0x153, rules.cellHeight = 0xc3;
@@ -601,7 +604,7 @@ void SaveLoad::afterFibers() {
 void SaveLoad::expectLetters() {
     if (rules_.look == SaveLoadRules::Look::LittleBusters) return;
     const int language = static_cast<int>(engine_.language);
-    engine_.fonts->find(textSize_[static_cast<size_t>(language < 3 ? language : 0)], language);
+    engine_.fonts->find(textSize_[static_cast<size_t>(language < int(kMostLanguages) ? language : 0)], language);
     for (const int size : {32 * width / 0x500, width == 0x500 ? 0x18 : 0x26}) engine_.fonts->find(size);
 }
 

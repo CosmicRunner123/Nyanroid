@@ -150,7 +150,7 @@ void unreadGamesTests() {
 
     // A question without a text answers itself: every game has one before it ends, in each of its languages.
     for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air, LucaGame::Loopers, LucaGame::SummerPocketsRB}) {
-        for (const uint64_t text : exitRulesFor(game).question) CHECK(text != 0);
+        for (int i = 0; i < languageCount(game); ++i) CHECK(exitRulesFor(game).question[static_cast<size_t>(i)] != 0);
     }
     // The speaker's name stands beside the text in CARTAGRA.exe alone.
     CHECK(messageWinRulesFor(LucaGame::Cartagra).nameStandsBeside && !messageWinRulesFor(LucaGame::SummerPocketsRB).nameStandsBeside);

@@ -167,7 +167,7 @@ void EarlyMessageWin::markRead() {
 }
 
 // 0x4ae810.
-void EarlyMessageWin::show(const std::array<std::u16string, 3>& given) {
+void EarlyMessageWin::show(const std::array<std::u16string, kMostLanguages>& given) {
     toShow = given;
     prepareText();
     held = 1;
@@ -176,7 +176,7 @@ void EarlyMessageWin::show(const std::array<std::u16string, 3>& given) {
     textOnShow = true;
 }
 
-void EarlyMessageWin::showRemark(const std::array<std::u16string, 3>& given) {
+void EarlyMessageWin::showRemark(const std::array<std::u16string, kMostLanguages>& given) {
     toShow = given;
     prepareText();
     held = 0;

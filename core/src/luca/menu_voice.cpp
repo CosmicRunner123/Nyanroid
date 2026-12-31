@@ -27,6 +27,9 @@ int sampleOf(LucaGame game, int character) {
         return character >= 0 && static_cast<size_t>(character) < table.size() ? table[static_cast<size_t>(character)] : 0;
     };
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Kanon: return at(kKanon);
         case LucaGame::Lunaria: return at(kLunaria);
         // guess: their code can't be read; as in most of the others. Not checked in SummerPocketsRB.exe and LOOPERS.exe.

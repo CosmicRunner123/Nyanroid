@@ -50,12 +50,12 @@ constexpr std::array<uint64_t, 10> kTitles = {0x140496708, 0x140497030, 0x140497
 constexpr std::array<uint64_t, 10> kQuestionTitles = {0x140497128, 0x140497118, 0x140497158, 0x140497140, 0x140497180,
                                                                             0x140497170, 0x1404971a0, 0x140497190, 0x1404971c0, 0x1404971b0};
 // "Go to %s?" by language.
-constexpr std::array<uint64_t, 3> kQuestion = {0x1404971e0, 0x140497248, 0x140497228};
+constexpr std::array<uint64_t, kMostLanguages> kQuestion = {0x1404971e0, 0x140497248, 0x140497228};
 
 // LOOPERS.exe. Data: the texts of its plain part, which stand in the order of the chapters; the titles by language.
 struct LoopersChapter {
     uint64_t script;
-    std::array<uint64_t, 3> title;
+    std::array<uint64_t, kMostLanguages> title;
 };
 constexpr LoopersChapter kLoopers[] = {
     {0x14043f230, {0x14043f218, 0x14043f258, 0x14043f248}},
@@ -76,7 +76,7 @@ constexpr LoopersChapter kLoopers[] = {
     {0x14043fa98, {0x14043fa68, 0x14043fad0, 0x14043fab0}},
     {0x14043fb18, {0x14043fb00, 0x14043fb48, 0x14043fb30}}};
 constexpr uint64_t kLoopersNewGame = 0x14043fb88;
-constexpr std::array<uint64_t, 3> kLoopersQuestion = {0x14043fba0, 0x14043fc08, 0x14043fbe8};
+constexpr std::array<uint64_t, kMostLanguages> kLoopersQuestion = {0x14043fba0, 0x14043fc08, 0x14043fbe8};
 
 Engine& checked(Engine& engine) {
     if (!engine.tasks) fail("Luca System: a choice of chapters without a task list");

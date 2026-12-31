@@ -365,6 +365,7 @@ void rulesOfKanonAndAir(OptionsMenuRules& r) {
 OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
     OptionsMenuRules r;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             rulesOfKanonAndAir(r);
             r.look = lookOfKanon;
@@ -395,6 +396,7 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.otherWindowEnd = at(0x49b0a0, 0x49b0c0, 0x49b0a0);
             r.complete = true;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rulesOfKanonAndAir(r);
             r.look = lookOfAir;
@@ -441,6 +443,7 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfLunaria(layout, list, foot); };
             optionsMenuRulesOfLunaria(r);
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfCartagra(layout, list, foot); };
             optionsMenuRulesOfCartagra(r);
@@ -678,7 +681,7 @@ void OptionsMenu::openPictures() {
 void OptionsMenu::addTabs() {
     const bool ownPictures = rules.tabs[0] != 0;
     const Image* pressed = tabsPressed_.get();
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         const size_t l = static_cast<size_t>(language);
         const Image* over = tabsOver_[ownPictures ? l : 0].get();
         int x = rules.tabsFrom[l];
@@ -910,7 +913,7 @@ void OptionsMenu::expectLetters() {
         if (const int size = language == 1 ? letters.englishSize : letters.size; size != 0) engine_.fonts->find(size, language);
     };
     for (const OptionRow& row : optionsTabRows(engine_.game, OptionsTab::Basic).rows) expect(row.nameLetters), expect(row.choiceLetters);
-    engine_.fonts->find(rules.noteSize[static_cast<size_t>(language < 3 ? language : 0)], language);
+    engine_.fonts->find(rules.noteSize[static_cast<size_t>(language < int(kMostLanguages) ? language : 0)], language);
 }
 
 // ---- the notes under the rows -------------------------------------------------------------------------------------------
@@ -918,7 +921,7 @@ void OptionsMenu::expectLetters() {
 // In every maker of a page (Kanon.exe 0x140304340 and on): the three texts are made noteWidth less 28 wide, with the
 // letters of 0x14167e680 (static data 0x14001d1a0: size 27, spacing 0, 7 between the lines, for each language).
 void OptionsMenu::setUpNote(LanguageTexts& note, int lines) {
-    for (int l = 0; l < 3; ++l) {
+    for (int l = 0; l < languageCount(engine_.game); ++l) {
         Text& text = note[l];
         text.create(noteWidth_ - rules.noteTextNarrower, lines, engine_.style->keptLines * lines, lines);
         text.baseSize = rules.noteSize[static_cast<size_t>(l)];
@@ -1017,7 +1020,7 @@ void OptionsMenu::drawTouchNotes(OptionsPage& page) {
     if (static_cast<uint32_t>(page.selected) < 4) {
         int widest = 0;
         for (size_t i = 0; i < 4; ++i)
-            for (int l = 0; l < 3; ++l) widest = std::max(widest, touchNotes_[i][l].widest);
+            for (int l = 0; l < languageCount(engine_.game); ++l) widest = std::max(widest, touchNotes_[i][l].widest);
         Text& text = touchNotes_[static_cast<size_t>(page.selected)].current();
         drawNoteBox(page, text, text.textHeight(), widest, rules.touchBox);
     }

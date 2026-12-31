@@ -427,12 +427,15 @@ bool Task::scriptMayGoOn() const {
 
 TaskRules taskRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return TaskRules::cartagra();
         case LucaGame::SummerPocketsRB: return TaskRules::summerPockets();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return TaskRules::air();
         case LucaGame::Lunaria: return TaskRules::lunaria();
         case LucaGame::Loopers: return TaskRules::loopers();
         case LucaGame::LittleBusters: return TaskRules::littleBusters();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

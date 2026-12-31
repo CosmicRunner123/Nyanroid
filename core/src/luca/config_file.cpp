@@ -193,12 +193,15 @@ OptionsRules OptionsRules::loopers(int characters, int language) {
 
 OptionsRules optionsRulesFor(LucaGame game, int characters, int language) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return OptionsRules::cartagra(characters, language);
         case LucaGame::Lunaria: return OptionsRules::lunaria(characters, language);
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return OptionsRules::air(characters, language);
         case LucaGame::SummerPocketsRB: return OptionsRules::summerPockets(characters, language);
         case LucaGame::Loopers: return OptionsRules::loopers(characters, language);
         case LucaGame::LittleBusters: return OptionsRules::littleBusters(language);
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -240,7 +243,7 @@ Bytes writeOptions(const Options& o, const OptionsRules& rules) {
         if (rules.skipSpeed) out.u8(static_cast<uint32_t>(o.skipSpeed));
     });
     writeBlock(out, [&] {
-        for (bool shown : o.languageShown) out.u8(shown);
+        for (size_t i = 0; i < rules.languageCount; ++i) out.u8(o.languageShown[i]);
     });
     writeBlock(out, [&] { writeBytes(out, o, kInput); });
     writeBlock(out, [] {});
@@ -283,8 +286,9 @@ void readOptions(ByteSpan bytes, const OptionsRules& rules, Options& o) {
     readBytes(block, o, defaults, kPlay3);
     if (rules.skipSpeed) o.skipSpeed = block.i8(static_cast<int8_t>(defaults.skipSpeed));
     if (rules.languages.empty()) {
-        if (o.language > 2) o.language = 0;
-        if (o.languageIndex > 2) o.languageIndex = 0;
+        const int last = static_cast<int>(rules.languageCount) - 1;
+        if (o.language > last) o.language = 0;
+        if (o.languageIndex > last) o.languageIndex = 0;
     } else if (std::find(rules.languages.begin(), rules.languages.end(), o.language) == rules.languages.end() ||
                o.languageIndex < 0 || o.languageIndex >= static_cast<int>(rules.languages.size())) {
         o.languageIndex = 0;
@@ -292,7 +296,7 @@ void readOptions(ByteSpan bytes, const OptionsRules& rules, Options& o) {
     }
 
     block = readBlock(in);
-    for (size_t i = 0; i < 3; ++i) o.languageShown[i] = block.i8(defaults.languageShown[i]) != 0;
+    for (size_t i = 0; i < rules.languageCount; ++i) o.languageShown[i] = block.i8(defaults.languageShown[i]) != 0;
     block = readBlock(in);
     readBytes(block, o, defaults, kInput);
     readBlock(in);

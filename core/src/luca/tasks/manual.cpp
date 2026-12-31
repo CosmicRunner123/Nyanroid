@@ -49,6 +49,7 @@ constexpr std::array<std::string_view, 3> kPrefixes = {"JP_", "EN_", "ZC_"};
 ManualRules manualRulesFor(LucaGame game) {
     ManualRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.arrows = 0;
             rules.downFromNoneIsFirst = true;
@@ -63,6 +64,7 @@ ManualRules manualRulesFor(LucaGame game) {
             rules.arrowOver = {{{0, 50, 50, 50}, {50, 50, 50, 50}}};
             rules.wrapHidesMouse = false;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.arrows = 0xfa79;
             break;
@@ -255,7 +257,7 @@ void Manual::draw(DrawStep step) {
 // The beginning of Kanon.exe 0x1401c0a80.
 void Manual::setUpHints() {
     Dialog& texts = engine_.dialog();
-    std::array<int, 3> close{}, back{}, link{};  // widths by language, 0 = the text's own
+    std::array<int, kMostLanguages> close{}, back{}, link{};  // widths by language, 0 = the text's own
     if (rules_.hintLook != ManualRules::HintLook::Usual) {
         const bool small = width == 0x500;
         back[1] = small ? 0x6a : 0;

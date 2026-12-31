@@ -15,6 +15,7 @@ namespace nyan::luca {
 TextSampleRules textSampleRulesFor(LucaGame game) {
     TextSampleRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // CARTAGRA.exe 0x140365f80, 0x140055330
             rules.insetX = rules.insetY = 22;
             rules.radius = 6;
@@ -30,6 +31,7 @@ TextSampleRules textSampleRulesFor(LucaGame game) {
             rules.textDown = 1;
             rules.readTextsOff = 1;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: rules.textDown = 1; break;  // AIR.exe 0x140302eb0 as Kanon.exe, 0x14004af50 at 0x14004b569
         default: break;  // Kanon.exe 0x140303b90, 0x14004ad00
                          // SummerPocketsRB.exe: guess, not checked there
@@ -44,7 +46,7 @@ TextSample::TextSample(Engine& engine)
 
 void TextSample::setUp() {
     const Style& style = *engine_.style;
-    for (int l = 0; l < 3; ++l) {
+    for (int l = 0; l < languageCount(engine_.game); ++l) {
         Text& text = texts_[l];
         text.create(engine_.width, 2, style.keptLines * 2, 2);
         text.baseSize = style.textSize[static_cast<size_t>(l)];
@@ -56,7 +58,7 @@ void TextSample::setUp() {
 }
 
 void TextSample::unlink() {
-    for (int l = 0; l < 3; ++l) texts_[l].unlink();
+    for (int l = 0; l < languageCount(engine_.game); ++l) texts_[l].unlink();
 }
 
 // The end of the options' slot 1 (Kanon.exe 0x140302240, CARTAGRA.exe 0x140363f30, LUNARiA.exe 0x1402ff240, AIR.exe
@@ -82,7 +84,7 @@ double TextSample::waitUnits() {
 void TextSample::advance() {
     const double now = engine_.clock->counter();
     if (phase_ == Phase::New) {
-        for (int l = 0; l < 3; ++l) {
+        for (int l = 0; l < languageCount(engine_.game); ++l) {
             Text& text = texts_[l];
             text.clear();
             text.basePalette = 1;

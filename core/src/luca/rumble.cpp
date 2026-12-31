@@ -6,8 +6,10 @@ namespace nyan::luca {
 
 RumbleRules rumbleRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return RumbleRules::cartagra();
         case LucaGame::Lunaria: return RumbleRules::lunaria();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return RumbleRules::air();
         case LucaGame::Loopers: return RumbleRules::lunaria();        // not checked in LOOPERS.exe
         case LucaGame::SummerPocketsRB: return RumbleRules::air();

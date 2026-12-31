@@ -8,6 +8,7 @@
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/picture_effects.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/texture_store.hpp"
@@ -100,7 +101,7 @@ public:
     uint8_t saturation = 0x80, saturation2 = 0x80;  // +0x10bc, +0x10bd: multiplied; 0x80 = as it is
     uint8_t contrast = 0x80;                     // +0x10be
     float distance = 0.0f;                       // +0x10c8: never other than 0 (screen.md 13.4)
-    std::array<std::array<float, 2>, 3> languagePlace{};  // +0x10d0: added to the place, x and y for each language
+    std::array<std::array<float, 2>, kMostLanguages> languagePlace{};  // +0x10d0: added to the place, x and y for each language
     int16_t offsetX = 0, offsetY = 0;            // +0x1620: added to the place: the list animation's
     int8_t scaleOff = 0;                         // +0x1284: neither its own nor its layer's scale
     int8_t shakesOff = 0;                        // +0x1285

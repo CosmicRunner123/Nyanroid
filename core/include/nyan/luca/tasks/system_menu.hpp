@@ -18,6 +18,7 @@
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
 
@@ -64,7 +65,7 @@ struct SystemMenuRules {
     bool greyHints = false;  // the hint is dark grey with white letters (CARTAGRA.exe, LUNARiA.exe)
     uint32_t hintGround = 0xff3c3c3c;  // or this colour in place of the grey
     // Where the exe has the three texts of the hint that closes the menu; 0 = not known.
-    std::array<uint64_t, 3> closeText{};
+    std::array<uint64_t, kMostLanguages> closeText{};
     // The frame for a save's picture is kept when the scene is done (slot 20), not after a screen capture (slot 17).
     bool keepsAfterScene = false;
     // Skipping, going back and the swipes end when the menu opens, not when it closes (CARTAGRA.exe 0x1400edda0).

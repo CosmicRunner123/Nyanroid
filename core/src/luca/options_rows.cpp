@@ -696,9 +696,12 @@ const VoiceRules& voiceRulesFor(LucaGame game) {
          {-1, -1, 0x499788, 0x2eef, true, false, {{0x4997f8, 0x499838, 0x499828}}, {}}}};
     static const VoiceRules air{{30, 30}, {{8, 10, 0, 0x2f2f, true, true, {}, {}}}};
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: return kanon;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return cartagra;
         case LucaGame::Lunaria: return lunaria;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return air;
         case LucaGame::SummerPocketsRB: {  // guess: every character with the name in _voice_param; not checked in SummerPocketsRB.exe
             static const VoiceRules summerPockets{{44, 44}, {}};
@@ -731,10 +734,12 @@ OptionsPage::Texts read(const ExeImage& exe, const OptionWords& words) {
 
 const std::vector<OptionsTabRows>& optionsTabsFor(LucaGame game) {
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: {
             static const std::vector<OptionsTabRows> tabs = kanonTabs();
             return tabs;
         }
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: {
             static const std::vector<OptionsTabRows> tabs = cartagraTabs();
             return tabs;
@@ -743,6 +748,7 @@ const std::vector<OptionsTabRows>& optionsTabsFor(LucaGame game) {
             static const std::vector<OptionsTabRows> tabs = lunariaTabs();
             return tabs;
         }
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: {
             static const std::vector<OptionsTabRows> tabs = airTabs();
             return tabs;

@@ -14,6 +14,7 @@
 #include "nyan/luca/font_store.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/text_layout.hpp"
@@ -176,14 +177,14 @@ private:
 
 // Which of three texts stands for a language when its own is missing: English for Chinese, then Japanese, then any.
 // Kanon.exe 0x14017d3a0, 0x14017d190, 0x14017d2a0.
-int languageWithText(const std::array<std::u16string, 3>& texts, int language);
+int languageWithText(const std::array<std::u16string, kMostLanguages>& texts, int language);
 
 // A plain string in the current language, or in the one that stands for it, with the font for that one. Kanon.exe
 // 0x14009a000, LUNARiA.exe 0x140099fe0, AIR.exe 0x14009a480; around x: Kanon.exe 0x14009a170.
-void drawTexts(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts);
-void drawTextsCentred(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts);
+void drawTexts(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, kMostLanguages>& texts);
+void drawTextsCentred(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, kMostLanguages>& texts);
 // In any look; the font may be the one for another language than the text's (-1 = the current one). Kanon.exe 0x14009a0a0.
-void drawTexts(FontStore& fonts, float x, float y, const StringLook& look, const std::array<std::u16string, 3>& texts,
+void drawTexts(FontStore& fonts, float x, float y, const StringLook& look, const std::array<std::u16string, kMostLanguages>& texts,
                int fontLanguage = kTextDefaultLanguage);
 
 // The same text in the three languages, of which the current one is drawn: a change of language needs no new layout.
@@ -193,14 +194,14 @@ struct LanguageTexts {
     Text& operator[](int language) { return *texts_[static_cast<size_t>(language)]; }
     Text& current();
     // Each behind what its box holds already. Kanon.exe 0x140171ec0, CARTAGRA.exe 0x1401d0740.
-    void setTexts(const std::array<std::u16string, 3>& texts);
+    void setTexts(const std::array<std::u16string, kMostLanguages>& texts);
     void draw(int alpha);                                       // 0x140171ff0
     void setShadow(uint8_t red, uint8_t green, uint8_t blue);   // 0x140172060
     void setTitleStyle(uint32_t colour);                        // 0x140172270: a wide outline
 
 private:
     Services& services_;
-    std::array<std::unique_ptr<Text>, 3> texts_;
+    std::array<std::unique_ptr<Text>, kMostLanguages> texts_;
 };
 
 }  // namespace nyan::luca

@@ -63,6 +63,7 @@ bool Screen::inFirstArchive(std::string_view prefix, int id) const { return engi
 ScreenRules screenRulesFor(LucaGame game) {
     ScreenRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown:  // as the scripts' rules and the records have it
             break;
@@ -73,6 +74,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.layerScaleWaits = true;
             rules.optionalPicture = 40;  // +0x1ed814, set in 0x547d90; the option 0x88e75c
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.listed = {1, 2, 3, 4, 5, 6, 7};  // 0x140510180
             rules.aboveIsGroup = true;
@@ -94,6 +96,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.anchoredMiddle = true;
             rules.customMoveDrops = false;  // screen_requests.cpp
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.listed = {1, 2, 4, 5, 6, 7, 8};  // 0x140498470
             rules.groups = 9;

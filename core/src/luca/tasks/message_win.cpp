@@ -74,7 +74,7 @@ int languageOf(const Engine& engine) { return static_cast<int>(engine.language);
 // The exe reads its tables by language with "below 3, else 0".
 size_t tableLanguage(const Engine& engine) {
     const int language = languageOf(engine);
-    return language >= 0 && language < 3 ? static_cast<size_t>(language) : 0;
+    return language >= 0 && language < int(kMostLanguages) ? static_cast<size_t>(language) : 0;
 }
 
 }  // namespace
@@ -153,7 +153,7 @@ bool MessageWin::windowHidden() { return engine_.images->lookingAtCg; }
 // Slot 11, 0x1401d0790.
 void MessageWin::init() {
     const Style& style = *engine_.style;
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         const size_t l = static_cast<size_t>(language);
         Text& text = texts[language];
         text.create(style.textWidth[l], 0x20, style.keptLines << 5, 0);
@@ -286,7 +286,7 @@ void MessageWin::stop() {
     value29133 = false;         // CARTAGRA.exe +0x29133
     nameShown = 0;
     textsOff();
-    for (int language = 0; language < 3; ++language) texts[language].clear();
+    for (int language = 0; language < languageCount(engine_.game); ++language) texts[language].clear();
     if (notLaidOut) script.context().notAtEnd = true;
     notLaidOut = false;
     voice = 0;
@@ -387,9 +387,9 @@ bool MessageWin::layOut(bool restoring) {
 
     // ---- 0x1401d1040: what stands already. The first line and letter of it that this message types, by language. The exe takes
     // the records of the lines by their place in the ring, not by their age, here and below.
-    std::array<int32_t, 3> startLine{}, startGlyph{};
+    std::array<int32_t, kMostLanguages> startLine{}, startGlyph{};
     // The lines' own widths as they were when the whole block was laid out (variable 26023).
-    std::array<std::vector<int16_t>, 3> blockWidths;
+    std::array<std::vector<int16_t>, kMostLanguages> blockWidths;
     const auto isRead = [&](int32_t number) {  // 0x14015a960
         if (number == -2) number = c.textNumber;
         if (number == -1) number = 0;
@@ -413,7 +413,7 @@ bool MessageWin::layOut(bool restoring) {
         if (text.hasText() && pageMode != 0 && !next.empty() && next.front() == u'`') text.newLine = 1;
     };
 
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         const size_t l = static_cast<size_t>(language);
         Text& text = texts[language];
         if (index == 0) {
@@ -476,7 +476,7 @@ bool MessageWin::layOut(bool restoring) {
 
     // ---- 0x1401d1a70: this message's own text
     const size_t place = static_cast<size_t>(std::clamp(c.shown.index, 0, ShownBlock::kTexts - 1));
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         const size_t l = static_cast<size_t>(language);
         Text& text = texts[language];
         text.basePalette = isRead(c.shown.numbers[place]) ? 2 : 1;
@@ -521,7 +521,7 @@ bool MessageWin::layOut(bool restoring) {
             if (line && line->partStart) linesTogether = true;
         }
     }
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         const size_t l = static_cast<size_t>(language);
         Text& text = texts[language];
         linesPerPage[l] = style.textLines[l];
@@ -673,7 +673,7 @@ void MessageWin::setRevealOptions() {
 
 // In 0x1401d0a80, 0x1401d283d to 0x1401d2f71. startLine and startGlyph: what of the text stood there before this message.
 // (0x140249a30 gets the mark "text over the screen" as a last argument, which Kanon.exe's doesn't look at.)
-void MessageWin::beginTyping(bool onlyWaits, const std::array<int32_t, 3>& startLine, const std::array<int32_t, 3>& startGlyph) {
+void MessageWin::beginTyping(bool onlyWaits, const std::array<int32_t, kMostLanguages>& startLine, const std::array<int32_t, kMostLanguages>& startGlyph) {
     if (onlyWaits) return;
     Script& script = engine_.script();
     RunMarks& m = script.marks;

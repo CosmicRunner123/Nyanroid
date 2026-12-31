@@ -18,12 +18,15 @@ namespace nyan::luca {
 PartsRules partsRulesFor(LucaGame game) {
     PartsRules r;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: r.padPictureIds = 0x140468010; break;        // read by 0x140057410
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             r.padPictureNames = 0x140564d20;  // by 0x1400ebfd0
             r.unnamedKeyIsA = true;
             break;
         case LucaGame::Lunaria: r.padPictureNames = 0x1404e8d00; break;    // by 0x1400939d0
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: r.padPictureNames = 0x1404e0d20; break;        // by 0x140094090
         // The same table lies in its data. The code that reads it was not checked in SummerPocketsRB.exe; the rest is as in
         // CARTAGRA.exe, the exe next to it in age.
@@ -44,7 +47,8 @@ PartsRules partsRulesFor(LucaGame game) {
 namespace {
 
 constexpr std::string_view kFolder = "PARTS/";
-constexpr const char* kLanguageEnds[3] = {"", "_en", "_zc"};  // Kanon.exe 0x140573a10
+constexpr const char* kLanguageEnds[] = {"", "_en", "_zc"};                    // Kanon.exe 0x140573a10
+constexpr const char* kFiveLanguageEnds[] = {"", "_en", "_fr", "_zc", "_zt"};  // planetarian_SnowGlobe.exe 0x140584880
 
 bool has(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
 bool endsWith(std::string_view text, std::string_view end) {
@@ -87,10 +91,12 @@ PartsNames readPartsNames(const ExeImage& exe, int width) {
     n.frame = frame[0];
     n.tabFrame = frame[1];
     n.indicator = frame[2];
-    n.padSheet = frame[3];
+    // planetarian_SnowGlobe.exe 0x140099dd0 has the third indicator's name for French behind the common one.
+    auto rest = frame + (endsWith(frame[3], "_en") ? 4 : 3);
+    if (all.end() - rest < 4) fail("luca: the exe has no names of shared pictures");
+    n.padSheet = *rest++;
     const bool narrow = width == 1280;  // Kanon.exe 0x140093c20: every other width has the pictures for 1920
     const std::string_view end = narrow ? "_1280" : "_1920";
-    auto rest = frame + 4;
     for (std::string& sheet : n.keySheet) {
         if (all.end() - rest < 2 || !endsWith(rest[0], "_1280") || !endsWith(rest[1], "_1920")) break;
         sheet = endsWith(rest[0], end) ? rest[0] : rest[1];
@@ -143,12 +149,16 @@ void Parts::load() {
 
     // Cells of the four; from..to, each shown for 120 ms.
     static constexpr int kCells[kIndicators][2] = {{3, 0}, {7, 4}, {8, 11}, {12, 15}};
-    for (size_t language = 0; language < indicators_.size(); ++language) {
-        std::string name = names_.indicator;
-        // Kanon.exe alone would ask for 1280 on a screen 1920 wide, too; its screen is 1280 wide.
-        if (const size_t at = name.find("%d"); at != std::string::npos) name.replace(at, 2, std::to_string(services_.width));
-        if (const size_t at = name.find("%s"); at != std::string::npos) name.replace(at, 2, kLanguageEnds[language]);
+    const bool five = languageCount(services_.game) == 5;
+    for (size_t language = 0; language < static_cast<size_t>(languageCount(services_.game)); ++language) {
         for (int k = 0; k < kIndicators; ++k) {
+            const char* const* const ends = five ? kFiveLanguageEnds : kLanguageEnds;
+            std::string name = names_.indicator;
+            // Kanon.exe alone would ask for 1280 on a screen 1920 wide, too; its screen is 1280 wide.
+            if (const size_t at = name.find("%d"); at != std::string::npos) name.replace(at, 2, std::to_string(services_.width));
+            // planetarian_SnowGlobe.exe 0x140099dd0: French has the English picture for the third.
+            const size_t own = five && language == 2 && k == 2 ? 1 : language;
+            if (const size_t at = name.find("%s"); at != std::string::npos) name.replace(at, 2, ends[own]);
             Indicator& i = indicators_[language][static_cast<size_t>(k)];
             if (!open(i.picture, name)) continue;
             i.cellWidth = i.picture.place().canvasWidth / 4;

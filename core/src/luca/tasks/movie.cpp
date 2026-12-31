@@ -62,18 +62,21 @@ bool sameName(std::string_view a, std::string_view b) {
 MovieTaskRules movieTaskRulesFor(const ExeImage& exe, LucaGame game) {
     MovieTaskRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             break;
         case LucaGame::Lunaria:
             rules.holdsMessages = rules.screenOpensAtOnce = true;
             rules.sceneGroups = 9;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.holdsMessages = rules.screenOpensAtOnce = rules.waitsForCover = true;
             rules.sceneGroups = 9;
             // The name is read from the exe, so only of a build whose addresses are known; another one goes without the white.
             if (identifyExe(exe).knownBuild) rules.whiteFilm = 0x14048ef00;
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.holdsMessages = rules.screenOpensAtOnce = true;
             rules.underScene = rules.framesWhileOpening = rules.videoVolume = true;

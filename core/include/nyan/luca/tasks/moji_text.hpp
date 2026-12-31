@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "nyan/luca/context.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/tasks/image_linked.hpp"
 #include "nyan/luca/text_object.hpp"
 
@@ -42,7 +43,7 @@ public:
 
 protected:
     // A text's three strings in the exe, by language; 0 = there is none.
-    using Strings = std::array<uint64_t, 3>;
+    using Strings = std::array<uint64_t, kMostLanguages>;
     struct Look {
         int numbers = 1;                              // the TASK command takes 0 to numbers - 1; others mean no text
         int lines = 1;
@@ -78,7 +79,7 @@ private:
     std::vector<Strings> strings_;
     std::unique_ptr<TaskValue> value_;            // +0xd98
     int shown_ = 0;                               // +0xe30
-    std::array<std::unique_ptr<Text>, 3> texts_;  // +0x1098, by language
+    std::array<std::unique_ptr<Text>, kMostLanguages> texts_;  // +0x1098, by language
 };
 
 }  // namespace nyan::luca

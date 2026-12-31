@@ -229,7 +229,7 @@ public:
     }
     // 0x140162c90 for the three texts of the message window (0x1411186d0, 0x560 bytes each).
     void clearWindowTexts() override {
-        for (int language = 0; language < 3; ++language) e.messageWin().texts[language].clear();
+        for (int language = 0; language < languageCount(e.game); ++language) e.messageWin().texts[language].clear();
     }
     void endRestore() override { e.script().endRestore(); }
     // In Kanon.exe 0x1401ba450 at 0x1401ba5f0: the dialog ends, and what follows is 0x140208460(script, 1) written out.

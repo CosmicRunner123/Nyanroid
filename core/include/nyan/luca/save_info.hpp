@@ -10,6 +10,7 @@
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/language.hpp"
 
 namespace nyan::luca {
 
@@ -30,7 +31,7 @@ struct SaveDate {
 //   u16 0x80, title; 3 x {u16 0x80, chapter; u16 0x400, text}; date
 // The texts are UTF-8 and fill their fields up with zeros.
 struct SaveInfo {
-    static constexpr size_t kLanguages = 3;
+    static constexpr size_t kLanguages = kMostLanguages;
     static constexpr size_t kTitleSize = 0x80;
     static constexpr size_t kChapterSize = 0x80;
     static constexpr size_t kTextSize = 0x400;
@@ -59,6 +60,12 @@ struct SaveInfoFormat {
     // no lengths of its own and no check value (writer 0x4f29c0, reader 0x4f1ef0). SaveInfo::kRecordSize and the functions below.
     bool plainRecord = false;
 
+    // The number of languages in the file and the size of the menu's record in the exe's memory, which nothing reads:
+    // planetarian_SnowGlobe.exe 0x140293430 has five.
+    int languages = 3;
+    uint32_t recordSize = 0xe10;
+
+    static SaveInfoFormat snowGlobe() { return {false, false, 5, 0x1710}; }
     static SaveInfoFormat littleBusters() { return {false, true}; }
     static SaveInfoFormat kanon() { return {}; }
     static SaveInfoFormat cartagra() { return {true, false}; }

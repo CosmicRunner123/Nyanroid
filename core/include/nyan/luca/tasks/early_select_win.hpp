@@ -9,6 +9,7 @@
 #include <string>
 
 #include "nyan/luca/image.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/tasks/early_select.hpp"
 #include "nyan/luca/tasks/select_win.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -21,7 +22,7 @@ public:
 
     static constexpr std::array<int, 2> kTimeSounds = {0x314fb, 0x314fd};  // it ticks; the time is over
 
-    bool setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts) override;  // 0x4c4de0
+    bool setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, kMostLanguages>& texts) override;  // 0x4c4de0
     void select(int32_t answer) override;   // in 0x5164a0, case 33
     void limitTime(int frames) override;    // the same
     bool notChoosing() override;            // 0x4a89a0

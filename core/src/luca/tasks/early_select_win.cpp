@@ -95,7 +95,7 @@ bool EarlySelectWin::clearItems() {
     return true;
 }
 
-bool EarlySelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts) {
+bool EarlySelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, kMostLanguages>& texts) {
     end();
     clearItems();
     bySelect_ = true;

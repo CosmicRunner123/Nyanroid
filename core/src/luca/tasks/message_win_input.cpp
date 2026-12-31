@@ -62,7 +62,7 @@ bool pointerIn(const Task& task, const ItemSelect::Box& area, Point at) {
 // The exe reads its tables by language with "below 3, else 0".
 size_t tableLanguage(const Engine& engine) {
     const int language = static_cast<int>(engine.language);
-    return language >= 0 && language < 3 ? static_cast<size_t>(language) : 0;
+    return language >= 0 && language < int(kMostLanguages) ? static_cast<size_t>(language) : 0;
 }
 
 }  // namespace

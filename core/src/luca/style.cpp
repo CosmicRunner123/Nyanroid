@@ -121,6 +121,93 @@ void air(Style& s) {
     s.saveFadeFrames = 60;
 }
 
+// HarmoniaFHD.exe 0x1402d4380, 0x1402d6660, run in private/tools/luca/emu.
+void harmonia(Style& s) {
+    s.textSize = {46, 44, 46};
+    s.lettersPerLine = {30, 30, 30};
+    s.textWidth = {1410, 1410, 1410};
+    s.lineSpacing = {21, 21, 21};
+    s.nameFromBottom = {405, 405, 405};
+    s.windowTop = {675, 675, 675};
+    s.windowX = {255, 255, 255};
+    s.windowY = {845, 826, 845};
+    s.value338 = 528;
+    s.rubySize = s.rubyHeight = 20;
+    s.rubyPitch = 21;
+    s.pageTextSize = {46, 44, 46};
+    s.pageLetterSpacing = {1, 0, 1};
+    s.pageTextWidth = {1550, 1562, 1550};
+    s.pageTextHeight = {761, 824, 761};
+    s.pageLineSpacing = {19, 21, 19};
+    s.afterMark = 0;
+    s.closeKeep = 66;
+    s.commaKeep = 66;  // there is only the one before it
+    s.jumpsTo = 2;
+    s.value2612 = false;
+    s.value2616 = true;
+    s.loadF = {true, false, true};
+    s.value2948[0][1] = 44;
+    s.value2948[1][1] = 0;
+    s.value2948[2][1] = 1562;
+    s.value2948[3][1] = 824;
+    s.value2948[4][1] = 21;
+}
+
+// planetarian_SnowGlobe.exe 0x1402faa00, 0x1402fc970, run in the same way.
+void snowGlobe(Style& s) {
+    s.textSize = {30, 28, 28, 30, 30};
+    s.letterSpacing = {1, 0, 0, 1, 1};
+    s.lettersPerLine = {30, 28, 28, 0, 0};
+    s.textWidth = {930, 930, 930, 930, 930};
+    s.lineSpacing = {19, 11, 11, 19, 19};
+    s.textLines = {3, 4, 4, 3, 3};
+    s.nameFromBottom = {175, 181, 185, 175, 175};
+    s.windowTop = {545, 539, 539, 545, 545};
+    s.windowX = {175, 175, 175, 175, 175};
+    s.windowY = {574, 559, 559, 574, 574};
+    s.value340 = {3, 0, 0, 3, 3};
+    s.rubySize = s.rubyHeight = 15;
+    s.rubyPitch = 17;
+    s.pageTextSize = {30, 28, 28, 30, 30};
+    s.pageLetterSpacing = {1, 0, 0, 1, 1};
+    s.pageTextWidth = {1022, 1022, 1022, 1022, 1022};
+    s.pageTextHeight = {569, 583, 583, 569, 569};
+    s.pageLineSpacing = {19, 9, 9, 19, 19};
+    s.value434 = {0, 0, 0, 0, 0};
+    s.afterMark = 0;
+    s.jumpsTo = 2;
+    s.pageShade = 0xa0000000;
+    s.value2611 = true;
+    s.value2612 = false;
+    s.value2948[0] = {34, 30, 30, 34, 34};
+    s.value2948[1] = {1, 0, 0, 1, 1};
+    s.value2948[2] = {1189, 1189, 1189, 1189, 1189};
+    s.value2948[3] = {645, 615, 615, 645, 645};
+    s.value2948[4] = {13, 9, 9, 13, 13};
+}
+
+// KOUSAI_TOSHI.exe 0x140331130, 0x140333710, run in the same way.
+void kousaiToshi(Style& s) {
+    cartagra(s);
+    s.letterSpacing = {2, 0, 1};
+    s.lettersPerLine = {29, 30, 30};
+    s.textWidth = {1331, 1331, 1331};
+    s.lineSpacing = {26, 11, 26};
+    s.nameFromBottom = {348, 358, 348};
+    s.windowTop = {732, 722, 732};
+    s.windowX = {398, 398, 398};
+    s.windowY = {858, 849, 858};
+    s.pageLetterSpacing = {2, 0, 2};
+    s.pageTextWidth = {1517, 1517, 1517};
+    s.pageTextHeight = {828, 987, 828};
+    s.pageLineSpacing = {26, 21, 26};
+    s.jumpsTo = 2;
+    s.pageShade = 0xc8141414;
+    s.loadF = {true, true, true};
+    s.saveFadeFrames = 30;
+    s.value2948[2] = {1189, 1189, 1189};
+}
+
 // LITBUS_WIN32.exe 0x42b730, 0x513180, 0x513c40: what the script goes by. A jump always shows its dialog there (0x4c1a30).
 // The two values of a kind are for Japanese and English; the third language isn't there.
 void littleBusters(Style& s) {
@@ -154,11 +241,14 @@ Style styleFor(LucaGame game) {
     Style s;  // Kanon.exe 0x1402f3070, 0x1402f5110 over 0x14008c1f0
     switch (game) {
         case LucaGame::SummerPocketsRB: summerPockets(s); break;
+        case LucaGame::KousaiToshi: kousaiToshi(s); break;
         case LucaGame::Cartagra: cartagra(s); break;
         case LucaGame::Loopers: loopers(s); break;
         case LucaGame::Lunaria: lunaria(s); break;
+        case LucaGame::SnowGlobe: snowGlobe(s); break;
         case LucaGame::Air: air(s); break;
         case LucaGame::LittleBusters: littleBusters(s); break;
+        case LucaGame::Harmonia: harmonia(s); break;
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

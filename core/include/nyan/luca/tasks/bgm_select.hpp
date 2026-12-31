@@ -11,6 +11,7 @@
 
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/music_tracks.hpp"
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
@@ -25,8 +26,8 @@ struct BGMSelectRules {
     // ---- the rows
     int rows = 10, rowHeight = 64;          // as many as are seen
     int textSize = 30, textSpaceWidth = 9;  // 0x141651480, 0x1416514c8
-    std::array<int, 3> numberSize{28, 28, 28};     // 0x140572f00, by language; the third comes from the start-up code (0x14001c2b0)
-    std::array<int, 3> numberDown{-2, -2, -2};     // 0x140572f10, 0x14001c300
+    std::array<int, kMostLanguages> numberSize{28, 28, 28};     // 0x140572f00, by language; the third comes from the start-up code (0x14001c2b0)
+    std::array<int, kMostLanguages> numberDown{-2, -2, -2};     // 0x140572f10, 0x14001c300
     int rowRoom = 37;                       // beside number and name
     int headingSize = 27;
     int headingRoom = 40;                   // between heading and hint. (Kanon.exe adds 40.5 and cuts the sum: the same)
@@ -91,7 +92,7 @@ public:
     void open(int& chosen);
     // Under another heading and without that hint: below 0 is silence then. Kanon.exe 0x1401bc1e0, LUNARiA.exe 0x1401b91f0,
     // AIR.exe 0x1401c0f50. Only the list of voices calls it, which no game has.
-    void open(const std::array<std::u16string, 3>& heading, int& chosen);
+    void open(const std::array<std::u16string, kMostLanguages>& heading, int& chosen);
 
     void beforeFibers() override;       // 1, Kanon.exe 0x1401bc2e0, CARTAGRA.exe 0x14021db20, LUNARiA.exe 0x1401b9270, AIR.exe 0x1401c1090
     void prepareDraw() override;        // 3, 0x1401be870, 0x140220220, 0x1401bb850, 0x1401c3540
@@ -119,10 +120,10 @@ private:
     ItemSelect list_;                       // +0xe68
     GuideButtons hints_;                    // +0x3208
     bool hasOwnTrack_ = false;              // +0x3d70: `chosen` below 0 is the title's track, and the second hint is there
-    std::array<std::u16string, 3> heading_;  // +0x3d78
+    std::array<std::u16string, kMostLanguages> heading_;  // +0x3d78
     AskedFader<int> shade_;                 // +0x3df0
-    std::array<int, 3> rowWidth_{};         // +0x3e80, by language
-    std::array<int, 3> numberWidth_{};      // +0x3f98
+    std::array<int, kMostLanguages> rowWidth_{};         // +0x3e80, by language
+    std::array<int, kMostLanguages> numberWidth_{};      // +0x3f98
     int* chosen_ = nullptr;                 // +0x3e90
 };
 

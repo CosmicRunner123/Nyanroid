@@ -92,14 +92,14 @@ bool nextPiece(std::u16string_view text, size_t& at, bool firstLanguage, const s
 }  // namespace
 
 // The exe walks the texts with iterators that read UTF-8 or UTF-16 as the string says; here they are UTF-16 already.
-std::vector<TaskChoiceItem> splitTaskChoice(const std::array<std::u16string, 3>& texts,
+std::vector<TaskChoiceItem> splitTaskChoice(const std::array<std::u16string, kMostLanguages>& texts,
                                             const std::function<int32_t(std::u16string_view)>& evaluate) {
     std::vector<TaskChoiceItem> items;
-    std::array<size_t, 3> at{};
+    std::array<size_t, kMostLanguages> at{};
     for (int number = 0; at[0] < texts[0].size(); ++number) {
         TaskChoiceItem item;
         item.number = number;
-        for (size_t language = 0; language < 3; ++language) {
+        for (size_t language = 0; language < texts.size(); ++language) {
             std::u16string_view piece;
             if (nextPiece(texts[language], at[language], language == 0, evaluate, piece, &item.usable)) item.text[language] = piece;
         }

@@ -22,6 +22,7 @@
 #include <functional>
 
 #include "nyan/luca/draw.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/screen_records.hpp"
 #include "nyan/luca/script_vm.hpp"
@@ -76,7 +77,7 @@ inline constexpr EngineVar kVarVoiceLeast{30024};        // ms a voice has to ha
 struct ShownText {
     // In the script, of the first language: the text itself, behind its length; an empty text's length. -1: no text.
     int32_t offset = -1;
-    std::array<std::u16string, 3> text;
+    std::array<std::u16string, kMostLanguages> text;
     // The exes keep a pointer: what is on show may be from the script that called the one that runs now.
     std::shared_ptr<const ScriptFile> script;
 

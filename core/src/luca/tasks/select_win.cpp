@@ -167,7 +167,9 @@ int splitChoice(std::array<std::u16string, 16>& items, std::u16string_view text,
 SelectWinRules selectWinRulesFor(LucaGame game) {
     SelectWinRules rules;
     switch (game) {
+    case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon: rules.barPicture = 0xfb2d, rules.readBackColour = 0x80000000; break;
+    case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air: rules.barPicture = 0xfb2e; break;
     case LucaGame::Lunaria:
         rules.barName = 0x14049f418;  // opened, but its items are drawn without it
@@ -183,6 +185,7 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.skipMode = SelectWinRules::SkipMode::NotHere;
         rules.questionEndsSkipMode = false;
         break;
+    case LucaGame::KousaiToshi:  // UNREAD
     case LucaGame::Cartagra:
         rules.barName = 0x140508a40;
         rules.textSize = {44, 44, 44};
@@ -298,7 +301,7 @@ bool SelectWin::open() {
 // The exe walks the three languages' texts with iterators
 // that read UTF-8 or UTF-16 as the string says; here they are UTF-16 already. Read in the decompiled code, not run against
 // the exe's function.
-bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts) {
+bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, kMostLanguages>& texts) {
     // The task that new parts belong to is this one for the time of the call (0x140633c58): the script's task calls it, and the
     // list listens to the keys and the mouse only while the task it belongs to is in front.
     struct AsCurrent {
@@ -312,13 +315,13 @@ bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const
     bySelect_ = true;
     texts_ = texts;
     Script& script = engine_.script();
-    std::array<size_t, 3> at{};
+    std::array<size_t, kMostLanguages> at{};
     int32_t item = 0;
     int y = 0;
     while (at[0] < texts_[0].size()) {
         bool usable = true;
-        std::array<std::u16string_view, 3> pieces;
-        for (size_t language = 0; language < 3; ++language) {
+        std::array<std::u16string_view, kMostLanguages> pieces;
+        for (size_t language = 0; language < static_cast<size_t>(languageCount(engine_.game)); ++language) {
             const std::u16string_view text = texts_[language];
             size_t& cur = at[language];
             bool hidden = false;
@@ -351,7 +354,7 @@ bool SelectWin::setup(int32_t variable, int32_t number, int32_t firstText, const
         }
         if (!pieces[0].empty()) {
             ItemSelect::Caption caption;
-            for (size_t language = 0; language < 3; ++language) {
+            for (size_t language = 0; language < static_cast<size_t>(languageCount(engine_.game)); ++language) {
                 caption.text[language] = std::u16string(pieces[language]);
                 caption.utf16[language] = true;
             }

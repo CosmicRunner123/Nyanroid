@@ -105,6 +105,7 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
             rules.hintGreyText = {0x20000000, 0x20555555, 0};
             rules.hintHighlight = 0xffd7462d;
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             large();
             rules.row = {0x00000000, 0x3cffa564};
@@ -123,6 +124,7 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
             rules.ownHintText = false;
             rules.hintHighlight = 0xffffa564;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.ownTrackIsTitles = false;
             rules.headingRoom = 0;
@@ -204,7 +206,7 @@ void BGMSelect::open(int& chosen) {
     start();
 }
 
-void BGMSelect::open(const std::array<std::u16string, 3>& heading, int& chosen) {
+void BGMSelect::open(const std::array<std::u16string, kMostLanguages>& heading, int& chosen) {
     heading_ = heading;
     hasOwnTrack_ = false;
     chosen_ = &chosen;
@@ -217,7 +219,7 @@ void BGMSelect::beforeFibers() {
 
 size_t BGMSelect::languageNow() const {
     const int language = static_cast<int>(engine_.language);
-    return language < 3 ? static_cast<size_t>(language) : 0;
+    return language < int(kMostLanguages) ? static_cast<size_t>(language) : 0;
 }
 
 // The title's track: 100001 in LUNARiA.exe, 100012 in Kanon.exe, by the state of the game in CARTAGRA.exe (0x140220910), and none

@@ -23,6 +23,7 @@
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/options_page.hpp"
 #include "nyan/luca/options_rows.hpp"
 #include "nyan/luca/slide_screen.hpp"
@@ -99,7 +100,7 @@ struct OptionsMenuRules {
     uint32_t backgroundName = 0;             // instead of the number: it is made as large as the screen
     uint32_t plainTitle = 0;                 // written on the background if that has no picture, only a colour
     int allTabs = 0;                         // the row of tabs as it is without one under the cursor
-    std::array<int, 3> tabs{}, tabsOver{};   // the parts of a tab, by language: at rest and for the page that is shown
+    std::array<int, kMostLanguages> tabs{}, tabsOver{};   // the parts of a tab, by language: at rest and for the page that is shown
     int tabsPressed = 0;
     uint32_t preview = 0;                    // only opened, to have it in memory
     uint32_t sampleBackground = 0, sampleWindow = 0;
@@ -113,8 +114,8 @@ struct OptionsMenuRules {
     std::vector<uint32_t> longSteps;         // onLongStep(): which name is opened at which step
 
     // ---- tabs and turn buttons
-    std::array<int, 3> tabsFrom{};           // where the first tab begins, by language
-    std::array<std::array<int16_t, 9>, 3> tabWidths{};
+    std::array<int, kMostLanguages> tabsFrom{};           // where the first tab begins, by language
+    std::array<std::array<int16_t, 9>, kMostLanguages> tabWidths{};
     int tabHeight = 60;
     bool tabsCutFromZero = false;            // the picture begins with the first tab, else with the screen's left edge
     bool tabsStayDark = false;               // a tab under the mouse has the colours of the one that is shown
@@ -151,7 +152,7 @@ struct OptionsMenuRules {
     };
     int noteNarrower = 0;                    // the box than the rows' window, of 1280 of the screen's width
     int noteTextNarrower = 0;                // the text than its box
-    std::array<int, 3> noteSize{27, 27, 27};
+    std::array<int, kMostLanguages> noteSize{27, 27, 27};
     int noteLineSpacing = 7;
     uint32_t noteTextColour = 0xff000000;
     std::array<Note, 5> basic;               // of the rows keepVoice, -, firstCursor, rumble, skipSpeed
@@ -323,8 +324,8 @@ private:
     ImageList pictures_;                    // +0xdf8
     PicturePointer<> background_;           // +0x1050: picture 64119
     PicturePointer<> tabsShown_;            // +0x1088: 64132
-    std::array<PicturePointer<>, 3> tabs_;      // by language; CARTAGRA.exe +0x10e0, the others have none
-    std::array<PicturePointer<>, 3> tabsOver_;  // +0x10c0: 64135; CARTAGRA.exe +0x1188
+    std::array<PicturePointer<>, kMostLanguages> tabs_;      // by language; CARTAGRA.exe +0x10e0, the others have none
+    std::array<PicturePointer<>, kMostLanguages> tabsOver_;  // +0x10c0: 64135; CARTAGRA.exe +0x1188
     PicturePointer<> tabsPressed_;          // +0x10f8: 64138
     PicturePointer<> picturePreview_;       // +0x1130
     std::array<PicturePointer<>, 2> sampleWindows_;  // CARTAGRA.exe +0x1230, +0x1268

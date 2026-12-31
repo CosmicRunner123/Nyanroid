@@ -23,6 +23,7 @@
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/render_picture.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/text_layout.hpp"
@@ -217,7 +218,7 @@ public:
     // In the layout, 0x1401d1a8f to 0x1401d1e8a: the next message of this block is its empty closing one.
     bool closingMessageComes();
     // In the layout, 0x1401d2d13 on: the typing of the text on show begins (or it is there at once).
-    void beginTyping(bool onlyWaits, const std::array<int32_t, 3>& startLine, const std::array<int32_t, 3>& startGlyph);
+    void beginTyping(bool onlyWaits, const std::array<int32_t, kMostLanguages>& startLine, const std::array<int32_t, kMostLanguages>& startGlyph);
     // In the layout: what comes behind a message that goes on by itself: voiceFollows, choiceFollows, choiceIsTask.
     void lookBehindMessage();
     // State 2, 0x1401d3664 to 0x1401d3929: waits for the window and starts the voice. True: it stays in state 2, and of
@@ -272,7 +273,7 @@ public:
     virtual void endMessage();   // the message on show is over, the script goes on: 0x1401d7de0 / 0x14023be90
 
     // The script hands over a text in all languages. 0x1401dbd50 / 0x140240110.
-    virtual void show(const std::array<std::u16string, 3>& texts);
+    virtual void show(const std::array<std::u16string, kMostLanguages>& texts);
     virtual void prepareText();  // 0x1401dafb0 / 0x14023f3c0
     // The window closes in so many frames; below 1 at once. withText: +0xddc is left alone. False: it wasn't open.
     // 0x1401db360 / 0x14023f760.
@@ -355,7 +356,7 @@ public:
     // +0x20a4 / +0x278c: variable 30009 when the text was taken over: 0 the window with a few lines, else text over the screen.
     int32_t pageMode = 0;
     int32_t boxLines = 0;              // +0x20a8 / +0x2790
-    std::array<int32_t, 3> lineCounts{};     // +0x20ac / +0x2794: of the text on show
+    std::array<int32_t, kMostLanguages> lineCounts{};     // +0x20ac / +0x2794: of the text on show
     int32_t value20bc = 0, value20c0 = 0;    // +0x20bc, +0x20c0: only ever 0
     int32_t endsIn = 0;                // +0x20c4 / +0x27ac: frames until the message ends; 0 = it doesn't yet
     double autoLeft = 0.0;             // +0x20c8 / +0x27b0: auto mode: what is left of the reading time, frames
@@ -365,7 +366,7 @@ public:
     int32_t voice = 0;                 // +0x20dc / +0x27c8: to start with the text
     float voiceLevel = 0.0f;           // +0x20e4: how loud the speaker is, for the faces' mouths
     int32_t letters = 0;               // +0x20fc / +0x27e8: of the text on show
-    std::array<int32_t, 3> lettersBefore{};  // +0x2100 / +0x27ec: of the block's earlier texts
+    std::array<int32_t, kMostLanguages> lettersBefore{};  // +0x2100 / +0x27ec: of the block's earlier texts
     bool swipeSignDrawn = false;       // +0x210c
     // +0x24f2f, +0x24f30 / +0x29117, 18: what the finger does now, for the sign at the top: worked out by draw() at step Menu.
     bool swipeSkips = false, swipeRewinds = false;
@@ -389,7 +390,7 @@ public:
     bool startsScript = false;         // +0x2130 (0x141119780)
     double rewindSince = 0.0;          // +0x2138 / +0x2820 (0x141119788): FrameClock::counter() when rewinding was last held
     bool startAsked = false;           // +0x2140 / +0x2828: the window's task is started
-    std::array<std::u16string, 3> toShow;    // +0x2148 / +0x2830
+    std::array<std::u16string, kMostLanguages> toShow;    // +0x2148 / +0x2830
 
     double signSince = 0.0;            // +0x24db0
     double value24db8 = 0.0;           // +0x24db8
@@ -421,8 +422,8 @@ public:
     bool pageRestored = false;
     bool facesGo = false;              // +0x24f4e: the faces go with the texts
     bool facesTaken = false;           // +0x24f4f / +0x29138: takeFaces() was called for the text on show
-    std::array<int32_t, 3> linesPerPage{};   // +0x24f50 / +0x29154
-    std::array<std::array<float, 4>, 3> clips{};  // +0x24f8c: a rectangle of the text's own, by language; 0 wide = none
+    std::array<int32_t, kMostLanguages> linesPerPage{};   // +0x24f50 / +0x29154
+    std::array<std::array<float, 4>, kMostLanguages> clips{};  // +0x24f8c: a rectangle of the text's own, by language; 0 wide = none
     int32_t index = 0;                 // +0x24fbc / +0x291c0: of the message in its block (ShownBlock::index)
     int32_t laidOutIndex = 0;          // +0x24fc0 / +0x291c4
     std::array<ShownText, ShownBlock::kTexts> blockTexts;    // +0x24fc8 / +0x291c8: copies, when it was laid out
@@ -456,7 +457,7 @@ public:
     bool staysOpen = false;            // +0x27c09
     bool variable26036 = false;        // +0x27c0a
 
-    std::array<TextReveal, 3> reveals;  // +0x41fc0 / +0x666f8
+    std::array<TextReveal, kMostLanguages> reveals;  // +0x41fc0 / +0x666f8
 
     // ==== the fields of message_win_draw.cpp's functions =================================================================
 

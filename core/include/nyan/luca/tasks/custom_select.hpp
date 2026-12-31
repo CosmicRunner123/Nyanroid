@@ -21,6 +21,7 @@
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
@@ -32,13 +33,13 @@ enum class LucaGame;
 
 // One item of a choice's text, "[show,lock]text$d..." (see splitTaskChoice()).
 struct TaskChoiceItem {
-    std::array<std::u16string, 3> text;  // by language
+    std::array<std::u16string, kMostLanguages> text;  // by language
     int number = 0;                      // +0x78: its place among all, those that are not shown counted, too
     bool usable = true;                  // +0x7c: it can be chosen
 };
 // Splits the three texts of a choice. An item whose first condition is 0 is left out, one whose second isn't 0 is locked; only the
 // first language's conditions count. In MAIN, Kanon.exe 0x14020c6a0 to 0x14020d5a0.
-std::vector<TaskChoiceItem> splitTaskChoice(const std::array<std::u16string, 3>& texts,
+std::vector<TaskChoiceItem> splitTaskChoice(const std::array<std::u16string, kMostLanguages>& texts,
                                             const std::function<int32_t(std::u16string_view)>& evaluate);
 // Item `number` of one language's text; empty if there is none. In slot 81, Kanon.exe 0x14020ffb0.
 std::u16string taskChoiceText(std::u16string_view text, int number, bool firstLanguage,

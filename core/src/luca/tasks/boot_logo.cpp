@@ -38,6 +38,7 @@ std::string filledIn(std::string text, const std::string& word, int number) {
 BootLogoRules bootLogoRulesFor(LucaGame game) {
     BootLogoRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown:
             // Kanon.exe 0x1402f8d50, 0x1402f9440; the texts: 0x14001bd80.
@@ -59,6 +60,7 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
             rules.languageKey = BootLogoRules::LanguageKey::WithText;
             rules.overStep = DrawStep::SceneOver;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             // AIR.exe 0x1402f7d90, 0x1402f8410; the texts: 0x14001c200.
             rules.logos = {{kWhite, 0, 600, 60}, {60029, 0, 120, 60}, {60030, 0, 120, 60}, {60028, 0, 120, 60}};
@@ -76,6 +78,7 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
             rules.pauseUnits = 18;
             rules.languageKey = BootLogoRules::LanguageKey::WithInput;
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             // CARTAGRA.exe 0x14035c880, 0x14035d200; the word: 0x14035c280.
             rules.logos = {{0, 0x140508758, 120, 60}, {0, 0x140508780, 120, 60}, {0, 0x140508770, 120, 120}};
@@ -110,7 +113,7 @@ BootLogoRules bootLogoRulesFor(LucaGame game) {
 // whose file onEnd() would let go of and which nothing sets either.
 BootLogo::BootLogo(Engine& engine)
     : Task(*engine.tasks), engine_(engine), rules_(bootLogoRulesFor(engine.game)), list_(engine),
-      texts_{Text(engine), Text(engine), Text(engine)} {
+      texts_{Text(engine), Text(engine), Text(engine), Text(engine), Text(engine)} {
     if (!engine.exe || !identifyExe(*engine.exe).knownBuild) {
         // Another build has its texts elsewhere: the logos come without them.
         rules_.texts = {};
@@ -163,7 +166,7 @@ void BootLogo::prepareTexts() {
 }
 
 void BootLogo::fillTexts() {
-    std::array<std::u16string, 3> words;
+    std::array<std::u16string, kMostLanguages> words;
     for (size_t i = 0; i < words.size(); ++i) {
         const uint64_t at = rules_.texts[i];
         if (at != 0) words[i] = utf8ToUtf16(rules_.wideTexts ? engine_.exe->wideString(at) : engine_.exe->string(at));

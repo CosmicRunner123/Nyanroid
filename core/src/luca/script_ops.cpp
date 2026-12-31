@@ -41,6 +41,7 @@ std::string_view commandName(int op) {
     if (op == static_cast<int>(Op::COUNTER_SET)) return "COUNTER_SET";
     if (op == static_cast<int>(Op::OWN_COUNTER_WAIT)) return "COUNTER_WAIT";
     if (op == static_cast<int>(Op::HAIKEI_SET)) return "HAIKEI_SET";
+    if (op == static_cast<int>(Op::AUTOMODE_WAIT)) return "AUTOMODE_WAIT";
     static constexpr std::array<std::string_view, 16> kEarly = {
         "TALKNAME_SET", "BTFUNC", "BATTLE", "KOEP", "BT_ACCESSORY_SELECT", "UNDO_CLEAR", "PTFUNC", "PT", "GMFUNC", "GM",
         "DEL_CALLSTACK", "FULLQUAKE_ZOOM", "LBFUNC", "LBBG", "SAYAVOICETEXT", "UNKNOWN",
@@ -119,6 +120,7 @@ Op ScriptDialect::op(int command) const {
         if (place < own.size() && own[place] != Op::EQU) return own[place];
         return static_cast<Op>(static_cast<int>(Op::OWN_COMMAND) + command - commands);
     }
+    if (command == 137) return Op::AUTOMODE_WAIT;
     if (logPause && command == static_cast<int>(Op::LOG_BREAK)) return Op::LOG_PAUSE;
     if (!counterWaitCommon && command >= static_cast<int>(Op::COUNTER_WAIT)) ++command;
     if (!asyncFadeStop && command >= static_cast<int>(Op::BGM_ASYNC_FADE_STOP)) ++command;
@@ -136,6 +138,7 @@ int ScriptDialect::command(Op op) const {
     for (int command = std::max(0, std::min(guess, commands) - 2); command <= guess && command < commands; ++command) {
         if (this->op(command) == op) return command;
     }
+    if (op == Op::AUTOMODE_WAIT) return commands > 137 ? 137 : -1;
     if (op == Op::LOG_PAUSE) return logPause ? static_cast<int>(Op::LOG_BREAK) : -1;
     for (size_t i = 0; i < own.size(); ++i) {
         if (op != Op::EQU && own[i] == op) return commands + static_cast<int>(i);
@@ -190,8 +193,41 @@ ScriptDialect ScriptDialect::lunaria() {
     // LUNARiA.exe, command table 0x140465780
     ScriptDialect d = air();
     d.uvFloats = true;
-    d.wideCustomMove = true;
+    d.customMoveBytes = 8;
     d.own = {};
+    return d;
+}
+
+ScriptDialect ScriptDialect::harmonia() {
+    // HarmoniaFHD.exe, command table 0x140452de0 and the switch 0x140189e40
+    ScriptDialect d = kanon();
+    d.stopOneDelay = false;
+    return d;
+}
+
+ScriptDialect ScriptDialect::snowGlobe() {
+    // planetarian_SnowGlobe.exe, command table 0x140471d80 and the switch 0x140198ea0
+    ScriptDialect d = air();
+    d.commands = 137;
+    d.numbersInExpressions = true;  // 0x1401b9230
+    d.wideMoveWay = true;
+    d.quakeFloats = true;
+    d.updateKeepsPlace = true;
+    d.vibrationMore = true;
+    d.own = {};
+    d.languages = 5;
+    return d;
+}
+
+ScriptDialect ScriptDialect::kousaiToshi() {
+    // KOUSAI_TOSHI.exe, command table 0x1404cff80 and the switch 0x1401cee40
+    ScriptDialect d = cartagra();
+    d.commands = 138;
+    d.letterStrings = true;
+    d.customMoveBytes = 16;
+    d.moveMark = true;
+    d.stopNamesSound = true;
+    d.replayEndGroups = false;  // its case 131 does nothing
     return d;
 }
 
@@ -212,8 +248,11 @@ ScriptDialect ScriptDialect::loopers() {
 
 ScriptDialect ScriptDialect::forGame(LucaGame game) {
     switch (game) {
+        case LucaGame::Harmonia: return harmonia();
+        case LucaGame::KousaiToshi: return kousaiToshi();
         case LucaGame::Kanon: return kanon();
         case LucaGame::SummerPocketsRB: return summerPockets();
+        case LucaGame::SnowGlobe: return snowGlobe();
         case LucaGame::Air: return air();
         case LucaGame::Lunaria: return lunaria();
         case LucaGame::Loopers: return loopers();
@@ -681,7 +720,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
         case Op::LOG_BEGIN: {
             l.s8("kind");
             const int32_t voice = l.u16("voice");
-            many(voice != 0 ? d.languages : 3, [&] { l.text("text"); });
+            many(voice != 0 || d.languages > 3 ? d.languages : 3, [&] { l.text("text"); });
             l.marks("marks");
             break;
         }
@@ -768,6 +807,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
             l.f32OrMissing("y");
             l.orNow();
             l.i16("delay");
+            if (d.moveMark) l.s8("mark");
             break;
         case Op::MOVE_SKIP:
             l.picture();
@@ -950,8 +990,9 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
         case Op::CUSTOMMOVE:
             l.picture();
             l.i16("number");
-            if (d.wideCustomMove) l.i64("data");
+            if (d.customMoveBytes >= 8) l.i64("data");
             else l.i32("data");
+            if (d.customMoveBytes == 16) l.i64("more data");
             l.s8("reset");
             l.s8("slot");
             break;
@@ -1015,7 +1056,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
                 l.i16("frames");
                 l.s8("kill");
                 l.s8("hard");
-                if (one || d.stopAllDelay) l.i16("delay");
+                if (one ? d.stopOneDelay : d.stopAllDelay) l.i16("delay");
             } else if (one || (channel < 0 && sound > 0)) {
                 l.s8("mode");
                 l.half("volume", -1.0f);
@@ -1029,6 +1070,15 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
             break;
         }
         case Op::SE_STOP:
+            if (d.stopNamesSound) {
+                l.s8("channel", -1);
+                l.i32("sound");
+                l.i16("frames");
+                l.s8("kill");
+                l.s8("hard");
+                l.i16("delay");
+                break;
+            }
             l.i16("channel", -1);
             l.i16("frames");
             break;
@@ -1122,7 +1172,7 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
         case Op::VIB_STOP: case Op::SAVE_THUMBNAIL:
             break;
         // ---- in the table, but no code for them
-        case Op::EQUV: case Op::FRAMEON: case Op::FRAMEOFF: case Op::FW: case Op::BACKJUMP_LOG_RESTORE_POINT:
+        case Op::AUTOMODE_WAIT: case Op::EQUV: case Op::FRAMEON: case Op::FRAMEOFF: case Op::FW: case Op::BACKJUMP_LOG_RESTORE_POINT:
         default:
             out.known = in.command == ScriptInstruction::kEnd;
             break;

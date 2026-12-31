@@ -43,6 +43,7 @@ EffectRules effectRulesFor(LucaGame game) {
     switch (game) {
     case LucaGame::LittleBusters: r.early = r.framesAreSine = true; break;
     case LucaGame::Unknown:
+    case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon: r.wavesWithoutLengthTurnPage = true; break;
     case LucaGame::Lunaria:
     case LucaGame::Loopers:  // not checked in LOOPERS.exe
@@ -53,6 +54,7 @@ EffectRules effectRulesFor(LucaGame game) {
         r.faceMaskOpen = 300;
         r.setsMaskWidth = true;
         break;
+    case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air:
         r.maskPlaces = EffectRules::MaskPlaces::Air;
         r.mergedShakes = EffectRules::MergedShakes::Off;
@@ -62,6 +64,7 @@ EffectRules effectRulesFor(LucaGame game) {
         r.slats = true;
         r.wavesWithoutLengthTurnPage = true;
         break;
+    case LucaGame::KousaiToshi:  // UNREAD
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:
         r.maskPlaces = EffectRules::MaskPlaces::Cartagra;

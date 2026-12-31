@@ -194,8 +194,11 @@ void rulesOfCartagra(MessageLogRules& r) {
 MessageLogRules messageLogRulesFor(LucaGame game) {
     MessageLogRules r;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: rulesOfKanon(r); break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: rulesOfAir(r); break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: rulesOfCartagra(r); break;
         case LucaGame::Lunaria: rulesOfLunaria(r); break;
         case LucaGame::Loopers: rulesOfLoopers(r); break;

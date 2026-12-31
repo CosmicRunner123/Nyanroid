@@ -37,12 +37,14 @@ bool sameWord(std::u16string_view shown, std::string_view word) {
 LookRules lookRulesFor(LucaGame game) {
     LookRules r;
     switch (game) {
+    case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon:
         r.arrowsDown = {0x31, 0x31, 0x31};
         r.plates = 4;
         r.signTurns = true;
         r.beside = 166;
         break;
+    case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air:
         r.rubyOverhang = 70;
         r.marksRestored = true;
@@ -56,6 +58,7 @@ LookRules lookRulesFor(LucaGame game) {
         r.arrowsByLanguage = true;
         r.arrowsDown = {99, 0x68, 99};
         break;
+    case LucaGame::KousaiToshi:  // UNREAD
     case LucaGame::Cartagra:  // its applyTextOptions() is one of its own; only the arrows are shared
         r.arrowsX = 0xef;
         r.arrowsY = 0x356;

@@ -42,7 +42,7 @@ constexpr uint64_t kUnknown = 0x1404f17bc;  // the title of an ending that hasn'
 
 struct Source {
     uint64_t script, label;
-    std::array<uint64_t, 3> title;
+    std::array<uint64_t, kMostLanguages> title;
 };
 // Where 0x1400160e0 has the texts from.
 constexpr std::array<Source, 18> kSources{{

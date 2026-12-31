@@ -43,12 +43,15 @@ bool is(int command, Op op) { return command == static_cast<int>(op); }
 LogVoiceRules logVoiceRulesFor(LucaGame game) {
     LogVoiceRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             rules.rewindSwipeHolds = rules.fastestRewind = rules.menusAsk = true;
             break;
         case LucaGame::Lunaria:
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.rewindSwipeHolds = rules.fastestRewind = true;
             break;

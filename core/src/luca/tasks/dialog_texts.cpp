@@ -25,13 +25,18 @@ namespace {
 constexpr uint64_t kBase = 0x140000000;
 constexpr size_t kTexts = static_cast<size_t>(FixedText::Count);
 
+// HarmoniaFHD.exe asks AskToPage in other words, in Japanese alone.
+constexpr uint64_t kHarmoniaToPage = 0x140472508;
+
 // Japanese, English, Chinese, less kBase; 0 = this exe has none.
-using Strings = std::array<uint32_t, 3>;
+using Strings = std::array<uint32_t, kMostLanguages>;
 
 // The order of the columns.
 int columnOf(LucaGame game) {
     switch (game) {
+        case LucaGame::Harmonia:    // HarmoniaFHD.exe 0x14008c670 gives the same texts in the same order, but for one (kHarmoniaToPage)
         case LucaGame::Kanon: return 0;
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x1400c2280: the same texts in the same order
         case LucaGame::Cartagra: return 1;
         case LucaGame::Lunaria: return 2;
         case LucaGame::Air: return 3;
@@ -231,6 +236,103 @@ constexpr std::array<Row, kTexts> kPlaces{{
       {}, {}, {}}},  // NoteHint
 }};
 
+// planetarian_SnowGlobe.exe 0x140091fb0: five languages. A text that is missing in one is empty there, or the Japanese one again.
+// Its two own ones, "there are no key words" and "next", are asked for by none of these names.
+constexpr std::array<Strings, kTexts> kSnowGlobe{{
+    {0x492da8, 0x492db8, 0x492dc0, 0x492dd0, 0x492de0},  // LanguageName
+    {0x492df0, 0x492df8, 0x492dfc, 0x492e00, 0x492e00},  // Yes
+    {0x492e08, 0x492e14, 0x492e18, 0x492e1c, 0x492e1c},  // No
+    {0x492e20, 0x492e2c, 0x492e34, 0x492e3c, 0x492e44},  // Close
+    {0x492e50, 0x492e98, 0x492ec0, 0x492f00, 0x492f30},  // ClearDataSaved
+    {0x492f60, 0x492f98, 0x492fb8, 0x492fe0, 0x493000},  // NoQuickSave
+    {0x493020, 0x493058, 0x493078, 0x493098, 0x4930b8},  // QuickSaveForbidden
+    {0x4930d8, 0x493110, 0x493130, 0x493150, 0x493170},  // QuickLoadForbidden
+    {0x493190, 0x4931d0, 0x493200, 0x493238, 0x493260},  // AskJumpToMessage
+    {0x493288, 0x4932b0, 0x4932d0, 0x4932f0, 0x493310},  // QuickSaving
+    {0x493340, 0x493370, 0x48d20c, 0x493390},  // SystemDataSaving
+    {0x4933b0, 0x493420, 0x493480, 0x4934e8, 0x493528},  // SystemDataBroken
+    {},  // SystemDataOverwrite
+    {0x4937e0, 0x493860},  // VoiceDataBroken
+    {0x4938c0, 0x493970},  // VoiceDataOverwrite
+    {0x4939e0, 0x493a38, 0x48d20c, 0x493a70},  // QuickSaveBroken
+    {0x493aa0, 0x493ac0, 0x493ae0, 0x493b08, 0x493b18},  // AskLoad
+    {0x493b30, 0x493b80, 0x493bc0, 0x493c20, 0x493c48},  // SaveBroken
+    {0x493c70, 0x493cd8, 0x493d10, 0x493d68, 0x493d98},  // ReadError
+    {0x493dc0, 0x493de0, 0x493df8, 0x493e28, 0x493e38},  // AskSave
+    {0x493e50, 0x493e70, 0x493ea0, 0x493ed0, 0x493ee0},  // AskOverwrite
+    {0x493ef8, 0x493f18, 0x493f38, 0x493f50, 0x493f50},  // Saving
+    {0x493f68, 0x493fa0, 0x493fc8, 0x494000, 0x494020},  // SystemDataSavingBox
+    {0x494040, 0x494088, 0x4940c0, 0x494108, 0x494140},  // ClearDataSaving
+    {0x494178, 0x4941a0, 0x4941b0, 0x4941c8, 0x4941c8},  // Saved
+    {0x4941d8, 0x4941f0, 0x494220, 0x494250, 0x494260},  // AskDelete
+    {0x494278, 0x494298, 0x4942b0, 0x4942d8, 0x4942e8},  // DeleteForbidden
+    {0x4942f8, 0x494320, 0x494338, 0x494368, 0x494380},  // AskToPage
+    {0x494398, 0x4943c0, 0x4943e0, 0x494410, 0x494430},  // AskToTitle
+    {0x494450, 0x494488, 0x4944d0, 0x494518, 0x494550},  // AskDefaults
+    {0x494578, 0x494598, 0x4945b0, 0x4945e0, 0x494600},  // ChangingFonts
+    {0x494618, 0x494648, 0x494670, 0x4946c0, 0x4946e0},  // AskJumpToChoice
+    {0x494700, 0x494738, 0x494768, 0x4947a8, 0x4947c8},  // AskJumpToChapter
+    {0x4947f0, 0x494840, 0x494880, 0x4948e0, 0x494908},  // AskJumpToEither
+    {0x494930, 0x494958, 0x494978, 0x4949b8, 0x4949d8},  // JumpingToChoice
+    {0x4949f8, 0x494a20},  // JumpingToChapter
+    {0x494a38, 0x494a20},  // JumpingToEither
+    {0x494a60, 0x494ac0, 0x494af0, 0x494b48, 0x494b80},  // JumpStopped
+    {0x494bb8, 0x494bf0, 0x494c20, 0x494c68, 0x494c88},  // AskBackToChoice
+    {0x494ca8, 0x494ce8, 0x494d20, 0x494d58, 0x494d80},  // AskToChapterStart
+    {0x494da8, 0x494de0, 0x494e10, 0x494e48, 0x494e68},  // AskBackToChapter
+    {0x494e88, 0x494ec0, 0x494e88, 0x494ef8},  // AskToGameStart
+    {0x495fa0, 0x496020, 0x495fa0, 0x4960b0},  // AskLoadAutoSave
+    {0x492e20, 0x492e2c, 0x492e34, 0x495460, 0x495468},  // HintClose
+    {0x495470, 0x495478, 0x495480, 0x495488, 0x495488},  // HintBack
+    {0x495490, 0x4954a8, 0x4954b8, 0x4954d0, 0x4954e0},  // HintLink
+    {0x4954f0, 0x495478, 0x495488},  // HintBack2
+    {0x4954f8, 0x495504, 0x495510, 0x495520, 0x495530},  // HintDelete
+    {0x495540, 0x49554c, 0x495510, 0x495558, 0x495578},  // HintLatest
+    {0x495590, 0x4955a8, 0x4955b8, 0x4955d0, 0x4955e8},  // HintDefaults
+    {0x495600, 0x495620, 0x495630, 0x495648, 0x495660},  // HintSampleVoice
+    {0x495678, 0x495690, 0x4956a0, 0x4956b8, 0x4956d0},  // HintControls
+    {0x4956e8, 0x495708, 0x495718, 0x495720, 0x495738},  // HintLanguages
+    {0x495750, 0x495760, 0x495770, 0x495780, 0x495798},  // HintPlayVoice
+    {0x4957b0, 0x4957c0, 0x4957c8, 0x4957d0, 0x4957d8},  // HintJump
+    {0x4957e0, 0x495800},  // HintVoiceList
+    {0x495818, 0x495430, 0x495828, 0x495848, 0x495848},  // HintMusic
+    {0x495440, 0x49544c},  // HintReset
+    {0x495858, 0x495870},  // HintLog
+    {0x49587c, 0x495504},  // HintDeleteVoice
+    {0x495890, 0x4958a8},  // HintToPlaylist
+    {0x4958b8, 0x4958d0},  // HintToVoiceList
+    {0x4958e8, 0x4958f8},  // HintContinuous
+    {0x495420, 0x495430},  // HintMusic2
+    {0x495908, 0x495910},  // HintEdit
+    {0x495918, 0x495930},  // HintShowPreview
+    {0x495940, 0x495960},  // HintHidePreview
+    {0x495970, 0x495990},  // HintHoldContinuous
+    {0x4959b0, 0x4959d0, 0x4959e0, 0x4959f8, 0x495a08},  // TextPreview
+    {0x495bf8, 0x495c38, 0x495c70, 0x495cb8, 0x495cf0},  // TextPreviewLong
+    {0x495a20, 0x495a78, 0x495ab0, 0x495b10, 0x495b38},  // ChooseLanguages
+    {0x495d20, 0x495d90, 0x495df0},  // SoundOutputLater
+    {},  // AskQuickSave
+    {},  // AskEndPlayback
+    {0x494f18, 0x494f58},  // NoVoiceHere
+    {0x494f80, 0x494fe0},  // VoiceListFull
+    {0x495030, 0x495060},  // PlaylistFull
+    {0x495078, 0x4950b0},  // PlaylistHelp
+    {0x4950d8, 0x495108},  // ChooseMusicHelp
+    {0x495140, 0x495210},  // AskClearVoiceList
+    {0x4952b0, 0x495340},  // AskClearPlaylist
+    {0x4953b0, 0x4953e0},  // EditPlaylistHelp
+    {0x4953f8, 0x495408},  // AddVoices
+    {0x495420, 0x495430},  // ChooseMusic
+    {0x495440, 0x49544c},  // ClearList
+    {0x490490, 0x495454},  // Cancel
+    {0x49587c, 0x495884},  // HintDeleteShort
+    {0x495b70, 0x495a78, 0x495bb0, 0x495b10, 0x495b38},  // ChooseLanguages2
+    {0x495e80, 0x495e98},  // HintPlaylist
+    {0x495ea8, 0x495ed8},  // VoiceGoesHere
+    {0x495f00, 0x495f58},  // OnlyMusicHere
+    {},  // NoteHint
+}};
+
 // LITBUS_WIN32.exe has no such numbers: every caller names its two texts itself, Japanese and English. The function each pair
 // was read in stands behind it. Those of the saving boxes are the Japanese text twice, in the English game, too. Texts that
 // aren't here are asked for by no function of this exe.
@@ -288,6 +390,7 @@ struct Halves {
     Strings first, second;
     uint32_t mark = 0;  // the one for the game's own width
 };
+constexpr Halves kSnowGlobeHalves{{0x493570, 0x493680, 0, 0x493730}, {0x493610, 0x4936f0, 0, 0x4937a0}, 0x49332c};
 constexpr Halves kHalves[6] = {
     {{0x488560, 0x488670, 0x488720}, {0x488600, 0x4886e0, 0x488790}, 0x4883c4},
     {},
@@ -299,7 +402,7 @@ constexpr Halves kHalves[6] = {
 
 }  // namespace
 
-LanguageStrings exeTexts(const ExeImage& exe, const std::array<uint64_t, 3>& addresses) {
+LanguageStrings exeTexts(const ExeImage& exe, const std::array<uint64_t, kMostLanguages>& addresses) {
     LanguageStrings out;
     for (size_t i = 0; i < out.size(); ++i)
         if (addresses[i] != 0) out[i] = utf8ToUtf16(exe.string(addresses[i]));
@@ -313,22 +416,26 @@ LanguageStrings fixedText(const ExeImage& exe, FixedText which) {
             if (pair.which == which) return exeTexts(exe, {pair.japanese, pair.english, 0});
         fail("Luca System: this exe hasn't got the text " + std::to_string(static_cast<int>(which)));
     }
-    const int column = columnOf(known.game);
+    const bool snowGlobe = known.game == LucaGame::SnowGlobe;
+    const int column = snowGlobe ? 0 : columnOf(known.game);
     if (!known.knownBuild || column < 0) fail("Luca System: the exe's own texts can't be read from this build");
     const auto read = [&](const Strings& strings) {
-        std::array<uint64_t, 3> at{};
-        for (size_t i = 0; i < at.size(); ++i) at[i] = strings[i] != 0 ? kBase + strings[i] : 0;
+        std::array<uint64_t, kMostLanguages> at{};
+        for (size_t i = 0; i < at.size(); ++i) at[i] = strings[i] != 0 ? (snowGlobe ? ExeImage::kHere : 0) | (kBase + strings[i]) : 0;
         return exeTexts(exe, at);
     };
     if (which >= FixedText::Count) fail("Luca System: there is no such text");
-    const Strings& whole = kPlaces[static_cast<size_t>(which)].of[column];
+    const Strings& whole = snowGlobe ? kSnowGlobe[static_cast<size_t>(which)] : kPlaces[static_cast<size_t>(which)].of[column];
+    if (known.game == LucaGame::Harmonia && which == FixedText::AskToPage)
+        return exeTexts(exe, {ExeImage::kHere | kHarmoniaToPage, kBase + whole[1], kBase + whole[2]});
     if (whole[0] != 0) return read(whole);
     if (which == FixedText::SystemDataOverwrite) {
-        const Halves& halves = kHalves[column];
+        const Halves& halves = snowGlobe ? kSnowGlobeHalves : kHalves[column];
         LanguageStrings out = read(halves.first);
         const LanguageStrings second = read(halves.second);
-        const std::u16string mark = utf8ToUtf16(exe.string(kBase + halves.mark));
-        for (size_t i = 0; i < out.size(); ++i) out[i] += mark + second[i];
+        const std::u16string mark = utf8ToUtf16(exe.string((snowGlobe ? ExeImage::kHere : 0) | (kBase + halves.mark)));
+        for (size_t i = 0; i < out.size(); ++i)
+            if (!out[i].empty()) out[i] += mark + second[i];
         return out;
     }
     fail("Luca System: this exe hasn't got the text " + std::to_string(static_cast<int>(which)));

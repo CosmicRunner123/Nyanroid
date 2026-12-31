@@ -52,7 +52,7 @@ struct Colours {
 };
 
 // The three languages' texts in the exe.
-using Addresses = std::array<uint64_t, 3>;
+using Addresses = std::array<uint64_t, kMostLanguages>;
 
 bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
@@ -114,7 +114,7 @@ struct SaveLoad::Look {
     uint32_t foot = 0;
     uint32_t emptyAlpha = 0;                       // 0 = as it is
     bool hintWidths = false;
-    std::array<std::array<int, 3>, 3> widths{};    // of the hints 0, 1 and 2
+    std::array<std::array<int, kMostLanguages>, 3> widths{};    // of the hints 0, 1 and 2
     Picture quickBackground, underFrame, savedFrame, pen;
     Addresses memoHint{};                          // what stands where a comment is missing
 
@@ -410,7 +410,7 @@ void SaveLoad::placeMemo() {
     memoOf_ = -1;
     if (mode() == kQuickLoad) return;
     const auto language = static_cast<size_t>(engine_.language);
-    const size_t own = language < 3 ? language : 0;
+    const size_t own = language < int(kMostLanguages) ? language : 0;
     const int x = 4 * width / 0x500, y = 7 * width / 0x500 + (textSize_[own] + lineSpacing_[own] + 9) * 3;
     memo_->place = {x + 0x1d0, y, kMemoWidth, kMemoHeight};
     memo_->touchArea = {x + 0x1a2, y, kMemoWidth, kMemoHeight};
@@ -456,7 +456,7 @@ void SaveLoad::drawMemo() {
     if (text.empty()) {
         if (!can || !engine_.exe || !identifyExe(*engine_.exe).knownBuild) return;
         const auto language = static_cast<size_t>(engine_.language);
-        text = exeTexts(*engine_.exe, look().memoHint)[language < 3 ? language : 0];
+        text = exeTexts(*engine_.exe, look().memoHint)[language < int(kMostLanguages) ? language : 0];
         size = kMemoHintSize;
     }
     const TextFont* const font = engine_.fonts->find(size);
@@ -623,7 +623,7 @@ void SaveLoad::drawInfo(int number, bool known) {
     const Colours& colours = mode() == kSave ? look.save : look.load;
     FontStore& fonts = *engine_.fonts;
     const int language = static_cast<int>(engine_.language);
-    const auto own = static_cast<size_t>(language < 3 ? language : 0);
+    const auto own = static_cast<size_t>(language < int(kMostLanguages) ? language : 0);
     const bool english = engine_.language == Language::English;
     const auto real = [](int value) { return static_cast<float>(value); };
     // CARTAGRA.exe and LUNARiA.exe leave the head at the top of the page.
@@ -677,7 +677,7 @@ void SaveLoad::drawInfo(int number, bool known) {
         drawOutlined(real(look.left), real(8 * width / 0x500 + look.down + top), 32 * width / 0x500,
                      utf8ToUtf16(formatted(exeText(look.numberFormat), {number})));
     } else {
-        std::array<std::u16string, 3> names;
+        std::array<std::u16string, kMostLanguages> names;
         for (size_t i = 0; i < 3; ++i) names[i] = utf8ToUtf16(exeText(look.quickNames[i]));
         const int which = languageWithText(names, language);
         if (which >= 0) drawOutlined(real(look.left), real(top + look.quickDown), width == 0x500 ? 0x1b : 0x28, names[static_cast<size_t>(which)]);

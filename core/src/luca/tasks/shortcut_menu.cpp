@@ -167,7 +167,7 @@ void ShortcutMenuMinimum::openParts() {
 
     tick_.open(kTickPicture);
 
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         Text& text = title_[language];
         text.create(width, 2, engine_.style->keptLines);
         text.baseColour = kTitleColour;

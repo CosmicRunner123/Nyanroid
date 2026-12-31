@@ -660,7 +660,7 @@ const TextFont* ItemSelect::ownFont(const Caption& caption, int language) const 
     if (!caption.drawFont) return nullptr;
     if (!rules_.drawFontByLanguage) return static_cast<const TextFont*>(caption.drawFont);
     const auto* const all = static_cast<const TextFont* const*>(caption.drawFont);
-    return language >= 0 && language < 3 && all[language] ? all[language] : all[0];
+    return language >= 0 && language < int(kMostLanguages) && all[language] ? all[language] : all[0];
 }
 
 ItemSelect::PlacedCaption ItemSelect::placeCaption(Item& item, const Caption& caption, Text& box) const {
@@ -1230,7 +1230,7 @@ bool ItemSelect::restoreWhere(std::vector<Where>& places) {
 // ---- The rest -------------------------------------------------------------------------------------------------------
 
 // Kanon.exe 0x14023ea50, CARTAGRA.exe 0x1402a5b40, LUNARiA.exe 0x14023a0f0, AIR.exe 0x1402426f0.
-OptionsPage& ItemSelect::addOptionsPage(const std::array<std::u16string, 3>& names) {
+OptionsPage& ItemSelect::addOptionsPage(const std::array<std::u16string, kMostLanguages>& names) {
     if (!makeOptionsPage) fail("a list has no way to make a page of options");
     Page& one = addPage();
     OptionsPage& options = *optionsPages.emplace_back(makeOptionsPage());

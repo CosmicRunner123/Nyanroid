@@ -26,8 +26,18 @@ TextureRules textureRulesFor(LucaGame game) {
     switch (game) {
     case LucaGame::Unknown: break;
     case LucaGame::LittleBusters: r.toneTableName = 0x76885c, r.toneFormula = false, r.threeSolids = true; break;
+    case LucaGame::Harmonia:
+        r.toneTableName = ExeImage::kHere | 0x140473750, r.toneSource = ExeImage::kHere | 0x14047ebb8, r.toneFormula = false;
+        break;
     case LucaGame::Kanon: r.toneTableName = 0x14048a1c0, r.toneFileNames = 0x140497e10; break;
+    case LucaGame::KousaiToshi:
+        r.toneTableName = ExeImage::kHere | 0x140503b40, r.toneTableFrom = 1, r.toneFormula = false;
+        r.solidRed = 0xff0000aa;  // UNREAD
+        break;
     case LucaGame::Cartagra: r.solidRed = 0xff0000aa, r.toneFileNames = 0x140507f30; break;
+    case LucaGame::SnowGlobe:
+        r.toneTableName = ExeImage::kHere | 0x1404963d8, r.toneFileNames = ExeImage::kHere | 0x1404a4890;
+        break;
     case LucaGame::Air: r.toneTableName = 0x140482360, r.toneFileNames = 0x140490220; break;
     case LucaGame::Lunaria: r.toneTableName = 0x1404871f0, r.toneFileNames = 0x140493720; break;
     // The strings are in the plain sections of both; the rest as LUNARiA.exe and Kanon.exe have it.
@@ -841,13 +851,32 @@ void TextureStore::loadToneCurves() {
         for (size_t i = 0; i < 256 && 8 + 4 * i + 4 <= data.size(); ++i) {
             const uint32_t at = readLE32(data.data() + 8 + 4 * i);
             if (at == 0 || at > data.size() || data.size() - at < 0x40 + kCurves) continue;
-            setTone(static_cast<int>(i), Bytes(data.begin() + at + 0x40, data.begin() + at + 0x40 + kCurves));
+            const int number = static_cast<int>(i) + rules_.toneTableFrom;
+            if (number < 256) setTone(number, Bytes(data.begin() + at + 0x40, data.begin() + at + 0x40 + kCurves));
         }
     }
     if (known && rules_.toneFileNames) {
         for (int i = 0; i < 2; ++i) {
             const Bytes data = file(services_.exe->pointer(rules_.toneFileNames + static_cast<uint64_t>(i) * services_.exe->pointerSize()));
             if (data.size() >= kCurves) setTone(1 + i, Bytes(data.begin(), data.begin() + kCurves));
+        }
+    }
+    if (known && rules_.toneSource) {
+        const Bytes data = file(rules_.toneSource);
+        constexpr struct {
+            int number;
+            double exponent, most;
+        } kMade[] = {{1, 0.9, 255.0}, {10, 10.0, 28.0}, {11, 1.5, 64.0}, {12, 1.0, 96.0}, {13, 1.0, 108.0}, {14, 1.0, 108.0}, {15, 0.9, 200.0}};
+        for (const auto& made : kMade) {
+            if (data.size() < kSize) break;
+            Bytes curves(kCurves);
+            for (int i = 0; i < kSize; ++i) {
+                const double v = std::pow(static_cast<double>(data[static_cast<size_t>(i)]), made.exponent);
+                const auto level = static_cast<uint8_t>(static_cast<int>(v * made.most / std::pow(255.0, made.exponent)));
+                for (int c = 0; c < 3; ++c) curves[static_cast<size_t>(c * kSize + i)] = level;
+                if (made.number == 10) curves[static_cast<size_t>(i)] = level >> 1;  // the red
+            }
+            setTone(made.number, curves);
         }
     }
     if (!rules_.toneFormula || (rules_.toneTableFirst && tones_[3])) return;

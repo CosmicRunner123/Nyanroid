@@ -12,6 +12,7 @@
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -48,7 +49,7 @@ struct LanguageListRules {
     bool currentStays = false;
     uint32_t tickOfCurrent = 0xff808080;
     // The question above them.
-    std::array<int, 3> titleSize{32, 30, 32};
+    std::array<int, kMostLanguages> titleSize{32, 30, 32};
     int titleLineSpacing = 12;
     uint32_t titleColour = 0xffffffff;
     uint32_t titleEdge = 0xff782800;  // Kanon.exe 0x140172270, LUNARiA.exe 0x14016e1a0, AIR.exe 0x1401730e0
@@ -95,7 +96,7 @@ private:
     Engine& engine_;
     LanguageListRules rules_;
     std::vector<int> languages_;  // 0x140514d6c: the ones the game offers
-    std::array<std::u16string, 3> names_;
+    std::array<std::u16string, kMostLanguages> names_;
     SlideScreen slide_;        // +0xdf8
     ItemSelect list_;          // +0xe68
     GuideButtons hint_;        // +0x3208

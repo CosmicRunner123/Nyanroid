@@ -52,6 +52,7 @@ bool onShow(const Image& image) {
 MessageWinRules messageWinRulesFor(LucaGame game) {
     MessageWinRules rules;
     switch (game) {
+    case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon:
         rules.backKeyEndsRunMode = true;
         break;
@@ -76,6 +77,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
             rules.nameGap = -14, rules.nameGapEnglish = -17;  // fitted: the English one from the game's own manual, the name in the small box
         }
         break;
+    case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air:
         rules.backToChapterByVariable = true;
         rules.fastKeysStopJumps = true;
@@ -86,6 +88,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.blockEndLooksAhead = true;
         rules.endNeedsWait = true;
         break;
+    case LucaGame::KousaiToshi:  // UNREAD
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:  // not checked in SummerPocketsRB.exe: CARTAGRA.exe's, as everywhere in the script's part
         rules.fastKeysStopJumps = true;

@@ -1447,7 +1447,7 @@ void ScriptCommands::sound(Context& c) {
                 se.frames = in.i16();
                 se.forGood = in.s8() != 0;
                 se.hard = in.s8() != 0;
-                if (one || c.machine().dialect().stopAllDelay) se.delay = in.i16();
+                if (one ? c.machine().dialect().stopOneDelay : c.machine().dialect().stopAllDelay) se.delay = in.i16();
             } else if (one || (se.channel < 0 && se.id > 0)) {
                 // B mode, H volume = -1, B pan, I fade in, H gain, I start, I delay, I end
                 se.mode = in.s8();

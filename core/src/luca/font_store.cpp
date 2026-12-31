@@ -40,7 +40,11 @@ StringLook inOneColour(StringLook look, uint32_t color) {
 }
 
 TextFonts::List mainList(bool chinese) { return chinese ? TextFonts::kChinese : TextFonts::kMain; }
-TextFonts::List patchList(bool chinese) { return chinese ? TextFonts::kChinesePatch : TextFonts::kPatch; }
+// The lists that change their typeface together. (planetarian_SnowGlobe.exe 0x1400414b0: the Chinese ones have one setting.)
+std::vector<TextFonts::List> listsOf(bool chinese) {
+    if (chinese) return {TextFonts::kChinese, TextFonts::kChinesePatch, TextFonts::kTraditional, TextFonts::kTraditionalPatch};
+    return {TextFonts::kMain, TextFonts::kPatch};
+}
 
 }  // namespace
 
@@ -49,11 +53,13 @@ TextFonts::List patchList(bool chinese) { return chinese ? TextFonts::kChinesePa
 TextDrawRules textDrawRulesFor(LucaGame game) {
     TextDrawRules r;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             r.innerCell = r.fontByCharacter = r.emDashJoins = r.kernsByFont = r.patchInStrings = r.noBreakSpace = true;
             r.vertical = r.systemFonts = r.barBehindText = r.emptyLineHasNoWidth = true;
             r.iconsBelowSpace = false;
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: r.innerCell = r.noBreakSpace = r.barBehindText = true; break;
         case LucaGame::Lunaria: r.noBreakSpace = r.barBehindText = true; break;
         // Not checked in SummerPocketsRB.exe: it has neither vertical nor system fonts (files.md) and Kanon's character
@@ -66,6 +72,7 @@ TextDrawRules textDrawRulesFor(LucaGame game) {
         case LucaGame::Loopers: r.noBreakSpace = r.barBehindText = r.facesInArchive = true; break;
         // LITBUS_WIN32.exe 0x444da0: 11 tables, 4 times 11 pictures, and one size of the first face once more.
         case LucaGame::LittleBusters: r.facesInArchive = r.early = true; break;
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -78,6 +85,7 @@ TextDefaults textDefaultsFor(LucaGame game) {
     TextDefaults d;
     d.rules = textRulesFor(game);
     switch (game) {
+        case LucaGame::KousaiToshi:
         case LucaGame::Cartagra:
             d.commaKeep = 50;
             [[fallthrough]];
@@ -90,6 +98,15 @@ TextDefaults textDefaultsFor(LucaGame game) {
             break;
         case LucaGame::LittleBusters:  // fixed numbers in 0x475630 and 0x484160
             d.rubySize = d.rubyPitch = d.rubyHeight = 14;
+            break;
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x1402d4380
+            d.rubySize = d.rubyHeight = 20;
+            d.rubyPitch = 21;
+            d.closeKeep = d.commaKeep = 66;
+            break;
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x1402faa00
+            d.rubySize = d.rubyHeight = 15;
+            d.rubyPitch = 17;
             break;
         case LucaGame::Kanon:
         case LucaGame::Air:
@@ -149,6 +166,8 @@ void FontStore::load() {
     read(TextFonts::kVertical, files.vertical);
     read(TextFonts::kChinese, files.chinese);
     read(TextFonts::kChinesePatch, files.chinesePatch);
+    read(TextFonts::kTraditional, files.traditional);
+    read(TextFonts::kTraditionalPatch, files.traditionalPatch);
     if (fonts_.list(TextFonts::kMain).empty()) fail("The game has no fonts");
 
     const int face = services_.options != nullptr ? services_.options->font : 0;
@@ -161,7 +180,7 @@ void FontStore::load() {
 void FontStore::requestFace(int face, bool chinese) {
     letGo();
     face = GameFiles::usedFace(face, fonts_.list(mainList(chinese)).size());
-    for (TextFonts::List list : {mainList(chinese), patchList(chinese)})
+    for (TextFonts::List list : listsOf(chinese))
         for (const TextFont& f : fonts_.list(list))
             if (!services_.host || !services_.host->preparesPictures() || f.wanted) wanted_.push_back({pictureOf(list, f, face)});
     for (const Wanted& w : wanted_) services_.loader->request(FileKind::Fonts, w.id);
@@ -199,7 +218,7 @@ void FontStore::setFace(int face, bool chinese) {
     face = GameFiles::usedFace(face, fonts_.list(mainList(chinese)).size());
     int& now = faces_[chinese ? 1 : 0];
     if (now == face) return letGo();
-    std::vector<TextFonts::List> lists = {mainList(chinese), patchList(chinese)};
+    std::vector<TextFonts::List> lists = listsOf(chinese);
     if (!chinese) lists.push_back(TextFonts::kVertical);  // CARTAGRA.exe 0x140148870
     for (TextFonts::List list : lists) {
         for (TextFont& f : fonts_.list(list)) {
@@ -277,7 +296,7 @@ const TextFont* FontStore::find(int size, int language, int ch, int family) cons
 
 int FontStore::advance(const TextFont& font, char32_t ch, int language, int spaceWidth) const {
     if (ch == kNoBreakSpace && rules_.noBreakSpace) ch = kSpace;
-    return font.advanceOf(ch, languageOr(language), spaceWidth);
+    return font.advanceOf(ch, defaults.rules.asOfThree(languageOr(language)), spaceWidth);
 }
 
 float FontStore::character(const TextFont& font, char32_t ch, int language, const StringLook& look, float x, float y, float sourceX,
@@ -311,10 +330,12 @@ float FontStore::character(const TextFont& font, char32_t ch, int language, cons
 
 const TextFont& FontStore::fontWith(const TextFont& font, char32_t ch) const {
     if (!rules_.patchInStrings || ch == kSpace || ch >= 0x10000) return font;
-    for (bool chinese : {false, true}) {
-        const std::vector<TextFont>& main = fonts_.list(mainList(chinese));
+    using Lists = TextFonts;
+    for (const auto& [mainOnes, patches] : {std::pair{Lists::kMain, Lists::kPatch}, {Lists::kChinese, Lists::kChinesePatch},
+                                            {Lists::kTraditional, Lists::kTraditionalPatch}}) {
+        const std::vector<TextFont>& main = fonts_.list(mainOnes);
         if (&font < main.data() || &font >= main.data() + main.size()) continue;
-        for (const TextFont& p : fonts_.list(patchList(chinese)))
+        for (const TextFont& p : fonts_.list(patches))
             if (p.size == font.size && p.glyphs[ch] != 0) {
                 p.wanted = true;
                 return p;

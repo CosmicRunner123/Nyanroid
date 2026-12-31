@@ -82,7 +82,7 @@ void testListRules() {
     }
     // The music chooser has its numbers in every language.
     for (const LucaGame game : {LucaGame::Kanon, LucaGame::Cartagra, LucaGame::Lunaria, LucaGame::Air})
-        for (const int size : bgmSelectRulesFor(game).numberSize) CHECK(size > 0);
+        for (int i = 0; i < languageCount(game); ++i) CHECK(bgmSelectRulesFor(game).numberSize[static_cast<size_t>(i)] > 0);
     CHECK_EQ(bgmSelectRulesFor(LucaGame::Kanon).numberDown[2], -2);
     // Only AIR.exe asks for a wait before both jumps.
     CHECK(messageWinRulesFor(LucaGame::Air).backNeedsWait && !messageWinRulesFor(LucaGame::Kanon).backNeedsWait);

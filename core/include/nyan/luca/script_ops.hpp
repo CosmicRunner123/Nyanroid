@@ -41,6 +41,7 @@ enum class Op : int {
     // Only in LOOPERS.exe, with numbers of our own: the first is in its table, the others are commands of its game.
     // Its COUNTER_WAIT is another command than the common one, with other operands.
     LOG_PAUSE = 256, SCRIPTLINE = 257, COUNTER_SET = 258, OWN_COUNTER_WAIT = 259,
+    AUTOMODE_WAIT = 277,   // Only in KOUSAI_TOSHI.exe, number 137: goes on once the automatic mode lets it
     HAIKEI_SET = 260,  // AIR.exe's own, 0x1402f7520: takes the picture on show as the background
     // Only in LITBUS_WIN32.exe, with numbers of our own.
     TALKNAME_SET = 261, BTFUNC = 262, BATTLE = 263, KOEP = 264, BT_ACCESSORY_SELECT = 265, UNDO_CLEAR = 266, PTFUNC = 267,
@@ -94,8 +95,11 @@ struct ScriptDialect {
     bool moveSkipRunsOn = true;       // MOVE_SKIP goes on into ARC's code (a missing break in Kanon.exe)
     bool wipeEdge = false;            // WIPE has a fifth operand, how wide the mask's edge is
     bool uvFloats = false;            // UVWH's operands are floats instead of 16-bit numbers
-    bool wideCustomMove = false;      // CUSTOMMOVE's data has 8 bytes instead of 4 (LUNARiA.exe 0x1401aa930)
+    int customMoveBytes = 4;          // CUSTOMMOVE's data: 8 in LUNARiA.exe (0x1401aa930), 16 in KOUSAI_TOSHI.exe (0x1401f15e0)
+    bool moveMark = false;            // MOVE has one more operand (KOUSAI_TOSHI.exe, its case 58)
+    bool stopOneDelay = true;         // SE has a delay when it stops a single channel; not in HarmoniaFHD.exe, its case 113
     bool stopAllDelay = false;        // SE has a delay when it stops all channels, not only for a single one
+    bool stopNamesSound = false;      // SE_STOP has SE's operands of a stop, with the sound's number (KOUSAI_TOSHI.exe, its case 114)
     bool vibrationMore = false;       // VIB_PLAY has one more operand (nothing uses it)
     bool replayEndGroups = false;     // SCENE_REPLAY_END lists sets of read flags
     bool dialogInMainOnly = false;    // DIALOG does nothing in other contexts
@@ -151,6 +155,9 @@ struct ScriptDialect {
 
     static ScriptDialect kanon();
     static ScriptDialect cartagra();
+    static ScriptDialect harmonia();
+    static ScriptDialect snowGlobe();
+    static ScriptDialect kousaiToshi();
     static ScriptDialect older() { return kanon(); }     // the two under their first names
     static ScriptDialect newer() { return cartagra(); }
     static ScriptDialect summerPockets();

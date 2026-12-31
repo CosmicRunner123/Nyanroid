@@ -330,12 +330,15 @@ RecordForm RecordForm::littleBusters() {
 
 RecordForm recordFormFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return RecordForm::cartagra();
         case LucaGame::Lunaria: return RecordForm::lunaria();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return RecordForm::air();
         case LucaGame::SummerPocketsRB: return RecordForm::summerPockets();
         case LucaGame::Loopers: return RecordForm::loopers();
         case LucaGame::LittleBusters: return RecordForm::littleBusters();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

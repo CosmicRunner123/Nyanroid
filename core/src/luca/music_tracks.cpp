@@ -19,7 +19,7 @@ namespace {
 struct Record {
     int number;
     float volume;
-    uint32_t titles[3];
+    uint32_t titles[kMostLanguages];
 };
 
 constexpr Record kKanon[] = {
@@ -96,7 +96,7 @@ constexpr Record kAir[] = {
 };
 
 // LUNARiA.exe 0x14001d3e0: the two lines of credits of each record above, in the same order.
-constexpr uint32_t kLunariaCredits[][2][3] = {
+constexpr uint32_t kLunariaCredits[][2][kMostLanguages] = {
     {{0x0, 0x0, 0x0}, {0x0, 0x0, 0x0}}, {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}},
     {{0x496a38, 0x496a08, 0x496a70}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
     {{0x496b08, 0x496ae0, 0x496b48}, {0x0, 0x0, 0x0}}, {{0x496a50, 0x496ab0, 0x496a90}, {0x0, 0x0, 0x0}},
@@ -174,9 +174,12 @@ constexpr Record kLoopers[] = {
 
 std::span<const Record> recordsOf(LucaGame game) {
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: return kKanon;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return kCartagra;
         case LucaGame::Lunaria: return kLunaria;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return kAir;
         case LucaGame::Loopers: return kLoopers;
         case LucaGame::SummerPocketsRB: return kSummerPockets;
@@ -238,8 +241,8 @@ std::vector<MusicTrack> listedMusicTracks(const Services& services) {
     return tracks;
 }
 
-std::array<std::u16string, 3> shownTitles(const MusicTrack& track, int use) {
-    std::array<std::u16string, 3> titles;
+std::array<std::u16string, kMostLanguages> shownTitles(const MusicTrack& track, int use) {
+    std::array<std::u16string, kMostLanguages> titles;
     // (The exe takes the text of each language from 0x14017d190: where one is missing, the one that stands for it.)
     for (size_t i = 0; i < titles.size(); ++i) {
         titles[i] = shownTitle(track.title[static_cast<size_t>(languageWithText(track.title, static_cast<int>(i)))], use);

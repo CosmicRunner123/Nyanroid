@@ -8,6 +8,7 @@
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/luca/engine_var.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/script_ops.hpp"
 
 namespace nyan::luca {
@@ -158,7 +159,7 @@ public:
 
     // String variables 2 and 3 are the two names the player can give, per language: they belong to the system data
     // (Kanon.exe 0x141079b48, CARTAGRA.exe 0x14117e8e8), so commands that choose a string for these two have no effect.
-    std::array<std::array<std::u16string, 3>, 2> names;
+    std::array<std::array<std::u16string, kMostLanguages>, 2> names;
 
 private:
     VariableCounts counts_;
@@ -187,7 +188,7 @@ public:
     // number (CARTAGRA.exe: only [0] of the numbers is used).
     struct Choice {
         int32_t script = 0;
-        std::array<int32_t, 3> numbers{};
+        std::array<int32_t, kMostLanguages> numbers{};
     };
     static constexpr int kChoices = 100;
     Choice& choice(int32_t variable) { return choices_.at(static_cast<size_t>(variable)); }

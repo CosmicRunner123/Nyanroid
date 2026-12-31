@@ -11,9 +11,12 @@ namespace nyan::luca {
 
 TrophyRules trophyRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: return {14};
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return {21};
         case LucaGame::Lunaria: return {14};
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return {15};
         case LucaGame::LittleBusters: return {28, false};
         default: return {};  // LOOPERS.exe, SummerPocketsRB.exe: the number stands in code that can't be read

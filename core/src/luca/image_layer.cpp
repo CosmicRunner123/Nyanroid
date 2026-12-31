@@ -80,8 +80,11 @@ ImageRules ImageRules::lunaria() {
 
 ImageRules imageRulesFor(LucaGame game) {
     switch (game) {
+    case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon: return ImageRules::kanon();
+    case LucaGame::KousaiToshi:  // UNREAD
     case LucaGame::Cartagra: return ImageRules::cartagra();
+    case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air: return ImageRules::air();
     case LucaGame::Lunaria: return ImageRules::lunaria();
     // Its layer is of CARTAGRA.exe's making: in the table of functions the ones from 0x14017f280 on have the same order and,

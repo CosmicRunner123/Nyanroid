@@ -124,8 +124,10 @@ uint32_t ScriptRules::levelColour(int amount, int r, int g, int b) const {
 
 ScriptRules scriptRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return airScript();
         case LucaGame::Lunaria: return lunariaScript();
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return cartagraScript();
         case LucaGame::SummerPocketsRB: {  // guess: not checked in SummerPocketsRB.exe
             ScriptRules rules = cartagraScript();
@@ -141,6 +143,7 @@ ScriptRules scriptRulesFor(LucaGame game) {
             return r;
         }
         case LucaGame::LittleBusters: return littleBustersScript();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

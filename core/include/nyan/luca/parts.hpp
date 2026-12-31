@@ -17,6 +17,7 @@
 
 #include "nyan/luca/draw.hpp"
 #include "nyan/luca/exe_image.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/texture_store.hpp"
 
@@ -271,7 +272,7 @@ private:
     std::array<TextureRef, 4> windows_;
     std::array<TextureRef, 2> buttons_;
     std::array<TextureRef, 5> earlyFrames_;
-    std::array<std::array<Indicator, kIndicators>, 3> indicators_;
+    std::array<std::array<Indicator, kIndicators>, kMostLanguages> indicators_;
     PadKind pad_ = PadKind::None;
     mutable std::unordered_map<int, int> padIds_;  // picture ids by Steam's number
     std::unordered_map<int, TextureRef> padPictures_;

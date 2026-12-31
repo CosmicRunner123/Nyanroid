@@ -11,6 +11,7 @@
 
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
@@ -28,7 +29,7 @@ public:
     };
     struct Rules {
         int question = 0;
-        std::array<std::vector<Answer>, 3> answers;  // by language; an empty one is the first
+        std::array<std::vector<Answer>, kMostLanguages> answers;  // by language; an empty one is the first
         int variable = 0;
         int unasked = 0;  // what somebody who reads ahead goes on with
     };

@@ -6,6 +6,7 @@
 // down while it ran in an interpreter. What a page has beyond rows - notes below them, hints, what a tap does - is the
 // options screen's own (tasks/options_menu.hpp).
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -25,8 +26,8 @@ constexpr int kOptionsTabs = 9;
 // A text in Japanese, English and Chinese: where the exe has its UTF-8 strings, less 0x140000000; 0 = there is none (the
 // drawing takes another language's then).
 struct OptionWords {
-    std::array<uint32_t, 3> at{};
-    bool empty() const { return at[0] == 0 && at[1] == 0 && at[2] == 0; }
+    std::array<uint32_t, kMostLanguages> at{};
+    bool empty() const { return std::all_of(at.begin(), at.end(), [](uint32_t a) { return a == 0; }); }
 };
 
 struct OptionRow {

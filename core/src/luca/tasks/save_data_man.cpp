@@ -54,10 +54,18 @@ private:
 }  // namespace
 
 SaveDataManRules saveDataManRulesFor(LucaGame game) {
+    const auto here = [](uint64_t place) { return ExeImage::kHere | place; };
     switch (game) {
+        // The titles of the three games' saves: HarmoniaFHD.exe 0x1402d6660, planetarian_SnowGlobe.exe 0x1402fc970 (one for all
+        // languages), KOUSAI_TOSHI.exe 0x140333710; the names in 0x1401dcdb0, 0x1401f01f0, 0x14021d450.
+        case LucaGame::Harmonia:
+            return {here(0x14047f9c8), here(0x1404784a0), here(0x140478460), here(0x140478450), here(0x140478440)};
+        case LucaGame::SnowGlobe:
+            return {here(0x1404a4c28), here(0x14049b818), here(0x14049b7d8), here(0x14049b7c8), here(0x14049b7b8)};
         case LucaGame::Kanon: return {0x1404981a0, 0x14048f370, 0x14048f330, 0x14048f320, 0x14048f310};
         // The names in CARTAGRA.exe 0x140248200, LUNARiA.exe 0x1401e0900, AIR.exe 0x1401e8d00; the pictures in 0x14024ab90,
         // 0x1401e2870 and 0x1401e2a00, 0x1401eb610 and 0x1401eb7a0.
+        case LucaGame::KousaiToshi: return {here(0x140504900), here(0x1404fb760), 0, here(0x1404fb740), 0};
         case LucaGame::Cartagra: return {0x1405082c8, 0x1404ff2f0, 0, 0x1404ff308, 0, true};
         case LucaGame::Lunaria: return {0x140493ae8, 0x14048c3d0, 0x14048c390, 0x14048c380, 0x14048c370};
         case LucaGame::Air: return {0x1404905b0, 0x1404876f0, 0x1404876b0, 0x1404876a0, 0x140487690};
@@ -494,6 +502,7 @@ void SaveDataMan::main() {
         holdJobs();
         engine_.app().menuShade().put(kShade);
         Dialog& dialog = engine_.dialog();
+        dialog.alwaysCool = true;  // KOUSAI_TOSHI.exe 0x14021cb00; no other game has a second look
         dialog.ask(Dialog::kNoticeDark, dialog.fixedText(FixedText::QuickSaving), -1, 0);
         quickSaveBegan_ = engine_.clock->time().milliseconds();
         // (The exe goes on yielding while the notice is in its first state, 0x1410bad10 == 1: it has no fade, that is a frame.)

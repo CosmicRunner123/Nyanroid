@@ -15,6 +15,7 @@
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/common/file_source.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/pak_archive.hpp"
 
@@ -56,8 +57,6 @@ inline constexpr int kExtraWait = 6;   // voices: how many ms auto mode waits lo
 inline constexpr int kChannel = 7;     // system sounds: 1 = the second channel (CARTAGRA.exe; nothing sets it)
 }  // namespace sound_value
 
-enum class Language { Japanese = 0, English = 1, Chinese = 2 };
-
 // A picture that is a row of files with ids one after another, shown in turns.
 struct PictureRow {
     int count = 0;           // 0: an ordinary picture
@@ -91,9 +90,17 @@ struct FileRules {
     // CARTAGRA.exe: a second folder of fonts for vertical text, and the archives SYSFONT.PAK and SYSFONT_ZC.PAK (0x1403388b0).
     bool verticalFonts = false;
     bool systemFonts = false;
+    // planetarian_SnowGlobe.exe 0x1400efd10: a folder of fonts for Traditional Chinese.
+    bool traditionalFonts = false;
     // CARTAGRA.exe: the English movie also plays where there is no plain one, and the movies are numbered with it
     // (0x14030ce60; Kanon.exe 0x1402a8400).
     bool englishMovieFallback = false;
+    // planetarian_SnowGlobe.exe 0x1402b1670: every language but Japanese has the English movie. A movie has a second form,
+    // "_bn", for the second form of the music.
+    bool englishMovieForOthers = false;
+    bool secondFilms = false;
+    // KOUSAI_TOSHI.exe 0x1402e4e60: in Chinese, too, the movie is the English one; a small one is still the Chinese one.
+    bool chineseMovieIsEnglish = false;
     // Kanon.exe, AIR.exe, CARTAGRA.exe: a movie may have a Chinese version ("_zc"). LUNARiA.exe 0x140297670 never asks
     // for one, and its text and LOOPERS.exe's have no name for it; the list leaves such files out in every exe.
     bool chineseMovies = true;
@@ -106,6 +113,8 @@ struct FileRules {
     // CARTAGRA.exe: the system sounds have the table sound_value::kChannel, a byte each (private notes, files.md 5 and 8;
     // read by 0x1401284f0 with 7). No archive of the game brings it, so every value is 0.
     bool systemSoundChannels = false;
+    // KOUSAI_TOSHI.exe 0x140310190 sets it: id, channel.
+    std::vector<std::pair<int, int>> systemSoundOnChannel;
     // LOOPERS: all fonts are in files/FONT.PAK and files/FONT_ZC.PAK (Data); the others have folders for them.
     bool fontsInOneArchive = false;
     // How many save slots have a picture, from GameFiles::kFirstSavePicture on. CARTAGRA.exe (0x140141650) has one
@@ -124,7 +133,7 @@ struct FileRules {
     // Empty: the folders.
     std::span<const FixedArchive> fixedArchives;
     // How many ids the kinds have whose number differs.
-    int effectIds = 10000, systemSoundIds = 100, fontIds = 4096;
+    int scriptIds = 1000, musicIds = 1000, effectIds = 10000, systemSoundIds = 100, fontIds = 4096;
     // LITBUS_WIN32.exe 0x506de0 has fewer values per file: a picture's words of PakPictureInfo and a voice's length are not
     // kept, only voices have quarters of a decibel, and those are 0 to 255.
     bool pictureInfoValues = true;
@@ -267,7 +276,7 @@ public:
     int movieNumber(std::string_view name);
     // The file to play, in the game's folder (Kanon.exe 0x1402a8400, CARTAGRA.exe 0x14030ce60). `small` asks for the
     // versions in files/movie/low, if there are any. The plain file is given even if it doesn't exist.
-    std::string moviePath(std::string_view name, Language language, bool small) const;
+    std::string moviePath(std::string_view name, Language language, bool small, bool second = false) const;
 
     // ---- Fonts ----
 
@@ -280,6 +289,7 @@ public:
         std::vector<FontFile> japanese, japanesePatch;
         std::vector<FontFile> vertical, verticalPatch;  // FileRules::verticalFonts
         std::vector<FontFile> chinese, chinesePatch;
+        std::vector<FontFile> traditional, traditionalPatch;  // FileRules::traditionalFonts
     };
     const FontLists& fonts() const { return fonts_; }
     // The glyph picture that goes with a table: each face's archive starts 100 ids after the one before it. `face`

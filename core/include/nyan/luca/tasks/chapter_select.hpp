@@ -17,6 +17,7 @@
 #include "nyan/luca/guide_buttons.hpp"
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/text_object.hpp"
@@ -74,7 +75,7 @@ private:
     struct Chapter {
         std::string script;      // its first one
         LanguageStrings title;                // over the pictures
-        std::array<std::string, 3> question;  // the title as the question has it
+        std::array<std::string, kMostLanguages> question;  // the title as the question has it
     };
 
     void readChapters();

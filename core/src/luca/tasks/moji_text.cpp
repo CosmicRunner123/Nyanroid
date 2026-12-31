@@ -79,7 +79,7 @@ void MojiText::renderTextures() {
 // whatever lies behind its table if the value holds such a number).
 std::u16string MojiText::stringOf(int number, int language) {
     if (number < 1 || static_cast<size_t>(number) > strings_.size()) return {};
-    std::array<std::u16string, 3> texts;
+    std::array<std::u16string, kMostLanguages> texts;
     for (size_t l = 0; l < texts.size(); ++l) {
         const uint64_t at = strings_[static_cast<size_t>(number) - 1][l];
         if (at != 0) texts[l] = utf8ToUtf16(engine_.exe->string(at));
@@ -91,7 +91,7 @@ void MojiText::show(int wanted) {
     const FontStore& fonts = *engine_.fonts;
     number() = wanted;
     if (!look_.alwaysAgain) shown_ = wanted;
-    for (int l = 0; l < 3; ++l) {
+    for (int l = 0; l < languageCount(engine_.game); ++l) {
         Text& t = text(l);
         const bool english = l == kTextEnglish;
         t.create(width, look_.lines, 200, 0);
@@ -117,7 +117,7 @@ void MojiText::show(int wanted) {
     japanese.rubyPitch = defaults.rubyPitch;
     japanese.rubyOverhang = defaults.rubySize * 70 / 100;
     japanese.rubyHeight = defaults.rubyHeight + 4;
-    for (int l = 0; l < 3; ++l) {
+    for (int l = 0; l < languageCount(engine_.game); ++l) {
         text(l).language = l;
         text(l).setRawText(stringOf(wanted, l), -1);
     }

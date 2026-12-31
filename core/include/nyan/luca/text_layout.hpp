@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/text_tags.hpp"
 
 namespace nyan::luca {
@@ -61,7 +62,7 @@ struct Kerning {
 // The fonts of a game, by the kind of file they came from. Each list holds one entry per size.
 class TextFonts {
 public:
-    enum List { kMain, kPatch, kVertical, kChinese, kChinesePatch, kLists };
+    enum List { kMain, kPatch, kVertical, kChinese, kChinesePatch, kTraditional, kTraditionalPatch, kLists };
 
     // The list for an info file, by its name in a *__INFO.PAK: "info", "patch_info", "zc_info" or "zcpatch_info" and the
     // size. `vertical`: the pack lies in the folder for vertical text, font_*_v, which only CARTAGRA.exe looks for.
@@ -191,7 +192,7 @@ struct TextDefaults {
     int commaKeep = 35;
     bool markSpaces = false;
     int underlineOffset = -2;  // 0x1416404a8: moves the lines of $L up or down, for the drawing
-    std::array<std::u16string, 3> noSpaceBefore;  // by language: characters before which ! and ? get no space
+    std::array<std::u16string, kMostLanguages> noSpaceBefore;  // by language: characters before which ! and ? get no space
 };
 
 // cText's layout. Fill in the options, call create() once and layout() for every string; lines() then holds the lines.

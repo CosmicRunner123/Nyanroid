@@ -100,6 +100,7 @@ MusicRules musicRulesFor(LucaGame game) {
         rules.drawsPageNumber = true;
     };
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // 0x1400d9d40, 0x1400d9c20
             rules.rows = MusicRules::Rows::Frames;
             rules.files = {60029, 60027, 60028, 60030};
@@ -165,6 +166,7 @@ MusicRules musicRulesFor(LucaGame game) {
                 rules.unheardText = 0x1404435d8;
             }
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:  // 0x140082ca0, 0x140082b50
             painted();
             rules.files = {60039, 60040, 60038};
@@ -175,6 +177,7 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.opensWithNone = true;
             rules.languageKey = true;
             break;
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:  // 0x1400822d0, 0x1400821f0
         case LucaGame::SummerPocketsRB:  // guess, as Kanon.exe but for the look: not checked in SummerPocketsRB.exe
         case LucaGame::LittleBusters:  // not used: it has its own page, early_music.hpp
@@ -378,7 +381,7 @@ void Music::openPictures() {
             row_ = cut(pictures_, cells, 770.0f, 884.0f, 72.0f);
             light_ = cut(pictures_, cells, 842.0f, 884.0f, 72.0f);
             sign_ = cut(itemPictures_, cells, 914.0f, 884.0f, 72.0f);
-            for (int language = 0; language < 3; ++language) {
+            for (int language = 0; language < languageCount(engine_.game); ++language) {
                 auto& titles = painted_[static_cast<size_t>(language)];
                 titles = {open(pictures_, 60078 + language), open(pictures_, 60081 + language)};
                 auto& lines = paintedNow_[static_cast<size_t>(language)];
@@ -662,7 +665,7 @@ void Music::drawShown() {
     for (Text& text : credits_) text.clear();
     if (shownPiece_ <= 0 || shownPiece_ > count_) return;
     const MusicTrack& piece = pieces_[static_cast<size_t>(shownPiece_ - 1)];
-    const auto inLanguage = [this](const std::array<std::u16string, 3>& texts) -> const std::u16string& {
+    const auto inLanguage = [this](const std::array<std::u16string, kMostLanguages>& texts) -> const std::u16string& {
         return texts[static_cast<size_t>(languageWithText(texts, static_cast<int>(engine_.language)))];
     };
     const bool sung = !inLanguage(piece.credits[1]).empty();

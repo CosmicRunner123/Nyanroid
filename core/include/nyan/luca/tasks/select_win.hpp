@@ -20,6 +20,7 @@
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
 
@@ -31,7 +32,7 @@ class Context;
 struct SelectWinRules {
     int barPicture = 0;    // the number of the bars' picture
     uint64_t barName = 0;  // or where the exe holds its name; 0 = none
-    std::array<int, 3> textSize{32, 28, 32};  // by language
+    std::array<int, kMostLanguages> textSize{32, 28, 32};  // by language
     // What stands behind an item's text. Each game has its own function for it, bound to the items in setup().
     enum class Look {
         Bars,    // two ends of one picture, as wide as the longest text needs. Kanon.exe 0x1403690d0, AIR.exe 0x140363970
@@ -101,7 +102,7 @@ public:
     // ---- for the script's SELECT (script.md)
     // Makes the items from the command's text, one per piece between "$d", and opens. `number`: the place of the choice's
     // flags, below 0 = none; `firstText`: the text number of the first item. Kanon.exe 0x140215b20, CARTAGRA.exe 0x14027b070.
-    virtual bool setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, 3>& texts);
+    virtual bool setup(int32_t variable, int32_t number, int32_t firstText, const std::array<std::u16string, kMostLanguages>& texts);
     // Puts the cursor on the item that gives this answer, if there is one. Kanon.exe 0x14017e990.
     virtual void select(int32_t answer);
     // The player has so many frames to choose. Only LITBUS_WIN32.exe, see EarlySelectWin.
@@ -131,7 +132,7 @@ public:
     bool holdsJumpEnd = false;
 
     // ---- fields init() and the game's own code fill
-    std::array<int, 3> textSize{}, textSpacing{}, textLineSpacing{}, textSpaceWidth{};  // +0x6d60, 78, 90, a8: by language
+    std::array<int, kMostLanguages> textSize{}, textSpacing{}, textLineSpacing{}, textSpaceWidth{};  // +0x6d60, 78, 90, a8: by language
     Ink ink;           // +0x6dc0
     Ink readInk;       // +0x6dcc: of an item chosen before, see prepareDraw()
     Ink lockedInk;     // +0x6dd8: of an item that can't be chosen
@@ -213,7 +214,7 @@ private:
     int32_t selected_ = -1;      // +0x6dec: the number of the item the cursor is on
     int32_t mode_ = 0;           // +0x6e08: 1 while the player chooses (main() sets it); 2: see prepareDraw()
     bool flag6e0d_ = false;      // +0x6e0d
-    std::array<std::u16string, 3> texts_;  // +0x6e10: the command's
+    std::array<std::u16string, kMostLanguages> texts_;  // +0x6e10: the command's
     ImageList pictures_;         // +0x6f18: nothing found puts a picture in
 };
 

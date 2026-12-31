@@ -23,7 +23,7 @@ constexpr int op(Op o) { return static_cast<int>(o); }
 // The exe reads its tables by language with "below 3, else 0".
 size_t tableLanguage(const Engine& engine) {
     const int language = static_cast<int>(engine.language);
-    return language >= 0 && language < 3 ? static_cast<size_t>(language) : 0;
+    return language >= 0 && language < int(kMostLanguages) ? static_cast<size_t>(language) : 0;
 }
 
 // The ten pictures of the faces' group (0x1413c0710, Screen +0x80f70 + 80 * 0x1de0) are emptied and not asked to begin anew:
@@ -56,7 +56,7 @@ void MessageWin::takeTextsAway() {
         reveal.finish(true);  // 0x14024a7a0
         reveal.forget();
     }
-    for (int language = 0; language < 3; ++language) texts[language].clear();  // 0x140162c90
+    for (int language = 0; language < languageCount(engine_.game); ++language) texts[language].clear();  // 0x140162c90
     if (facesGo && !engine_.style->closeKeepsFaces) emptyFaces(engine_);
     facesGo = false;
     letters = 0;
@@ -77,7 +77,7 @@ void MessageWin::takeTextsAway() {
 // lines with the name are gone; the faces too, unless a state is being put back or they stay by the game's style.
 void MessageWin::textsOff() {
     takeTextsAway();
-    for (size_t l = 0; l < 3; ++l) {
+    for (size_t l = 0; l < static_cast<size_t>(languageCount(engine_.game)); ++l) {
         TextLine& name = names[l];
         TextLayout::resetLine(name);  // 0x140175b10, written out
         // The exe's own gives the line the height of the first language's text while the program runs (0x140572b68 > 0).

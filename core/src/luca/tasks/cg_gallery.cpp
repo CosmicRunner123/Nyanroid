@@ -76,12 +76,14 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
         r.thumbName = thumb, r.thumbOfSetName = ofSet;
     };
     switch (services.game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             names(0x140486728, 0x140486740, 0x140486758, 0x140486780, 0x1404866f0, 0x1404866d0);
             r.specialPictureName = 0x1404867a4;
             r.mainKnown = true;
             r.files = {kTitles, kFrame, kBackground, kCells, kStrip, kNumbers};
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             names(0x14047e880, 0x14047e898, 0x14047e8b0, 0x14047e8d8, 0x14047e848, 0x14047e828);
             r.files = {60001, 60002, 60003, 60004, 60005, 60006, 60007, 60008};  // 0x14006d530
@@ -109,6 +111,7 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             r.hintColour = 0xffd7462d;
             r.films = {{0x1404836a0, 1.059f, kBlack, kBlack, 30}, {0x1404836dc, 1.059f, kBlack, kWhite, 30}};
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             names(0x1404f5668, 0x1404f5680, 0x1404f5698, 0x1404f56c0, 0x1404f5630, 0x1404f5610);
             r.files = {60020};
@@ -573,7 +576,7 @@ void CGGallery::openTab() {
         name->show();
     }
     if (galleryRules_.heading != 0) {
-        for (int language = 0; language < 3; ++language) {
+        for (int language = 0; language < languageCount(engine_.game); ++language) {
             PicturePointer<Image>& one = headings_[static_cast<size_t>(language)];
             one = tracked(tabPictures_, tabPictures_.open(galleryRules_.heading + tab_ * 3 + language));
         }

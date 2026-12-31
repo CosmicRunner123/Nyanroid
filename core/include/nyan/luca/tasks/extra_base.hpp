@@ -11,6 +11,7 @@
 #include <string>
 
 #include "nyan/luca/image_list.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
@@ -123,7 +124,7 @@ protected:
     PicturePointer<Image> captionOfAll_;    // +0x6298
     PicturePointer<Image> captionOfGroup_;  // +0x62d0
     // LUNARiA.exe +0x63e8, CARTAGRA.exe +0x62f8.
-    std::array<PicturePointer<Image>, 3> languageCaptions_;
+    std::array<PicturePointer<Image>, kMostLanguages> languageCaptions_;
     PicturePointer<Image> hundred_;         // CARTAGRA.exe +0x6370: the "1" of 100, narrower than the digits
     PicturePointer<Image> digits_;          // +0x6308: ten of 30 x 32; not there while the system menu is open
     PicturePointer<Image> pageDigits_;      // +0x6260: ten of 32 x 40, the "/" behind them

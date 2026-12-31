@@ -20,6 +20,15 @@ enum class LucaGame;  // exe_image.hpp
 // says what CARTAGRA.exe does and names its place. Which game has which, and those of LUNARiA.exe and AIR.exe, stand in
 // text_tags.cpp; of SummerPocketsRB.exe and LOOPERS.exe only what their data and the sizes of their functions show is known.
 struct TextRules {
+    // planetarian_SnowGlobe.exe has five languages: 2 is French and 3 and 4 are the Chinese ones, which the others number 2 and 3.
+    // Its text code (0x14016ce30, 0x1400fe830, 0x1400ff1b0) treats French as it does English; only in the kerning (0x140107010)
+    // French has no rules of its own.
+    bool fiveLanguages = false;
+    // The language as the other exes number it.
+    int asOfThree(int language) const { return !fiveLanguages || language < 2 ? language : language - 1; }
+    // What $lang(z) means.
+    int chinese() const { return fiveLanguages ? 3 : 2; }
+
     // --- characters ---
     // U+00A0 is a space: class 1, as wide as one, and it may not begin a line (tables 0x140fe38f0 and 0x141182f10).
     bool noBreakSpace = false;

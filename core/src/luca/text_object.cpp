@@ -495,7 +495,7 @@ void Text::drawLineOf(TextLine& l, int alpha, bool lively, bool vertical) {
             if (f == nullptr) f = fontFor(c.style & TextGlyph::kSideways ? 0 : l.family, c, true);
         } else {
             if (c.ruby != 0 && l.rubyFont != nullptr) f = l.rubyFont;
-            if (f == nullptr) f = fontFor(0, c, rules.fontByCharacter || l.language == kTextChinese);
+            if (f == nullptr) f = fontFor(0, c, rules.fontByCharacter || store.defaults.rules.asOfThree(l.language) == kTextChinese);
         }
         if (f == nullptr) continue;
         pen.font = f;
@@ -907,28 +907,28 @@ void Text::underline(TextLine& l, int alpha, int top, bool vertical) {
 
 // ---- Three languages ----
 
-int languageWithText(const std::array<std::u16string, 3>& texts, int language) {
+int languageWithText(const std::array<std::u16string, kMostLanguages>& texts, int language) {
     const auto there = [&](int l) { return !texts[static_cast<size_t>(l)].empty(); };
-    if (language >= 0 && language < 3 && there(language)) return language;
+    if (language >= 0 && language < int(kMostLanguages) && there(language)) return language;
     if (language != kTextJapanese && there(kTextEnglish)) return kTextEnglish;
-    for (int l = 0; l < 3; ++l)
+    for (int l = 0; l < int(kMostLanguages); ++l)
         if (there(l)) return l;
     return kTextJapanese;
 }
 
-void drawTexts(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts) {
+void drawTexts(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, kMostLanguages>& texts) {
     const int language = languageWithText(texts, fonts.fonts().language);
     const TextFont* const font = fonts.find(static_cast<int>(size), language);
     if (font) fonts.draw(*font, x, y, size, color, texts[static_cast<size_t>(language)]);
 }
 
-void drawTextsCentred(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, 3>& texts) {
+void drawTextsCentred(FontStore& fonts, float x, float y, float size, uint32_t color, const std::array<std::u16string, kMostLanguages>& texts) {
     const int language = languageWithText(texts, fonts.fonts().language);
     const TextFont* const font = fonts.find(static_cast<int>(size), language);
     if (font) fonts.drawCentred(*font, x, y, size, color, texts[static_cast<size_t>(language)]);
 }
 
-void drawTexts(FontStore& fonts, float x, float y, const StringLook& look, const std::array<std::u16string, 3>& texts,
+void drawTexts(FontStore& fonts, float x, float y, const StringLook& look, const std::array<std::u16string, kMostLanguages>& texts,
                int fontLanguage) {
     const int current = fonts.fonts().language;
     const TextFont* const font =
@@ -942,8 +942,8 @@ LanguageTexts::LanguageTexts(Services& services) : services_(services) {
 
 Text& LanguageTexts::current() { return *texts_[static_cast<size_t>(services_.language)]; }
 
-void LanguageTexts::setTexts(const std::array<std::u16string, 3>& texts) {
-    for (int l = 0; l < 3; ++l) {
+void LanguageTexts::setTexts(const std::array<std::u16string, kMostLanguages>& texts) {
+    for (int l = 0; l < languageCount(services_.game); ++l) {
         const int from = languageWithText(texts, l);
         (*this)[l].language = from;
         (*this)[l].setRawText(texts[static_cast<size_t>(from)], -1);

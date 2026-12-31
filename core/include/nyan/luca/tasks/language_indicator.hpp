@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "nyan/luca/image_motion.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/task.hpp"
 
 namespace nyan::luca {
@@ -73,7 +74,7 @@ private:
     LanguageIndicatorRules rules_;
     // The numbers of the languages the game offers, in the order of the switch.
     std::vector<int> languages_;
-    std::array<std::u16string, 3> names_;  // every language in its own words; read with the first draw()
+    std::array<std::u16string, kMostLanguages> names_;  // every language in its own words; read with the first draw()
     bool namesRead_ = false;
 
     enum class Phase { New, Shown, Leaving };

@@ -22,6 +22,7 @@
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/task.hpp"
@@ -205,7 +206,7 @@ OptionsPageRules optionsPageRulesFor(LucaGame game);
 
 class OptionsPage : public ObjectLink {
 public:
-    using Texts = std::array<std::u16string, 3>;  // Japanese, English, Chinese
+    using Texts = std::array<std::u16string, kMostLanguages>;  // Japanese, English, Chinese
 
     // What a row holds at the right (row +0x7c). The names of 1, 2, 4, 6 and 8 are ours, after what step() does with them.
     enum class Kind : int {
@@ -240,7 +241,7 @@ public:
         int spacing = 0;                 // +0x14
         int lineSpacing = 0;             // +0x18
     };
-    using TextLooks = std::array<TextLook, 3>;
+    using TextLooks = std::array<TextLook, kMostLanguages>;
     // The start value isn't marked (row +0xd94).
     static constexpr int kNoMark = static_cast<int>(0xcccccccc);
 
@@ -249,13 +250,13 @@ public:
         int index = 0;                   // +0x00
         const TextFont* nameFont = nullptr;    // +0x08
         const TextFont* choiceFont = nullptr;  // +0x10
-        std::array<int, 3> down{};       // +0x1c: of the texts, by language like all of these
-        std::array<int, 3> nameSize{};   // +0x28
-        std::array<float, 3> nameStretch{};  // +0x34
-        std::array<int, 3> spacing{};    // +0x40
-        std::array<int, 3> lineSpacing{};  // +0x4c
-        std::array<int, 3> choiceSize{};  // +0x58
-        std::array<float, 3> choiceStretch{};  // +0x64
+        std::array<int, kMostLanguages> down{};       // +0x1c: of the texts, by language like all of these
+        std::array<int, kMostLanguages> nameSize{};   // +0x28
+        std::array<float, kMostLanguages> nameStretch{};  // +0x34
+        std::array<int, kMostLanguages> spacing{};    // +0x40
+        std::array<int, kMostLanguages> lineSpacing{};  // +0x4c
+        std::array<int, kMostLanguages> choiceSize{};  // +0x58
+        std::array<float, kMostLanguages> choiceStretch{};  // +0x64
         Kind kind = Kind::Choices;       // +0x7c
         Texts name;                      // +0x80
         Texts help;                      // +0xf8
@@ -263,7 +264,7 @@ public:
         float stepWidth = 0.0f;          // +0x174: from one place of a slider or of steps to the next
         int height = 0;                  // +0x178
         int places = 0;                  // +0x17c: how many a value has side by side; 0 = the row has no value
-        std::array<TouchAreas, 3> areas; // +0xdc0: of the choices or of the slider's places, by language
+        std::array<TouchAreas, kMostLanguages> areas; // +0xdc0: of the choices or of the slider's places, by language
 
         int own = 0;                     // for a row that changes no setting
         int* value = &own;               // +0xd88: the setting itself
@@ -273,7 +274,7 @@ public:
         int span = 0;                    // +0xda0: from the lowest to the highest
         bool reversed = false;           // +0xda4: the highest value is at the left
         // How wide the choices are, by language (+0x180).
-        std::array<std::array<int, 256>, 3> widths{};
+        std::array<std::array<int, 256>, kMostLanguages> widths{};
         float shownAs = std::numeric_limits<float>::quiet_NaN();  // +0xd80: what the number beside steps is multiplied with; NaN =
                                                                   // it is shown as it is, with its sign
         int mark = kNoMark;              // +0xd94: the value whose place is marked
@@ -381,7 +382,7 @@ public:
     // A hint of the page's own; its sound, if 0, is that of the last row that has such an action. Kanon.exe 0x140051c00,
     // CARTAGRA.exe 0x14005bf80, LUNARiA.exe 0x140051ce0, AIR.exe 0x140051a80. `widths`: by language, only in AIR.exe and
     // CARTAGRA.exe, whose texts bring them along.
-    void addHint(int hint, uint64_t keys, const Texts& texts, int sound = 0, const std::array<int, 3>& widths = {});
+    void addHint(int hint, uint64_t keys, const Texts& texts, int sound = 0, const std::array<int, kMostLanguages>& widths = {});
 
     // ---- options_page_draw.cpp
     // Draws the page; `left`: how far it stands beside its place while pages slide. False: it isn't on the screen, or hasn't
@@ -445,7 +446,7 @@ public:
     std::function<void()> onDefaults;  // +0x65c0: after everything went back to the start values
     std::function<void(OptionsPage&)> onDraw;  // +0x6600: called last by whoever draws the page (0x140046800)
     std::function<void()> onPrepareDraw;       // +0x6640: called by the list the page is in, after its own (0x1402272d0)
-    std::array<int, 3> helpPage{};     // +0x6d9c: which page of the help belongs here, by language
+    std::array<int, kMostLanguages> helpPage{};     // +0x6d9c: which page of the help belongs here, by language
     // +0x6688: pictures of its own, by language; ItemSelect::draw() draws them over everything. Only pages of CARTAGRA.exe
     // have some (0x14005c1d0, 0x140369030); they belong to whoever puts them in here.
     std::array<ImageList*, 3> pictures{};
@@ -471,7 +472,7 @@ public:
     bool openedSomething = false;
 
     // ---- wanted by others: set by the page Voice (tasks/options_menu_pages.cpp), read by drawName()
-    std::array<int, 3> nameNarrower{};           // only CARTAGRA.exe +0x5eec: the room of the names beside `icons`, by language
+    std::array<int, kMostLanguages> nameNarrower{};           // only CARTAGRA.exe +0x5eec: the room of the names beside `icons`, by language
 
     // Kanon.exe 0x140583aac: a character's voice was tried from its volume row (cOptions' MAIN reads and clears it).
     bool voiceTried = false;

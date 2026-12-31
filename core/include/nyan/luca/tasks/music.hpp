@@ -18,6 +18,7 @@
 
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/item_select.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/music_tracks.hpp"
 #include "nyan/luca/tasks/extra_base.hpp"
 #include "nyan/luca/tasks/extra_look.hpp"
@@ -120,7 +121,7 @@ private:
     Engine& engine_;
     MusicRules musicRules_;
     std::vector<MusicTrack> pieces_;           // 0x1410f1f70
-    std::array<std::u16string, 3> unheardTitle_;
+    std::array<std::u16string, kMostLanguages> unheardTitle_;
     ExtraLook look_;
     ImageList basePictures_;                   // +0x5ba8
     ImageList pictures_;                       // +0x8b38
@@ -131,7 +132,7 @@ private:
     int playing_ = 0;                          // +0xb394: the number of the piece that was chosen
     // Cuts of the sheets. Painted: +0xb4e8 a row, +0xb520 the one that plays, +0xb558 the light of the cursor, +0xb600 the sign
     // beside the one that plays, +0xb638 the titles. Frames: CARTAGRA.exe +0xbbe8, +0xbc90, +0xbc58, -, -, and two more.
-    std::array<std::array<PicturePointer<Image>, 2>, 3> painted_, paintedNow_;  // Rows::Panel, by language: the titles; what plays
+    std::array<std::array<PicturePointer<Image>, 2>, kMostLanguages> painted_, paintedNow_;  // Rows::Panel, by language: the titles; what plays
     PicturePointer<Image> row_, playingRow_, light_, sign_, titles_;
     PicturePointer<Image> unheardRow_;         // CARTAGRA.exe +0xbbb0
     PicturePointer<Image> frame_;              // CARTAGRA.exe +0xbc20

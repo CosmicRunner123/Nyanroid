@@ -397,7 +397,7 @@ void MessageWin::afterCapture() {
     if (engine_.tasks->anyTask(TaskRule::Selection) || !quiet || engine_.screen().opening() || textOnShow) return;
     engine_.script().startJump(1);
     takeTextsAway();
-    for (size_t l = 0; l < 3; ++l) {
+    for (size_t l = 0; l < static_cast<size_t>(languageCount(engine_.game)); ++l) {
         TextLine& name = names[l];
         TextLayout::resetLine(name);  // 0x140175b10
         name.height = static_cast<int16_t>(engine_.style->textSize[0]);  // as in textsOff()
@@ -575,7 +575,7 @@ void MessageWin::drawWindow(bool faces) {
 
 // The texts of the window and what was worked out of them: written out where the window goes (0x1401d99f0, 0x1401dad50).
 void MessageWin::forgetTexts() {
-    for (int language = 0; language < 3; ++language) texts[language].clear();  // 0x140162c90
+    for (int language = 0; language < languageCount(engine_.game); ++language) texts[language].clear();  // 0x140162c90
     boxLines = 0;
     endsIn = 0;
     notLaidOut = false;
@@ -588,7 +588,7 @@ void MessageWin::drawOpenWindow(bool faces) {
     const Style& style = *engine_.style;
     const Options& options = *engine_.options;
     const int language = static_cast<int>(engine_.language);
-    const size_t table = language >= 0 && language < 3 ? static_cast<size_t>(language) : 0;
+    const size_t table = language >= 0 && language < int(kMostLanguages) ? static_cast<size_t>(language) : 0;
 
     // It shakes with its layer; a window without one, if only black is behind it, with the first.
     placeX = placeY = 0;
@@ -772,7 +772,7 @@ void MessageWin::prepareText() {
     script.context().windowOnShow = true;
     if (script.jumping()) return;
     if (!startedWithParents()) {
-        for (int language = 0; language < 3; ++language) texts[language].clear();
+        for (int language = 0; language < languageCount(engine_.game); ++language) texts[language].clear();
     }
     start();  // slot 8
     if (!textReady()) {
@@ -781,7 +781,7 @@ void MessageWin::prepareText() {
         window.visible = false;
     }
     const int language = static_cast<int>(engine_.language);
-    boxLines = engine_.style->textLines[language >= 0 && language < 3 ? static_cast<size_t>(language) : 0];
+    boxLines = engine_.style->textLines[language >= 0 && language < int(kMostLanguages) ? static_cast<size_t>(language) : 0];
     holdsScript = 0;
     value20bc = 0;
     endsIn = 0;
@@ -810,7 +810,7 @@ void MessageWin::prepareText() {
 
 // The script hands over a message: a new text, or a further wait for the one on show. Kanon.exe 0x1401dbd50, CARTAGRA.exe
 // 0x140240110, LUNARiA.exe 0x1401d9370, AIR.exe 0x1401e1080 (the last two as Kanon.exe).
-void MessageWin::show(const std::array<std::u16string, 3>& given) {
+void MessageWin::show(const std::array<std::u16string, kMostLanguages>& given) {
     Script& script = engine_.script();
     Context& context = script.context();
     RunMarks& run = script.marks;
@@ -932,7 +932,7 @@ bool MessageWin::close(int frames, bool withText) {
             if (window.alpha.busy()) window.alpha.finish();
             window.visible = false;
             if (pageMode == 0) {
-                for (int language = 0; language < 3; ++language) texts[language].clear();
+                for (int language = 0; language < languageCount(engine_.game); ++language) texts[language].clear();
             }
         } else if (frames < 1) {
             if (window.alpha.busy()) window.alpha.finish();

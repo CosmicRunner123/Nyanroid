@@ -32,6 +32,7 @@ struct ListLook {
 ListLook listLookFor(LucaGame game) {
     ListLook look;
     switch (game) {
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             look.arrow = {{{0x160, 0x54, 0x20, 0x28}, {0x181, 0x54, 0x20, 0x28}}};
             look.arrowOver = {{{0x160, 0x2c, 0x20, 0x28}, {0x181, 0x2c, 0x20, 0x28}}};
@@ -55,6 +56,7 @@ ListLook listLookFor(LucaGame game) {
                 look.arrow = look.arrowOver = {{{0x33e, 0x64, 0x38, 0x4e}, {0x376, 0x64, 0x38, 0x4e}}};
             }
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
         case LucaGame::SummerPocketsRB:  // guess: two arrows in one picture, too. Not checked in SummerPocketsRB.exe
             look.markHeight = 0x2b;
@@ -62,6 +64,7 @@ ListLook listLookFor(LucaGame game) {
             look.markWidest = 0xea;
             look.centred = look.wideTouch = look.halves = true;
             break;
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         default:  // guess: Kanon.exe's. Not checked in other exes.
             look.arrow = {{{0xcb, 2, 0x1e, 0x1e}, {0xeb, 2, 0x1e, 0x1e}}};

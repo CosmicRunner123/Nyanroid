@@ -34,12 +34,15 @@ std::string readField(SaveReader& in, size_t size) {
 
 SaveInfoFormat saveInfoFormatFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return SaveInfoFormat::cartagra();
         case LucaGame::SummerPocketsRB: return SaveInfoFormat::summerPockets();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return SaveInfoFormat::air();
         case LucaGame::Lunaria: return SaveInfoFormat::lunaria();
         case LucaGame::Loopers: return SaveInfoFormat::loopers();
         case LucaGame::LittleBusters: return SaveInfoFormat::littleBusters();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -86,10 +89,10 @@ Bytes writeSaveInfo(const SaveInfo& info, const SaveInfoFormat& format) {
     }
     SaveWriter out;
     out.u64(0);
-    out.u32(0xe10);  // the size of the menu's record in the exe's memory; nothing reads it
-    out.u16(SaveInfo::kLanguages);
+    out.u32(format.recordSize);
+    out.u16(static_cast<uint32_t>(format.languages));
     writeField(out, info.title, SaveInfo::kTitleSize);
-    for (const SaveInfo::Page& page : info.pages) {
+    for (const SaveInfo::Page& page : std::span(info.pages).first(static_cast<size_t>(format.languages))) {
         writeField(out, page.chapter, SaveInfo::kChapterSize);
         writeField(out, page.text, SaveInfo::kTextSize);
     }
@@ -122,7 +125,7 @@ std::optional<SaveInfo> readSaveInfo(ByteSpan file, const SaveInfoFormat& format
     for (int i = 0; i < languages; ++i) {
         std::string chapter = readField(in, SaveInfo::kChapterSize);
         std::string text = readField(in, SaveInfo::kTextSize);
-        if (i < static_cast<int>(SaveInfo::kLanguages)) {
+        if (i < format.languages) {
             info.pages[static_cast<size_t>(i)] = {std::move(chapter), std::move(text)};
         }
     }

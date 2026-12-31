@@ -81,6 +81,7 @@ TaskOffsets& TaskOffsets::of(FiberTask& task, const Services& services) {
 SlideRules slideRulesFor(LucaGame game) {
     SlideRules rules;
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
         case LucaGame::Lunaria:
         // guess, as these are 1920 pixels wide, too: not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe

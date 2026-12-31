@@ -419,7 +419,7 @@ void ScriptCommands::readFlagsReset() {
     // The flags are all alike now; the exe has this loop twice, for each of the two.
     const Bytes& flags = script().context().machine().readFlags.flags;
     const int entry = !flags.empty() && flags[0] != 0 ? 2 : 1;
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         Text& text = win.texts[language];
         TextLine& name = win.names[static_cast<size_t>(language)];
         // 0x1401ade30 (CARTAGRA.exe 0x14020e6a0, LUNARiA.exe 0x1401ab250, AIR.exe 0x1401b1a10), only if the text has a name.

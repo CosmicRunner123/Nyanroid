@@ -26,10 +26,12 @@ constexpr double kFull = 255.0;      // Kanon.exe 0x1404a5618, CARTAGRA.exe 0x14
 ExitRules exitRulesFor(LucaGame game) {
     ExitRules rules;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:  // 0x1402d14e0
             rules.question = {0x1404967e0, 0x140496858, 0x140496840};
             rules.unsavedQuestion = {0x140496780, 0x140496730, 0x140496808};
             break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // 0x1403344a0
             rules.question = {0x140506830, 0x140506808, 0x140506858};
             rules.offersSave = true;
@@ -44,6 +46,7 @@ ExitRules exitRulesFor(LucaGame game) {
             rules.question = {0x140492000, 0x140492078, 0x140492060};
             rules.unsavedQuestion = {0x140491fa0, 0x140491f50, 0x140492028};
             break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:  // 0x1402d03f0
             rules.question = {0x14048ec10, 0x14048ebe8, 0x14048ec38};
             rules.unsavedQuestion = {0x14048eb00, 0x14048eba0, 0x14048eb60};

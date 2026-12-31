@@ -19,6 +19,7 @@
 
 #include "nyan/common/bytes.hpp"
 #include "nyan/luca/engine.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/save_file.hpp"
 #include "nyan/luca/task.hpp"
 #include "nyan/luca/thumbnail.hpp"

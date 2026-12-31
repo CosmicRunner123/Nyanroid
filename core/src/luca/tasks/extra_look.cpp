@@ -7,8 +7,11 @@ namespace nyan::luca {
 ExtraLookRules extraLookRulesFor(LucaGame game) {
     switch (game) {
         // 0x14007be70
+        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Kanon: return {true, 60008, 60009, 60004, {0, 88, 0, 0, 1280, 50}, {64120, 64120}};
         // 0x14007c5b0, the strip at 0x14007cbe2
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return {true, 60011, 60012, 0, {445, 76, 0, 720, 390, 60}, {64001, 64007}};
         // guess: LOOPERS.exe as LUNARiA.exe, SummerPocketsRB.exe with a title on its background. Data: the pictures. Not checked in either.
         case LucaGame::Loopers: {

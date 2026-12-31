@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "nyan/common/bytes.hpp"
+#include "nyan/luca/language.hpp"
 
 namespace nyan::luca {
 
@@ -25,7 +26,7 @@ struct Options {
     // ---- Texts ----
     int language = 1;       // +0xa4 / +0xb4: 0 Japanese, 1 English, 2 Chinese
     int languageIndex = 1;  // +0xa8 / +0xb8: its place among those the game offers
-    std::array<bool, 3> languageShown = {true, true, true};  // +0xb8.. / +0xc4..
+    std::array<bool, kMostLanguages> languageShown = {true, true, true};  // +0xb8.. / +0xc4..
     int font = 0;               // +0x38
     int secondFont = 0;         // +0x3c
     int textSpeed = 6;          // +0x18: 0 all at once .. 17 the slowest
@@ -123,6 +124,7 @@ struct OptionsRules {
     // CARTAGRA.exe: the two languages the game offers. Another one in the file becomes the first of them.
     // Empty: 0, 1 and 2 are all there.
     std::vector<int> languages;
+    size_t languageCount = 3;  // that the game knows and the file has a byte for
 
     // `characters`: how many have a volume of their own (readVoiceTable). `language`: the one the game starts with; the
     // exes take Steam's: "ja" 0, "en" 1, "schinese" 2, every other 1.

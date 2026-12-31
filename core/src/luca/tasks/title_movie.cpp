@@ -20,9 +20,12 @@ namespace {
 // The movie's name, which only the exe holds.
 uint64_t nameAddress(LucaGame game) {
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: return 0x14049e288;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return 0x14050e990;
         case LucaGame::Lunaria: return 0x14049bf24;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return 0x140496700;
         case LucaGame::Loopers: return 0x140444870;  // Data: among the title's texts. Not checked in LOOPERS.exe
         // TODO SummerPocketsRB.exe: its title's texts have no name of a movie; two stand elsewhere (0x1406e1343, 0x1406e1374).

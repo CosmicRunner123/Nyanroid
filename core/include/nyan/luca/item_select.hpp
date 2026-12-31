@@ -26,6 +26,7 @@
 #include "nyan/luca/image_layer.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/input.hpp"
+#include "nyan/luca/language.hpp"
 #include "nyan/luca/services.hpp"
 #include "nyan/luca/slide_screen.hpp"
 #include "nyan/luca/task.hpp"
@@ -209,7 +210,7 @@ public:
         int value2 = 0;                      // +0x0c
         std::array<int, 6> more{};           // +0x10
         std::array<std::u16string, 4> text;  // +0x28
-        std::array<std::array<std::u16string, 3>, 4> names;  // +0xc8: by language
+        std::array<std::array<std::u16string, kMostLanguages>, 4> names;  // +0xc8: by language
         Task* task = nullptr;                // +0x2a8: opened while the list waits after the decision
         // How it was decided: CARTAGRA.exe +0x2f0, +0x2f1, +0x2f8. start() forgets it in every item (0x14028cd00). No page that
         // was read asks for it.
@@ -221,11 +222,11 @@ public:
 
     // A text drawn on an item (0x120 bytes, item +0x740 and +0x860, list +0x1ea8). Kanon.exe 0x140061e30.
     struct Caption {
-        std::array<std::u16string, 3> text;  // +0x00: by language; an empty one is another's
-        std::array<int, 3> size{};           // +0x78: of the letters, by language; 0 = the style's
-        std::array<int, 3> spacing{};        // +0x90: TextLayout::baseSpacing
-        std::array<int, 3> lineSpacing{};    // +0xa8: TextLayout::lineSpacing
-        std::array<int, 3> spaceWidth{};     // +0xc0: TextLayout::spaceWidth
+        std::array<std::u16string, kMostLanguages> text;  // +0x00: by language; an empty one is another's
+        std::array<int, kMostLanguages> size{};           // +0x78: of the letters, by language; 0 = the style's
+        std::array<int, kMostLanguages> spacing{};        // +0x90: TextLayout::baseSpacing
+        std::array<int, kMostLanguages> lineSpacing{};    // +0xa8: TextLayout::lineSpacing
+        std::array<int, kMostLanguages> spaceWidth{};     // +0xc0: TextLayout::spaceWidth
         uint32_t colour = 0xffffffff;        // +0xd8
         int style = 0;                       // +0xdc: 0 none, 1 shadow, 2 outline, 3 wide outline, 4 the widest
         uint32_t backColour = 0xff000000;    // +0xe0
@@ -240,9 +241,9 @@ public:
                                              // drawFontByLanguage the first of three const TextFont*, by language
         // The exe's strings know whether they are UTF-8 (byte +0x10 of each is 2, like all that stand in the exe itself) or
         // UTF-16 (3). Its search for tags reads both as UTF-8, and finds something else in UTF-16.
-        std::array<bool, 3> utf16{};
+        std::array<bool, kMostLanguages> utf16{};
         // AIR.exe, CARTAGRA.exe +0x78: the language it is drawn as, by the game's; below 0: itself.
-        std::array<int, 3> drawnAs{-1, -1, -1};
+        std::array<int, kMostLanguages> drawnAs{-1, -1, -1, -1, -1};
 
         // Kanon.exe 0x140225710 (item_select).
         void clear();
@@ -524,7 +525,7 @@ public:
     // Kanon.exe 0x140226bc0.
     void removePage(int page);
     // A page with a page of the options in it; `names` by language. Kanon.exe 0x14023ea50 (item_select_draw).
-    OptionsPage& addOptionsPage(const std::array<std::u16string, 3>& names);
+    OptionsPage& addOptionsPage(const std::array<std::u16string, kMostLanguages>& names);
 
     // The two buttons that turn the pages. Kanon.exe 0x14023cda0 (item_select_draw).
     void setTurnButtons(const std::vector<ItemSource>& buttons);
@@ -677,7 +678,7 @@ public:
     float runX = 0.0f, runY = 0.0f;                       // +0x67c: scrolling that goes on by itself
     std::unique_ptr<ImageList> pictures;                  // +0x688: of the buttons beside the pages
     std::array<Item, 2> turnButtons;                      // +0x8e0: back, on
-    std::array<std::deque<Item>, 3> pageButtons;          // +0x1bf0: by language; without own ones: Japanese
+    std::array<std::deque<Item>, kMostLanguages> pageButtons;          // +0x1bf0: by language; without own ones: Japanese
     Cursor buttonCursor;                                  // +0x1c68
     int pressedPageButton = -1;                           // +0x1ca0
     AskedFader<float> mouseBeforeX, mouseBeforeY;         // +0x1ca8, +0x1d38: where the mouse goes back to at the end

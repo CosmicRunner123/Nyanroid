@@ -201,6 +201,11 @@ GuideStyle guideStyleFor(LucaGame game) {
         s.highlightKind = 5;
     };
     switch (game) {
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x140331130
+            large();
+            s.icons = 1;
+            s.size = {38, 38, 38};
+            break;
         case LucaGame::Cartagra: large(); break;
         case LucaGame::SummerPocketsRB:  // fitted: PC screenshots, English, to the pixel; the rest is CARTAGRA.exe's (guess)
             large();
@@ -215,6 +220,18 @@ GuideStyle guideStyleFor(LucaGame game) {
         case LucaGame::Lunaria:
             large();
             s.lineHeight = 58;
+            break;
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x1402faa00
+            s.box = {0xff414141, 0xff414141};
+            s.greyBox = {0x50414141, 0x50414141};
+            s.highlight = 0xf0ffebe1;
+            s.down = 0;
+            s.shine = 40;
+            s.size = {27, 27, 27, 27, 27};
+            s.leftPad = s.rightPad = {12, 12, 12, 12, 12};
+            s.iconOffset.fill({0.0f, 5.0f});
+            s.textOffset.fill({0.0f, 5.0f});
+            s.highlightKind = 5;
             break;
         case LucaGame::Air:
             s.box = {0xffc8785f, 0xffc8785f};
@@ -231,6 +248,13 @@ GuideStyle guideStyleFor(LucaGame game) {
             s.touchAbove = 10;
             s.size = {24, 20, 24};
             break;
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x1402d4380
+            large();
+            s.lineHeight = 62;
+            s.shine = 100;
+            s.size = {40, 40, 40};
+            s.highlightKind = 4;
+            break;
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -243,13 +267,16 @@ GuideRules guideRulesFor(LucaGame game) {
         // Data: SummerPocketsRB.exe's functions are as long as CARTAGRA.exe's: 0x14026ac70 364 bytes (the others 347 to 374) and
         // 0x140131490 2992 (CARTAGRA.exe 2993, the others 2613 to 2632).
         case LucaGame::SummerPocketsRB:
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             r.zeroDelayIsLong = r.heavyRight = r.padWidthCounts = true;
             r.padDropsAt1920 = 1;
             break;
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: r.laterFunctionKeys = true; break;
         // (guess: as the other three; not checked in LOOPERS.exe. Data: 0x1400a05c0 has 2609 bytes, theirs 2613 to 2632, CARTAGRA.exe's 2993)
         case LucaGame::Loopers:
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
         case LucaGame::Lunaria:
         case LucaGame::Unknown: break;
@@ -267,7 +294,7 @@ void GuideButtons::setUp(Side side, bool argument) {
     place.y.put(static_cast<float>(services_.height - style.bottomMargin - style.lineHeight));
     if (side == kLeft) place.x.put(static_cast<float>(style.margin + style.sideMargin));
     if (side == kRight) place.x.put(static_cast<float>(services_.width - style.margin - style.sideMargin));
-    for (size_t l = 0; l < 3; ++l) {
+    for (size_t l = 0; l < static_cast<size_t>(languageCount(services_.game)); ++l) {
         size_[l] = style.size[l];
         scale[l] = 1.0f;
         textPlace[l].put(style.textOffset[l].x, style.textOffset[l].y);
@@ -292,7 +319,7 @@ void GuideButtons::setUp(Side side, bool argument) {
     if (services_.tasks != nullptr) services_.tasks->link(*this);
 }
 
-GuideButtons::Entry& GuideButtons::append(int id, uint64_t keys, int sound, int delay, const std::array<int, 3>& widths) {
+GuideButtons::Entry& GuideButtons::append(int id, uint64_t keys, int sound, int delay, const std::array<int, kMostLanguages>& widths) {
     if (side_ == kNone) setUp(kRight, true);
     Entry& e = entries_.emplace_back();
     e.id = id;
@@ -303,11 +330,11 @@ GuideButtons::Entry& GuideButtons::append(int id, uint64_t keys, int sound, int 
     return e;
 }
 
-void GuideButtons::add(int id, uint64_t keys, const Texts& texts, int sound, int delay, const std::array<int, 3>& widths) {
+void GuideButtons::add(int id, uint64_t keys, const Texts& texts, int sound, int delay, const std::array<int, kMostLanguages>& widths) {
     append(id, keys, sound, delay == 0 ? 1 : delay, widths).texts = texts;
 }
 
-void GuideButtons::add(int id, uint64_t keys, std::u16string_view text, int sound, int delay, const std::array<int, 3>& widths) {
+void GuideButtons::add(int id, uint64_t keys, std::u16string_view text, int sound, int delay, const std::array<int, kMostLanguages>& widths) {
     Texts texts{std::u16string(text)};
     if (rules.early && services_.exe && identifyExe(*services_.exe).knownBuild) {  // LITBUS_WIN32.exe 0x4d08d0: it knows one text in English
         constexpr uint64_t kClose = 0x795570, kCloseEnglish = 0x79557c;
@@ -388,7 +415,7 @@ void GuideButtons::setState(int id, State state) {
         if (e.id == id) e.state = state;
 }
 
-void GuideButtons::setWidths(int id, const std::array<int, 3>& widths) {
+void GuideButtons::setWidths(int id, const std::array<int, kMostLanguages>& widths) {
     if (Entry* e = find(id)) e->widths = widths;
 }
 
@@ -516,9 +543,12 @@ GuideButtons::WidthHook& GuideButtons::widthHook() {
 GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage& exe) {
     uint64_t english = 0, chinese = 0;
     switch (game) {
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: english = 0x140488098, chinese = 0x140489720; break;
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: english = 0x1404f7600, chinese = 0x1404f9250; break;
         case LucaGame::Lunaria: english = 0x1404850b8, chinese = 0x140486740; break;
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: english = 0x140480228, chinese = 0x1404818b0; break;
         // fitted: a PC screenshot shows it for the English one; the same two texts are among its data.
         case LucaGame::SummerPocketsRB: english = 0x1406e2dc8, chinese = 0x1406e49a0; break;

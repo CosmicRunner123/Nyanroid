@@ -100,7 +100,7 @@ void LitbusBattleGames::chooseAccessory(Context& c) {
     const int last = ownText ? 0 : c.value() & 0xff;
     const std::u16string next = utf8ToUtf16(engine_.exe->wideString(kNextItem));
     const std::u16string empty = utf8ToUtf16(engine_.exe->wideString(kNoItem));
-    std::array<std::u16string, 3> texts;
+    std::array<std::u16string, kMostLanguages> texts;
     for (size_t language = 0; language < 2; ++language) {
         std::u16string& text = texts[language];
         for (const int32_t has : {0x190b, 0x191a, 0x1929}) {

@@ -23,8 +23,10 @@ namespace nyan::luca {
 
 AppRules appRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return AppRules::cartagra();
         case LucaGame::Lunaria: return AppRules::lunaria();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return AppRules::air();
         case LucaGame::SummerPocketsRB: return AppRules::summerPockets();
         case LucaGame::Loopers: return AppRules::loopers();

@@ -117,6 +117,91 @@ DialogRules dialogRulesFor(LucaGame game) {
             rules.slideMovesMouse = false;
             rules.framesCount = false;
             return rules;
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x1402dc840
+            rules.look = DialogRules::Look::Sheet;
+            rules.framePicture = 0xfa3e;
+            rules.buttonPicture = 0;
+            rules.listPicture = rules.listMask = 0xfb43;
+            rules.textSize = {40, 40, 40};
+            rules.textWidth = 1800;
+            rules.listWidth = 1344;
+            rules.choiceHeight = 154;
+            rules.choiceTextSize = 40;
+            rules.choiceStep = 142;
+            rules.reach = 29;
+            rules.buttonWidth = 202;
+            rules.buttonHeight = 74;
+            rules.buttonStep = 285;
+            rules.buttonTextSize = 40;
+            rules.text = {0xff965a0f, 0, 0xff000000};
+            rules.button = {0xffffffff, 0, 0xff000000};
+            rules.choice = {0xffffffff, 2, 0xff965a0f};
+            rules.narrow = 0x4b0;
+            rules.medium = 0x6db;
+            rules.widening = 33;
+            rules.choiceBottom = 0x3d0;  // 0x1401b0ab0
+            rules.choicesMerged = false;
+            rules.choiceTouch = false;  // 0x1401b23b0
+            rules.slideMovesMouse = false;  // 0x1401af1b0
+            return rules;
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x140301e00
+            rules.look = DialogRules::Look::Bands;
+            rules.framePicture = 0xfa29;
+            rules.buttonPicture = 0;
+            rules.listPicture = rules.listMask = 0;
+            rules.listPictureName = ExeImage::kHere | 0x1404a5390;
+            // It gives three numbers for five languages; the others get the first one (0x140086360).
+            rules.textSize = {30, 30, 30, 30, 30};
+            rules.letterSpacing = {1, 0, 1, 1, 1};
+            rules.lineSpacing = {11, 11, 11, 11, 11};
+            rules.choiceHeight = 96;
+            rules.choiceStep = 96;
+            rules.reach = 24;
+            rules.margin = 12;
+            rules.marginWithButtons = 16;
+            rules.gap = 15;
+            rules.buttonWidth = 168;
+            rules.buttonHeight = 56;
+            rules.buttonStep = 204;
+            rules.buttonTextSize = 27;
+            rules.text = {0xffffffff, 2, 0xffa06400};
+            rules.button = {0xffffffff, 2, 0x40b39577};
+            rules.boxesMerged = true;  // 0x1401c35b0
+            rules.choicesMerged = false;
+            rules.choiceTouch = false;  // 0x1401c1f60
+            return rules;
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x140344910
+            rules.look = DialogRules::Look::Stretched;
+            rules.framePicture = rules.buttonPicture = rules.listPicture = rules.listMask = 0;
+            rules.listPictureName = ExeImage::kHere | 0x140506a90;
+            rules.boxPictures = {0xf864, 0xf865, 0xf866, 0xf867, 0xf868, 0xf869, 0xf86a, 0xf86b};
+            rules.textSize = {47, 47, 47};
+            rules.lineSpacing = {24, 24, 24};
+            rules.textWidth = 1800;
+            rules.listWidth = 1344;
+            rules.choiceHeight = 200;
+            rules.choiceTextSize = 52;
+            rules.choiceStep = 200;
+            rules.reach = 43;
+            rules.margin = rules.marginWithButtons = 54;
+            rules.gap = 66;
+            rules.textLower = 20;
+            rules.buttonWidth = 267;
+            rules.buttonHeight = 80;
+            rules.buttonStep = 315;
+            rules.buttonTextSize = 46;
+            rules.text = {0xff753104, 0, 0xff000000};
+            rules.coolText = 0xff0a056e;  // 0x1401fdb70
+            rules.button = {0xff000000, 0, 0xff000000};
+            rules.choice = {0xff000000, 0, 0};
+            rules.narrow = 0x4b0;
+            rules.medium = 0x6db;
+            rules.widening = 33;
+            rules.choiceBottom = 0x3d0;  // 0x1401f9cb0
+            rules.choicesMerged = false;
+            rules.choiceTouch = false;
+            rules.yesNoKeys = false;  // 0x1401f7f20
+            return rules;
         case LucaGame::Cartagra:  // 0x14035d820
             rules.look = DialogRules::Look::Rows;
             rules.framePicture = 0xf84e;
@@ -238,6 +323,7 @@ void Dialog::init() {
     if (rules_.listPictureName != 0 && engine_.files)
         choices = engine_.files->find(FileKind::Images, engine_.exe->string(rules_.listPictureName)).value_or(0);
     open(choices_, choices);
+    for (size_t i = 0; i < boxes_.size(); ++i) open(boxes_[i], rules_.boxPictures[i]);
     if (rules_.listMask != rules_.listPicture) open(choicesMask_, rules_.listMask);
 }
 
@@ -343,7 +429,7 @@ bool Dialog::setUp(Ask how, int frames) {
 ItemSelect::Caption Dialog::captionOf(const LanguageStrings& text, int size, const DialogRules::Ink& ink) const {
     ItemSelect::Caption caption;
     caption.text = text;
-    caption.size = {size, size, size};
+    caption.size.fill(size);
     caption.colour = ink.colour;
     caption.style = ink.style;
     caption.backColour = ink.back;
@@ -420,7 +506,7 @@ int Dialog::setText(const LanguageStrings& text) {
     if (kind == kList) {
         lines = setChoices(text);
     } else {
-        for (int language = 0; language < 3; ++language) {
+        for (int language = 0; language < languageCount(engine_.game); ++language) {
             Text& into = texts_[language];
             const int from = languageWithText(text, language);
             std::u16string words = text[static_cast<size_t>(from)];
@@ -463,8 +549,8 @@ int Dialog::setChoices(const LanguageStrings& text) {
     Page& page = list.addPage();
     page.standInRows(rows, listWidth_, rules_.choiceHeight, rules_.listWidth, rules_.choiceStep);
 
-    std::array<std::u16string_view, 3> rest;
-    for (int i = 0; i < 3; ++i) rest[static_cast<size_t>(i)] = text[static_cast<size_t>(languageWithText(text, i))];
+    std::array<std::u16string_view, kMostLanguages> rest;
+    for (int i = 0; i < languageCount(engine_.game); ++i) rest[static_cast<size_t>(i)] = text[static_cast<size_t>(languageWithText(text, i))];
     while (!rest[0].empty()) {
         // An empty line is left out, and the next language's takes its place (exe).
         LanguageStrings words;
@@ -479,7 +565,7 @@ int Dialog::setChoices(const LanguageStrings& text) {
         // Only the script's own lists give a variable: their texts have its variables in them, and are UTF-16.
         if (variable_ != 0) {
             item.caption.font = &static_cast<ScriptVm&>(engine_.script().context());
-            item.caption.utf16 = {true, true, true};
+            item.caption.utf16.fill(true);
         }
         item.alpha.put(0xff);
         item.greyAlpha.put(kGreyAlpha);
@@ -497,7 +583,7 @@ int Dialog::setChoices(const LanguageStrings& text) {
 // Kanon.exe 0x1401b8ca0, CARTAGRA.exe 0x14021a0c0, LUNARiA.exe 0x1401b5bd0, AIR.exe 0x1401bd390.
 void Dialog::prepareTexts() {
     dropTexts();
-    for (int language = 0; language < 3; ++language) {
+    for (int language = 0; language < languageCount(engine_.game); ++language) {
         const size_t l = static_cast<size_t>(language);
         Text& text = texts_[language];
         text.noAutoLink = true;
@@ -506,7 +592,8 @@ void Dialog::prepareTexts() {
         text.baseSpacing = rules_.letterSpacing[l];
         text.lineSpacing = rules_.lineSpacing[l];
         // Kanon.exe 0x1401b94a0, CARTAGRA.exe 0x14021aaf0.
-        const DialogRules::Ink& ink = rules_.text;
+        DialogRules::Ink ink = rules_.text;
+        if (rules_.coolText != 0 && cool()) ink.colour = rules_.coolText;
         text.baseColour = ink.colour;
         if (ink.style == 1) text.setStyle(Text::kShadow, ink.back, -2);
         if (ink.style == 2) text.setStyle(ink.back >> 24 != 0 ? Text::kOutline : Text::kPlain, ink.back);
@@ -528,7 +615,7 @@ void Dialog::prepareTexts() {
 }
 
 void Dialog::dropTexts() {
-    for (int language = 0; language < 3; ++language) texts_[language].unlink();
+    for (int language = 0; language < languageCount(engine_.game); ++language) texts_[language].unlink();
     languageKey = false;
 }
 
@@ -600,7 +687,7 @@ float topOfBox(const DialogRules& rules, bool atBottom, bool hasList, int middle
     }
     float y = static_cast<float>(middleY) - static_cast<float>(textHeight) * 0.5f;
     if (!hasList) return y;
-    y -= static_cast<float>(buttons.h + (textHeight != 0 ? rules.gap : 0)) * 0.5f;
+    y -= static_cast<float>(buttons.h + (textHeight != 0 ? rules.gap + rules.textLower : 0)) * 0.5f;
     if (atBottom) y = static_cast<float>(rules.choiceBottom - buttons.h);
     return y;
 }
@@ -781,6 +868,7 @@ void Dialog::close(int cursorMode) {
 // What a caller may set for one question.
 void Dialog::resetOptions() {
     reserved4234 = false;
+    alwaysCool = neverCool = false;  // KOUSAI_TOSHI.exe 0x1401faae0
     rightClickCancels = true;
     fromBelow = downCancels = noCancelKey = false;
 }
@@ -884,7 +972,9 @@ void Dialog::prepareDraw() {
     mask_.end();
     contents_.begin();
     black();
+    intoPicture_ = true;
     drawBox(0xff);
+    intoPicture_ = false;
     contents_.end();
     merged_.begin();
     black();
@@ -942,7 +1032,7 @@ void Dialog::drawBox(int alpha) {
     if (shade == kOwnShade || shade == kMenuShade) {
         drawFrame(box, alpha, false);
         words.x = box.x + (box.w - widest) / 2;
-        words.y = box.y;
+        words.y = box.y + (list.pages.empty() ? 0 : rules_.textLower);
         words.draw(-alpha);
     }
     list.draw(alpha);
@@ -963,7 +1053,10 @@ Dialog::Box Dialog::framed(Box box) const {
 // curves), AIR.exe 0x1402f9200, CARTAGRA.exe 0x14035dcc0 and 0x14035e230.
 void Dialog::drawFrame(const Box& inside, int alpha, bool mask) {
     if (rules_.look == DialogRules::Look::Glass) return drawGlassFrame(inside, alpha);
+    if (rules_.look == DialogRules::Look::Stretched) return drawStretchedFrame(inside, alpha, mask);
     const Box box = framed(inside);
+    if (rules_.look == DialogRules::Look::Sheet) return drawSheetFrame(box, alpha, mask);
+    if (rules_.look == DialogRules::Look::Bands) return drawBandsFrame(box, alpha, mask);
     if (rules_.look == DialogRules::Look::Plain) {
         const float x = static_cast<float>(box.x), y = static_cast<float>(box.y), w = static_cast<float>(box.w), h = static_cast<float>(box.h);
         Parts& parts = *engine_.parts;
@@ -997,7 +1090,7 @@ void Dialog::drawFrame(const Box& inside, int alpha, bool mask) {
         parts.frame(0, x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 3, kWhite);
         return;
     }
-    drawBackground(box, alpha * 0xe6 / 0xff);
+    drawBackground(box, intoPicture_ ? 0xff : alpha * 0xe6 / 0xff);  // 0x140661ef4: the shape has the 0xe6 then
     const uint32_t line = withAlpha(0, std::min(alpha, 0xff));
     parts.frame(0, x, y, w, h, 3, line);
     parts.frame(0, x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 3, line);
@@ -1040,6 +1133,11 @@ void Dialog::drawButton(Item& item, Cursor& cursor) {
     if (rules_.look == DialogRules::Look::Glass) {
         drawGlassButton(item, alpha);
         return;
+    } else if (newLook()) {
+        const int glow = on ? list.glow(cursor) : -1;
+        if (rules_.look == DialogRules::Look::Sheet) drawSheetButton(item, alpha, glow);
+        else if (rules_.look == DialogRules::Look::Bands) drawBandsButton(item, alpha, glow);
+        else drawRingsButton(item, alpha, glow);
     } else if (rules_.look == DialogRules::Look::Plain) {
         const float fx = static_cast<float>(x), fy = static_cast<float>(y + 4), w = item.width, h = item.height - 8.0f;
         Parts& parts = *engine_.parts;
@@ -1117,6 +1215,8 @@ void Dialog::drawChoice(Item& item, Cursor& cursor) {
     const auto glow = [&] { return list.glow(cursor) * alpha / 0xff; };
     if (rules_.look == DialogRules::Look::Glass) {
         drawGlassChoice(item, alpha);
+    } else if (newLook()) {
+        drawNewChoice(item, alpha, on ? list.glow(cursor) : -1, false);
     } else if (rules_.look == DialogRules::Look::Cells && there) {
         const int wide = choiceWidth(*lastPage()), left = (width - wide) / 2;
         item.touchX = static_cast<float>(left - 8);
@@ -1171,6 +1271,7 @@ void Dialog::drawChoiceOfRows(const Item& item, int row, int alpha) {
 void Dialog::drawChoiceMask(Item& item, Cursor& cursor) {
     const bool on = under(item, cursor);
     const int y = static_cast<int>(item.y);
+    if (newLook()) return drawNewChoice(item, 0xff, on ? 0xff : -1, true);
     Image* const picture = choicesMask_ ? choicesMask_.get() : choices_.get();
     if (rules_.look == DialogRules::Look::Glow) {
         if (!picture || !picture->hasPicture()) return;

@@ -26,6 +26,7 @@ uint32_t withAlpha(int alpha, uint32_t colour) { return static_cast<uint32_t>(st
 LanguageIndicatorRules languageIndicatorRulesFor(LucaGame game) {
     LanguageIndicatorRules rules;  // Kanon.exe 0x1402fdb20, AIR.exe 0x1402fcc50; `stays`: Kanon.exe 0x1404a55d0, CARTAGRA.exe 0x1405182a0, LUNARiA.exe 0x1404a2900
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // 0x14035f250, 0x14035f6f0
         case LucaGame::SummerPocketsRB:  // guess: made for 1920 pixels, too; not checked in SummerPocketsRB.exe
             rules.boxWidth = 213;

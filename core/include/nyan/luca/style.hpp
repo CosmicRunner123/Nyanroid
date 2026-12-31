@@ -21,13 +21,14 @@
 
 #include "nyan/luca/game_files.hpp"
 #include "nyan/luca/guide_buttons.hpp"
+#include "nyan/luca/language.hpp"
 
 namespace nyan::luca {
 
 class Style {
 public:
     // One value per language of the game: Japanese, English, Chinese.
-    using PerLanguage = std::array<int, 3>;
+    using PerLanguage = std::array<int, kMostLanguages>;
 
     // ---- the message window's text (Kanon.exe 0x140351f80)
     PerLanguage textSize{30, 28, 30};         // +0x2d0
@@ -127,7 +128,7 @@ public:
     // +0x2618 to +0x261c, +0x2624 to +0x2626: what a picture gives up when a script loads another one into its place
     // (IMAGELOAD, Kanon.exe 0x140109500, 0x140196b50; A to F of screen.md 21).
     bool loadA = true, loadB = true, loadC = true, loadD = true, loadE = true;
-    std::array<bool, 3> loadF{true, true, true};
+    std::array<bool, kMostLanguages> loadF{true, true, true};
     bool value261d = true;             // +0x261d: goes to the sound player's start (Kanon.exe 0x14001f570)
     bool value261e = true;             // +0x261e: a character's volume is put back (Kanon.exe 0x14019ee50, script.md)
     bool value261f = false;            // +0x261f: cMovie (Kanon.exe 0x1402d2580)
@@ -148,7 +149,7 @@ public:
     std::array<PerLanguage, 5> value2948{{{34, 33, 34}, {1, 1, 1}, {1189, 1189, 1189}, {645, 663, 645}, {13, 9, 13}}};
 
     // Only CARTAGRA.exe asks for these, at places of its own.
-    std::array<bool, 3> messageFlag{};    // its +0x34c, by language: a flag of the message's text (0x1403bce10)
+    std::array<bool, kMostLanguages> messageFlag{};    // its +0x34c, by language: a flag of the message's text (0x1403bce10)
     bool hiddenWindowKeepsPicture = false;  // its +0x261f: a picture larger than the screen stays where it is while the
                                             // window is hidden (0x14027e450)
     bool waitCountsMovies = true;         // its +0x2630: WAIT also waits for a picture's movie (0x140174790)

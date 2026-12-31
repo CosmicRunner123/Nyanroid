@@ -175,11 +175,18 @@ TextRules TextRules::littleBusters() {
 TextRules textRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::LittleBusters: return TextRules::littleBusters();
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return TextRules::cartagra();
         case LucaGame::Lunaria: return TextRules::lunaria();
+        case LucaGame::SnowGlobe: {  // UNREAD
+            TextRules r = TextRules::air();
+            r.fiveLanguages = true;
+            return r;
+        }
         case LucaGame::Air: return TextRules::air();
         case LucaGame::SummerPocketsRB: return TextRules::summerPockets();
         case LucaGame::Loopers: return TextRules::loopers();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

@@ -148,6 +148,42 @@ FileRules fileRulesFor(LucaGame game) {
             rules.systemSoundLevels = {{3, 16383}, {6, 16383}, {12, 36043}};
             rules.systemSoundChannels = true;
             break;
+        case LucaGame::Harmonia:
+            // HarmoniaFHD.exe 0x140085460, 0x1400e8940; the levels 0x1402b6b00; the films 0x140297350, as LUNARiA.exe's.
+            rules.baseWidth = 1920;
+            rules.chineseMovies = false;
+            rules.systemSoundLevels = {{5, 11199}, {6, 11199}, {7, 11199}};
+            // 0x1402d6230, 0x1402d60d0
+            rules.pictureRows = {{25007, {2, 4.0f, true}},   {25142, {30, 2.0f, true}},  {25172, {30, 2.0f, true}},
+                                 {25203, {15, 2.0f, false}}, {25218, {15, 2.0f, false}}, {25233, {15, 2.0f, false}}};
+            break;
+        case LucaGame::SnowGlobe:
+            // planetarian_SnowGlobe.exe 0x14008b590, 0x1400efd10; the levels 0x1402dcc20, as Kanon.exe's; the films 0x1402b1670.
+            rules.pictureStartY = false;
+            rules.chineseMovies = false;
+            rules.musicIds = 2000;
+            rules.traditionalFonts = true;
+            rules.englishMovieForOthers = true;
+            rules.secondFilms = true;
+            break;
+        case LucaGame::KousaiToshi:
+            // KOUSAI_TOSHI.exe 0x1400bbcb0, 0x14011cbf0 (no folder for vertical text and no SYSFONT.PAK); the levels 0x140310190.
+            rules.baseWidth = 1920;
+            rules.residentImages = true;
+            rules.signedLanguages = true;
+            rules.pictureStartY = false;
+            rules.englishMovieFallback = true;  // 0x1402e4e60
+            rules.chineseMovieIsEnglish = true;
+            rules.savePictures = 203;     // 0x14011a900
+            rules.scriptIds = 2000;
+            rules.systemSoundLevels = {{14, 45873}, {4, 20979}, {2, 28839}, {5, 28839}, {1, 27526}};
+            rules.systemSoundChannels = true;
+            rules.systemSoundOnChannel = {{2, 1}};
+            // 0x1403332f0, 0x1403331f0
+            rules.pictureRows = {{60008, {5, 1.0f, true}},  {60013, {5, 1.0f, true}},  {60018, {30, 2.0f, true}},
+                                 {60048, {30, 2.0f, true}}, {60078, {5, 2.0f, true}},  {60083, {5, 2.0f, true}},
+                                 {60088, {5, 2.0f, true}},  {60093, {60, 2.0f, true}}, {60152, {60, 2.0f, true}}};
+            break;
         case LucaGame::SummerPocketsRB:
             rules.baseWidth = 1920;
             rules.residentImages = true;
@@ -223,6 +259,8 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
         m.first = kKinds[k].first;
         m.byName = kKinds[k].byName;
         int count = kKinds[k].count;
+        if (k == static_cast<int>(FileKind::Scripts)) count = rules_.scriptIds;
+        if (k == static_cast<int>(FileKind::Music)) count = rules_.musicIds;
         if (k == static_cast<int>(FileKind::Effects)) count = rules_.effectIds;
         if (k == static_cast<int>(FileKind::SystemSounds)) count = rules_.systemSoundIds;
         if (k == static_cast<int>(FileKind::Fonts)) count = rules_.fontIds;
@@ -280,6 +318,8 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
         setValue(FileKind::SystemSounds, sound_value::kQuarterDb, id, quarters);
     for (const auto& [id, level] : rules_.systemSoundLevels)
         setValue(FileKind::SystemSounds, sound_value::kLevel, id, level);
+    for (const auto& [id, channel] : rules_.systemSoundOnChannel)
+        setValue(FileKind::SystemSounds, sound_value::kChannel, id, channel);
     openFonts();
 }
 
@@ -491,6 +531,11 @@ void GameFiles::openFonts() {
     if (!openFontFolder("files/fontzc_win32_" + width)) fail("FONTZC__INFO.PAK not found.");
     fonts_.chinese = fontTables("fontzc", "zc_info");
     fonts_.chinesePatch = fontTables("fontzc", "zcpatch_info");
+    if (rules_.traditionalFonts) {
+        if (!openFontFolder("files/fontzt_win32_" + width)) fail("FONTZT__INFO.PAK not found.");
+        fonts_.traditional = fontTables("fontzt", "zt_info");
+        fonts_.traditionalPatch = fontTables("fontzt", "ztpatch_info");
+    }
     if (rules_.systemFonts) {
         // CARTAGRA.exe 0x1403388b0 opens them once the other fonts are ready.
         openArchive(FileKind::Fonts, "files/SYSFONT.PAK", false, -1);
@@ -792,18 +837,22 @@ int GameFiles::movieNumber(std::string_view name) {
     return it->second;
 }
 
-std::string GameFiles::moviePath(std::string_view name, Language language, bool small) const {
-    const std::string plain = std::string(name) + ".webm";
-    const std::string english = std::string(name) + "_en.webm";
-    const std::string chinese = std::string(name) + "_zc.webm";
+std::string GameFiles::moviePath(std::string_view given, Language language, bool small, bool second) const {
+    std::string name(given);
+    if (second && rules_.secondFilms) name += "_bn";  // planetarian_SnowGlobe.exe 0x1402b1670
+    const std::string plain = name + ".webm";
+    const std::string english = name + "_en.webm";
+    const std::string chinese = name + "_zc.webm";
     auto in = [](const std::unordered_set<std::string>& files, const std::string& file) {
         return files.contains(toLowerAscii(file));
     };
     std::string path = "files/movie/" + plain;
-    const bool wantEnglish = language == Language::English || (rules_.englishMovieFallback && !in(movieFiles_, plain));
+    const bool wantEnglish = language == Language::English || (rules_.englishMovieForOthers && language != Language::Japanese) ||
+                             (rules_.englishMovieFallback && !in(movieFiles_, plain));
     if (wantEnglish && in(movieFiles_, english)) path = "files/movie/" + english;
     const bool wantChinese = language == Language::Chinese && rules_.chineseMovies;
-    if (wantChinese && in(movieFiles_, chinese)) path = "files/movie/" + chinese;
+    const std::string& inChinese = rules_.chineseMovieIsEnglish ? english : chinese;
+    if (wantChinese && in(movieFiles_, inChinese)) path = "files/movie/" + inChinese;
     if (small) {
         // A small plain movie comes before the language's normal one.
         if (in(smallMovieFiles_, plain)) path = "files/movie/low/" + plain;

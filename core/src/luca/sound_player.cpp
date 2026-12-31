@@ -70,12 +70,15 @@ std::optional<SoundFile> describeSound(const GameFiles& files, SoundArchive arch
 
 SoundRules soundRulesFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return SoundRules::cartagra();
         case LucaGame::Lunaria: return SoundRules::lunaria();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return SoundRules::air();
         case LucaGame::SummerPocketsRB: return SoundRules::summerPockets();
         case LucaGame::Loopers: return SoundRules::loopers();
         case LucaGame::LittleBusters: return SoundRules::littleBusters();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

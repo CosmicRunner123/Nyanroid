@@ -39,12 +39,15 @@ bool sameWithoutCase(std::string_view text, std::string_view upper) {
 
 SlotFormat slotFormatFor(LucaGame game) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return SlotFormat::cartagra();
         case LucaGame::SummerPocketsRB: return SlotFormat::summerPockets();
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return SlotFormat::air();
         case LucaGame::Lunaria: return SlotFormat::lunaria();
         case LucaGame::Loopers: return SlotFormat::loopers();
         case LucaGame::LittleBusters: return SlotFormat::littleBusters();
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -53,12 +56,15 @@ SlotFormat slotFormatFor(LucaGame game) {
 
 SaveRules saveRulesFor(LucaGame game, std::string title) {
     switch (game) {
+        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return SaveRules::cartagra(std::move(title));
         case LucaGame::SummerPocketsRB: return SaveRules::summerPockets(std::move(title));
+        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return SaveRules::air(std::move(title));
         case LucaGame::Lunaria: return SaveRules::lunaria(std::move(title));
         case LucaGame::Loopers: return SaveRules::loopers(std::move(title));
         case LucaGame::LittleBusters: return SaveRules::littleBusters(std::move(title));
+        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

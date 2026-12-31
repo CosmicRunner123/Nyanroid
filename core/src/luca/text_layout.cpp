@@ -206,7 +206,7 @@ int Kerning::operator()(char32_t left, char32_t right, int size, int language, b
     if (latinIndex(left) != 0 && latinIndex(right) != 0) return latin(left, right) + more;
     const auto letter = [](char32_t c) { return (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z'); };
     if (letter(left) && !letter(right) && right != U'-') return -1;
-    if (language != kTextChinese) return 0;
+    if (language != rules.chinese()) return 0;
 
     if ((left == U'!' && right == U'?') || (left == 0x61f && right == U'!')) return static_cast<int>((d + d) / 35.0 + 0.5);
     const int l = charClass(left, rules), r = charClass(right, rules);
@@ -267,7 +267,9 @@ const TextFont* TextFonts::look(int family, int size, int ch, int lang) const {
             if (f.size <= size) return &f;
         return list.empty() ? nullptr : &list.front();
     };
-    const bool chinese = lang == kTextChinese;
+    const int written = kern.rules.asOfThree(lang);
+    const bool chinese = written >= kTextChinese && (kern.rules.fiveLanguages || written == kTextChinese);
+    const bool traditional = chinese && written != kTextChinese;  // planetarian_SnowGlobe.exe 0x1400f4d40
     if (family == 1 && !chinese && !lists_[kVertical].empty()) {
         const std::vector<TextFont>& list = lists_[kVertical];
         const TextFont* found = &list.front();
@@ -278,10 +280,10 @@ const TextFont* TextFonts::look(int family, int size, int ch, int lang) const {
             }
         if (ch < 1 || found->glyphs[static_cast<uint16_t>(ch)] != 0) return found;
     }
-    for (const TextFont& f : lists_[chinese ? kChinesePatch : kPatch])
+    for (const TextFont& f : lists_[traditional ? kTraditionalPatch : chinese ? kChinesePatch : kPatch])
         if (f.size == size && has(f)) return &f;
     if (chinese)
-        if (const TextFont* f = nearest(lists_[kChinese])) return f;
+        if (const TextFont* f = nearest(lists_[traditional ? kTraditional : kChinese])) return f;
     return nearest(lists_[kMain]);
 }
 
@@ -350,15 +352,16 @@ private:
         return fontFor(T.size, -1, rules.crushInTextLanguage ? T.language : kTextDefaultLanguage);
     }
     const TextFont& fontFor(int size, int c) const { return fontFor(size, c, T.language); }
+    int written() const { return rules.asOfThree(T.language); }  // the language, for the rules of writing
     int classOf(char32_t c) const { return charClass(c, rules); }
-    bool isStopMark(char16_t c) const { return charClass(c) == kCharClose || (T.language != 3 && charClass(c) == kCharStop); }
+    bool isStopMark(char16_t c) const { return charClass(c) == kCharClose || (written() != 3 && charClass(c) == kCharStop); }
     // Dashes that are drawn as one line.
     bool isDash(char16_t c) const { return c == kDash || (rules.emDashJoins && c == kEmDash); }
     bool isSpace(char16_t c) const { return c == kSpace || (rules.noBreakSpaceGives && c == 0xa0); }
     // Kanon.exe 0x1400fac80, CARTAGRA.exe 0x140153a80. A text without a language has the game's spaces.
     int advanceOf(const TextFont& font, char32_t c) const {
         const int language = T.language == kTextDefaultLanguage ? T.fonts_->language : T.language;
-        return font.advanceOf(rules.noBreakSpace && c == 0xa0 ? U' ' : c, language);
+        return font.advanceOf(rules.noBreakSpace && c == 0xa0 ? U' ' : c, rules.asOfThree(language));
     }
     int startLevel(char32_t c) const;   // 0x140175340
     int endLevel(char32_t c) const;     // 0x1401752e0
@@ -532,7 +535,7 @@ void TextLayoutRun::squeeze(int amount, int allowance) {
                     --glyph.width;
                 } else {
                     const int c = classOf(glyph.ch);
-                    if (c == kCharMiddleDot || (T.language == 3 && c == kCharStop)) {
+                    if (c == kCharMiddleDot || (written() == 3 && c == kCharStop)) {
                         // a dot gives a column at each side, and only while that is not too much
                         float step = static_cast<float>(glyph.size) / static_cast<float>(fontSize);
                         step += step;
@@ -676,7 +679,7 @@ void TextLayoutRun::begin() {
                 T.wrap = true;
             } else {
                 if (cClass == kCharMark && T.afterMark == 0 && more != -2 && c != 0x266a && T.nameState != 1 &&
-                    T.language != kTextChinese && !(rules.noSpaceOnNewLine && T.newLine != 0))
+                    written() != kTextChinese && !(rules.noSpaceOnNewLine && T.newLine != 0))
                     T.markSpace = (last.style & TextGlyph::kNoSpaceAfter) ? -1 : 1;
                 if (!T.wrap && T.newLine == 0 && (isStopMark(c) || isSpace(c) || c == kWideSpace) && !isHalfWidth(c) &&
                     more != -2 && (last.width == last.size >> 1 || (rules.stopsWidenAgain && cClass == kCharStop))) {
@@ -693,12 +696,12 @@ void TextLayoutRun::begin() {
                 }
             }
             const bool lineBreakNext = !text.empty() && text[0] == u'\n';
-            if (T.language == kTextJapanese || T.language == kTextChinese) {
+            if (written() == kTextJapanese || written() == kTextChinese) {
                 if (T.limit - (T.baseSize + T.spacing) * 2 - T.spacing <= T.x) {
                     if (lineBreakNext) T.wrap = false;
                     else if (T.newLine == 0) T.wrap = true;
                 }
-            } else if (T.language == kTextEnglish && T.limit - (T.spacing + T.baseSize) * 3 < T.x && T.newLine == 0 &&
+            } else if (written() == kTextEnglish && T.limit - (T.spacing + T.baseSize) * 3 < T.x && T.newLine == 0 &&
                        !lineBreakNext) {
                 T.wrap = true;
             }
@@ -728,7 +731,7 @@ void TextLayoutRun::begin() {
     if (T.count != 0) {
         const int c = classOf(g(T.count - 1).ch);
         if (c == kCharOpen) T.marks = 1;
-        if (T.language != 3 && c == kCharStop) T.marks = 2;
+        if (written() != 3 && c == kCharStop) T.marks = 2;
     }
     wordMark = false;
 
@@ -919,7 +922,7 @@ void TextLayoutRun::widenSpaces() {
     int total = 0, sum = 0;
     char16_t last = 0;
     const auto afterMarkSpace = [&](char16_t before) {
-        return T.language == kTextJapanese && before != 0 && classOf(before) == kCharMark;
+        return written() == kTextJapanese && before != 0 && classOf(before) == kCharMark;
     };
     for (int i = 0; i < T.count - 1; ++i) {
         if (T.lineIndex == firstLine && i < start0) continue;
@@ -932,12 +935,12 @@ void TextLayoutRun::widenSpaces() {
         if (isSpace(c) || (c >= 0x3000 && c <= 0x3002)) {
             int most = T.size * 0x2b / 0x23;
             if (isSpace(c)) {
-                if (T.language != kTextEnglish || isWesternStop(last))
+                if (written() != kTextEnglish || isWesternStop(last))
                     most = afterMarkSpace(last) ? T.size * 0x5a / 100 : T.size * 0x4b / 100;
                 else
                     most = (T.size * 0x1c + 0x32) / 100;
             }
-            if (T.language == kTextChinese) most = T.size * 0x14 / 0x23;
+            if (written() == kTextChinese) most = T.size * 0x14 / 0x23;
             total += most * T.size / fontFor(T.size, c).size - glyph.width;
             list.push_back(i);
         }
@@ -956,7 +959,7 @@ void TextLayoutRun::widenSpaces() {
         --left;
         --total;
     };
-    if (T.language == kTextEnglish) {
+    if (written() == kTextEnglish) {
         for (bool any = true; any;) {
             if (left < 1 || total < 1) return;
             if (T.limit <= T.x) break;
@@ -1162,7 +1165,7 @@ TextLayoutRun::Next TextLayoutRun::fetch() {
     if (T.markSpaces && T.icons[0].first <= after && ch < T.icons[0].count + T.icons[0].first) T.markSpace = 0;
 
     need = static_cast<int16_t>(width);
-    if ((cls == kCharClose || (T.language != 3 && cls == kCharStop)) && !half) need = T.size / 2;
+    if ((cls == kCharClose || (written() != 3 && cls == kCharStop)) && !half) need = T.size / 2;
     if (ch == u'$') need = 0;
     else if ((isDash(ch) || ch == kTwoDots || ch == kThreeDots) && after == ch) spacing = 0;
     growWidth();
@@ -1566,14 +1569,14 @@ void TextLayoutRun::narrowMarks() {
     };
     const auto wide = [&] { return static_cast<int>(static_cast<int16_t>(width)); };
     crop = 0;
-    const bool stop = cls == kCharClose || (T.language != 3 && cls == kCharStop);
+    const bool stop = cls == kCharClose || (written() != 3 && cls == kCharStop);
     if (stop && !half) {
         if (nextClass == kCharClose || nextClass == kCharStop || nextClass == kCharMiddleDot ||
             (cls == kCharStop && T.rubyState_ == 2))
             width = ch == 0x300b ? size * 0x1e / 0x34 : size / 2;
         if (cls == kCharClose && after == 0xff01) width = size - size * 8 / 0x18;
     }
-    if (T.rubyState_ == 0 && (classOf(ch) == kCharMiddleDot || (T.language == 3 && classOf(ch) == kCharStop))) {
+    if (T.rubyState_ == 0 && (classOf(ch) == kCharMiddleDot || (written() == 3 && classOf(ch) == kCharStop))) {
         if (T.marks == 1 && (nextClass == kCharOpen || nextClass == kCharClose)) {
             crop = static_cast<int8_t>(fontFor(size, after).size / 4);
             width = size / 2;
@@ -1669,10 +1672,10 @@ int TextLayoutRun::spaceAfterMark() const {
 
 // Japanese puts a space behind ! and ? when the sentence goes on.
 TextLayoutRun::Next TextLayoutRun::afterMark() {
-    if (T.language != kTextChinese && T.language != 3 && classOf(ch) == kCharMark) {
+    if (written() != kTextChinese && written() != 3 && classOf(ch) == kCharMark) {
         const auto lower = [](char16_t c) { return c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 0x20) : c; };
-        bool none = T.markKept_ || T.afterMark == 2 || (rules.noSpaceBeforeStar && T.language == kTextEnglish && after == u'*');
-        if (!none && T.language >= 0 && T.language < 3)
+        bool none = T.markKept_ || T.afterMark == 2 || (rules.noSpaceBeforeStar && written() == kTextEnglish && after == u'*');
+        if (!none && T.language >= 0 && T.language < int(kMostLanguages))
             for (char16_t c : T.defaults_.noSpaceBefore[static_cast<size_t>(T.language)])
                 if (lower(c) == lower(after)) none = true;
         if (!none) {
@@ -1691,7 +1694,7 @@ TextLayoutRun::Next TextLayoutRun::afterMark() {
     if (classOf(ch) == kCharSpace) {
         ch = kSpace;
         width = spaceAfterMark();
-        if (T.language == kTextEnglish && after == 0x266a) width = static_cast<int16_t>(width * 10 / 16);
+        if (written() == kTextEnglish && after == 0x266a) width = static_cast<int16_t>(width * 10 / 16);
         T.markSpace = 0;
     } else if ((ch != u'$' || after == u'[') && classOf(ch) != kCharClose) {
         if (mark > 0 || ch == kWideSpace) {
@@ -1705,7 +1708,7 @@ TextLayoutRun::Next TextLayoutRun::afterMark() {
         const int w = static_cast<int16_t>(width);
         const float full = static_cast<float>(w);
         int amount;
-        if (T.language == kTextJapanese) amount = static_cast<int>(full - full * 0.5f);
+        if (written() == kTextJapanese) amount = static_cast<int>(full - full * 0.5f);
         else if (startAtEntry != 0 && start0 == T.count) amount = static_cast<int>(full - full / 3.0f);
         else amount = static_cast<int>(full - full * 0.25f);
         addSqueeze(ch, T.count, amount, w);
@@ -2152,7 +2155,7 @@ TextLayoutRun::Next TextLayoutRun::tag() {
         case u'l':
             if (in.accept(u"ang(")) {
                 const char16_t c = in.next();
-                T.language = c == u'e' ? kTextEnglish : c == u'j' ? kTextJapanese : c == u'z' ? kTextChinese : entryLanguage;
+                T.language = c == u'e' ? kTextEnglish : c == u'j' ? kTextJapanese : c == u'z' ? rules.chinese() : entryLanguage;
                 if (c != u')') {
                     in.find(u')');
                     in.skip();
@@ -2525,7 +2528,7 @@ TextLayoutRun::Next TextLayoutRun::endRuby() {
         }
         T.x -= baseWidth;
         if (T.rubyCarry_ - inserted < 4 ||
-            (slack - T.rubyX_ + T.limit + T.squeezeTotal_ < T.baseSize * 3 && T.language != kTextEnglish))
+            (slack - T.rubyX_ + T.limit + T.squeezeTotal_ < T.baseSize * 3 && written() != kTextEnglish))
             T.wrap = true;
         else
             T.newLine = 1;
@@ -2720,7 +2723,7 @@ void TextLayoutRun::finish(bool textEnd) {
         TextGlyph& last = g(T.count - 1);
         int full = last.size;
         if (rules.endMarkByFont) {  // the width the mark has when nothing narrowed it
-            full = fontFor(last.size, last.ch).advanceOf(last.ch, T.fonts_->language);
+            full = fontFor(last.size, last.ch).advanceOf(last.ch, rules.asOfThree(T.fonts_->language));
             if (last.ch == 0x3001 || last.ch == 0xff0c) full = static_cast<int>(static_cast<float>(last.size) * 0.85f);
         }
         if (isStopMark(last.ch) && !isHalfWidth(last.ch) && last.width == full) {
@@ -2881,7 +2884,7 @@ void TextLayoutRun::placeLine(TextLine& line, int index, int above) {
             int sum = 0;
             for (int n = 0; n < count; ++n) sum += step(glyphOf(line, n));
             int at = -start - T.baseSize / 2 - (sum - glyphOf(line, count - 1).spacing);
-            if (T.language == kTextEnglish) at -= T.baseSize / 4;
+            if (written() == kTextEnglish) at -= T.baseSize / 4;
             at = std::max(at, 0);
             for (int n = 0; n < count; ++n) {
                 TextGlyph& glyph = glyphOf(line, n);
@@ -3273,7 +3276,7 @@ void TextReveal::start(TextLayout& text, int firstLine, int lines, int pauseAt, 
     lineCount_ = lines;
     given_ = speed;
     speed_ = speed < 0 ? setting * 8 : speed;
-    if (language == kTextEnglish) speed_ = speed_ * 65 / 100;
+    if (rules.asOfThree(language) == kTextEnglish) speed_ = speed_ * 65 / 100;
     first_ = firstLine;
     waiting_ = false;
     ruby_.at = -1;
@@ -3453,7 +3456,7 @@ void TextReveal::nextLine() {
     ruby_.at = -1;
     nextRuby_.at = -1;
     speed_ = rules.speedIsKept && given_ >= 0 ? given_ : setting * 8;
-    if (language == kTextEnglish) speed_ = speed_ * 65 / 100;
+    if (rules.asOfThree(language) == kTextEnglish) speed_ = speed_ * 65 / 100;
     if (lineCount_ <= line_) {
         speed_ = 0;
         waiting_ = false;
