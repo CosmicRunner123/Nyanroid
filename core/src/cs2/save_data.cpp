@@ -52,6 +52,9 @@ constexpr uint32_t kVersion = 44;  // 2: read-message flags; 3: looping SE; 4: p
                                    // 42: the older sscripts' SE / voice records still named
                                    // 43: the window's first style "default" (before: the old built-in name)
                                    // 44: planes' z
+// The global data's own number, so that a change to the saves alone does not lock an older build out of it. (Builds
+// before it had one wrote 44 over the same contents: read as 43. The next change is 45.)
+constexpr uint32_t kGlobalVersion = 43, kGlobalReads = 44;
 
 class Writer {
 public:
@@ -868,7 +871,7 @@ SaveFile decodeSave(const Bytes& data, uint64_t frame) {
 Bytes encodeGlobal(const GlobalData& g) {
     Writer w;
     w.u32(kGlobalMagic);
-    w.u32(kVersion);
+    w.u32(kGlobalVersion);
     w.u32(static_cast<uint32_t>(g.flags.size()));
     for (const auto& [i, v] : g.flags) {
         w.i32(i);
@@ -911,7 +914,7 @@ GlobalData decodeGlobal(const Bytes& data) {
     Reader r(data, 0);
     if (r.u32() != kGlobalMagic) fail("Not Nyanroid global data");
     uint32_t version = r.u32();
-    if (version > kVersion) fail("Global data from a newer Nyanroid");
+    if (version > kGlobalReads) fail("Global data from a newer Nyanroid");
     GlobalData g;
     uint32_t n = r.count();
     for (uint32_t k = 0; k < n; ++k) {
@@ -1008,13 +1011,36 @@ SaveStore::Entry& SaveStore::entry(int32_t slot) {
                     e.file = decodeSave(*data, 0);
                     e.raw = std::move(*data);
                 } catch (const Error&) {
-                    e.raw.reset();  // unreadable: treated as empty
+                    e.raw.reset();
+                    e.unread = true;  // nothing to load, but not lost either (keepUnread)
                 }
             }
         }
         e.version = ++versionCounter_;
     }
     return e;
+}
+
+void SaveStore::keepUnread(const std::filesystem::path& p) const {
+    // A damaged file, or one a newer version wrote: put aside rather than written over.
+    std::error_code ec;
+    for (int n = 0; n < 1000; ++n) {
+        auto aside = p;
+        aside += n == 0 ? std::string(".unread") : ".unread" + std::to_string(n);
+        if (std::filesystem::exists(aside, ec)) continue;
+        std::filesystem::rename(p, aside, ec);
+        return;
+    }
+}
+
+SaveStore::Entry& SaveStore::replace(int32_t slot) {
+    Entry& e = entry(slot);
+    if (std::exchange(e.unread, false)) keepUnread(pathOf(slot));
+    return e;
+}
+
+bool SaveStore::unread(int32_t slot) {
+    return slot >= 0 && entry(slot).unread;
 }
 
 bool SaveStore::exists(int32_t slot) {
@@ -1041,7 +1067,7 @@ std::optional<ScenePlayer::Resume> SaveStore::resume(int32_t slot, uint64_t fram
 void SaveStore::put(int32_t slot, const SaveFile& save, uint64_t frame) {
     if (slot < 0) return;
     Bytes data = encodeSave(save, frame);
-    Entry& e = slots_[slot];
+    Entry& e = replace(slot);
     e.loaded = true;
     e.file = decodeSave(data, 0);
     e.raw = data;
@@ -1051,7 +1077,7 @@ void SaveStore::put(int32_t slot, const SaveFile& save, uint64_t frame) {
 
 void SaveStore::remove(int32_t slot) {
     if (slot < 0) return;
-    Entry& e = slots_[slot];
+    Entry& e = replace(slot);
     e.loaded = true;
     e.file.reset();
     e.raw.reset();
@@ -1067,7 +1093,7 @@ void SaveStore::exchange(int32_t a, int32_t b) {
     Entry ea = entry(a), eb = entry(b);
     auto move = [&](int32_t slot, const Entry& from) {
         if (from.raw) {
-            Entry& e = slots_[slot];
+            Entry& e = replace(slot);
             e = from;
             e.version = ++versionCounter_;
             writeFile(pathOf(slot), *from.raw);
@@ -1083,7 +1109,7 @@ void SaveStore::copy(int32_t from, int32_t to) {
     if (from < 0 || to < 0 || from == to) return;
     Entry src = entry(from);
     if (!src.raw) return;
-    Entry& e = slots_[to];
+    Entry& e = replace(to);
     e = src;
     e.version = ++versionCounter_;
     writeFile(pathOf(to), *src.raw);
@@ -1105,10 +1131,11 @@ int32_t SaveStore::newest(int32_t from, int32_t to) {
 void SaveStore::appendString(int32_t slot, uint32_t mask, const std::string& text) {
     Entry& e = entry(slot);
     if (!e.file || !e.raw) return;
-    // Re-encode with the new string; the resume point inside is frame-0 based already.
-    SaveFile f = decodeSave(*e.raw, 0);
+    // Written again with the new string, from a frame no motion's start lies before (Reader::time stops at frame 0).
+    constexpr uint64_t kFar = 1ull << 40;
+    SaveFile f = decodeSave(*e.raw, kFar);
     f.strings[mask] = text;
-    put(slot, f, 0);
+    put(slot, f, kFar);
 }
 
 uint64_t SaveStore::version(int32_t slot) const {
@@ -1123,6 +1150,7 @@ std::optional<GlobalData> SaveStore::loadGlobal() {
     try {
         return decodeGlobal(*data);
     } catch (const Error&) {
+        keepUnread(dir_ / "global.nsv");
         return std::nullopt;
     }
 }

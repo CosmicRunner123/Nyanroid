@@ -2204,10 +2204,12 @@ bool Game::hasQuickSave() {
 }
 
 int32_t Game::rotatingSlot(int32_t start, int32_t count) {
-    // The first empty slot of the range, else the oldest one is replaced.
+    // The first empty slot of the range, else the oldest one is replaced. One whose file can't be read is left
+    // alone while there is another.
     int32_t slot = -1;
     int64_t oldest = 0;
     for (int32_t s = start; s < start + count; ++s) {
+        if (saves_.unread(s)) continue;
         const SaveFile* existing = saves_.get(s);
         if (!existing) return s;
         if (slot < 0 || existing->time < oldest) {
@@ -2215,7 +2217,7 @@ int32_t Game::rotatingSlot(int32_t start, int32_t count) {
             oldest = existing->time;
         }
     }
-    return slot;
+    return slot < 0 ? start : slot;
 }
 
 void Game::autosave() {

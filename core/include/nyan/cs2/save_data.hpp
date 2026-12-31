@@ -63,6 +63,9 @@ public:
     explicit SaveStore(std::filesystem::path dir = {});
 
     bool exists(int32_t slot);
+    // A slot whose file cannot be read (damaged, or a newer version's). It counts as empty; what is saved there next
+    // leaves the old file beside it as <name>.unread.
+    bool unread(int32_t slot);
     // Header data of a slot (time, strings, thumbnail); null if empty. The resume point inside is
     // based on frame 0; use resume() to restore.
     const SaveFile* get(int32_t slot);
@@ -87,8 +90,11 @@ private:
         std::optional<Bytes> raw;      // encoded (frame 0 based)
         std::optional<SaveFile> file;  // decoded at frame 0
         uint64_t version = 0;
+        bool unread = false;
     };
     Entry& entry(int32_t slot);
+    Entry& replace(int32_t slot);  // the slot, to be given other contents
+    void keepUnread(const std::filesystem::path& p) const;
     std::filesystem::path pathOf(int32_t slot) const;
     void writeFile(const std::filesystem::path& p, const Bytes& data) const;
 
