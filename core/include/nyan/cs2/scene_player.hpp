@@ -139,6 +139,8 @@ public:
     // `wait tag <name>` with no frames given and no mark found: how long it waits (sscript's own
     // default: 120 in the 2.6.1.90 games' scripts, 0 in the older ones').
     void setWaitTagFrames(int32_t n) { waitTagFrames_ = n; }
+    // The frames `rdraw`'s old picture stays before its time counts (see commit): 1 or 3 by the engine's version.
+    void setDrawDelay(uint32_t n) { drawDelay_ = n; }
     // The sound command of the sscripts before 2.6.1.72 (Fruit's): `end` keeps the channel's `vol`
     // level, and two or three numbers after a sound's name are its position, not a pan and a time.
     // Their line runner also drops every channel's `vol` level, looping or not (forgetChannelLevels),
@@ -202,9 +204,8 @@ public:
     void advance();
     // Skipping (skip mode, the held key, Skip to Next Option): sscript's per-frame update
     // (Nekopara 0x0888aa) stops the group-0 motions of every slot each frame while the engine's
-    // skip flag m[0x8000009c] is up (0x08a765: natives 310 / 313 with 0), unless a screen
-    // transition is running (0x0b984d), so classic motions land on their end values at once and
-    // mc* / m2* ones run on.
+    // skip flag m[0x8000009c] is up (0x08a765: natives 310 / 313 with 0), so classic motions land
+    // on their end values at once and mc* / m2* ones run on (see endEffects for the rest).
     void setSkipping(bool on) { skipping_ = on; }
     // The skipping (and the text at once) comes from sscript's skip test alone: skip mode and the
     // held Force Skip key, not Skip to Next Option. sscript asks the test at each use (Nekopara
@@ -768,6 +769,8 @@ private:
     void resetAfterScreen();
     void markImageGroups(Layer layer, int32_t index, const std::string& word, bool m2);
     void finishClassicMotions(Stage& st);
+    // Everything a click on a page, auto and skipping end, in the scene step of frame `step`.
+    void endEffects(uint64_t step);
     void noteValueMotion(Plane& p, const std::string& what, bool m2, uint64_t at, const std::vector<std::string>& args);
     StageImage* slot(Layer layer, int32_t index, bool create);
     // A slot's record as a clear leaves it (its default plane and position).
@@ -829,6 +832,7 @@ private:
     std::map<std::string, uint64_t> voiceLengths_;
     uint64_t voiceLength(const std::string& voice);
     int32_t waitTagFrames_ = 120;
+    uint32_t drawDelay_ = 3;
     std::string language_, subLanguage_;
     EmoteProfiles emoteProfiles_;
     std::map<std::string, std::weak_ptr<const EmoteModel>> emoteModels_;
@@ -923,8 +927,10 @@ private:
     // Transitions for the next commit: the screen's (`rdraw`, `rwipe`, ...) and the planes' (`draw`, `wipe`, ...).
     Transition nextTransition_;
     std::vector<Transition> nextPlaneFades_;
-    // The running transition's old picture, to be drawn again at the next commit (startsRender).
+    // The running transition's old picture, to be drawn again at the next commit (startsRender); or the stage as
+    // endEffects left it in the step of frame endedAt_, for that frame only.
     std::shared_ptr<const Stage> oldAgain_;
+    uint64_t endedAt_ = 0;
     std::shared_ptr<const Stage> oldPicture() const;
     // Whether a render transition's keyword may start one now.
     bool startsRender();

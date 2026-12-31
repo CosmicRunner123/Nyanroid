@@ -701,7 +701,7 @@ int32_t mosaicLevelAt(const std::vector<MosaicLevel>& levels, uint32_t t) {
 
 bool moves(const Stage& stage, uint64_t frame) {
     const Transition& tr = stage.transition;
-    if (tr.active(frame) && tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic && tr.kind != Transition::Kind::Mosaic) return true;
+    if (tr.active(frame) && frame >= tr.start + tr.delay && tr.frames > 1 && tr.kind != Transition::Kind::FadeMosaic && tr.kind != Transition::Kind::Mosaic) return true;
     if (std::any_of(stage.planeFades.begin(), stage.planeFades.end(), [&](const Transition& f) { return f.active(frame) && f.frames > 1; }))
         return true;
     auto any = [&](const auto& object, uint64_t at, bool turns) {

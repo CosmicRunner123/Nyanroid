@@ -3032,7 +3032,7 @@ void StageRenderer::commit(const cs2::Transition& tr) {
 }
 
 bool StageRenderer::mixes(const cs2::Transition& tr, uint64_t frame) const {
-    return havePrev_ && tr.kind != cs2::Transition::Kind::Cut && tr.frames > 0 && frame < tr.start + tr.frames;
+    return havePrev_ && tr.active(frame);
 }
 
 void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
@@ -3056,12 +3056,13 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     int kind = 0;
     if (mixing) {
         // (One of a single frame is a jump.)
-        t = (static_cast<float>(at.frame - tr.start) + (tr.frames > 1 ? at.part : 0.0f)) / static_cast<float>(tr.frames);
+        const float part = tr.frames > 1 && at.frame >= tr.start + tr.delay ? at.part : 0.0f;
+        t = std::min(1.0f, (static_cast<float>(tr.elapsed(at.frame)) + part) / static_cast<float>(tr.frames));
         kind = tr.kind == cs2::Transition::Kind::Fade ? 1 : 2;
     }
     if (mosaics) {
         bindPlain(mix);
-        mosaic(tr, static_cast<uint32_t>(at.frame - tr.start), mix);
+        mosaic(tr, static_cast<uint32_t>(tr.elapsed(at.frame)), mix);
         if (at.part <= 0) displayed_ = true;
         return;
     }
@@ -3099,7 +3100,7 @@ void StageRenderer::composite(const cs2::Stage& stage, cs2::Moment at) {
     glActiveTexture(GL_TEXTURE0);
     if (pageFlip) drawPageFlip(tr, t);
     if (cellFlip) drawCellFlip(tr, t);
-    if (breaking) drawBreak(tr, at.frame - tr.start, tr.frames > 1 ? at.part : 0.0f);
+    if (breaking) drawBreak(tr, tr.elapsed(at.frame), tr.frames > 1 && at.frame >= tr.start + tr.delay ? at.part : 0.0f);
     if (at.part <= 0) displayed_ = true;
 }
 
@@ -3111,10 +3112,7 @@ void StageRenderer::dropMosaic() {
     mosaicLevels_.clear();
 }
 
-void StageRenderer::mosaic(const cs2::Transition& tr, uint32_t elapsed, const Target& mix) {
-    // Both keep their pictures from the start (cs2::mosaicLevels), the new screen's too for `rwmos`, whatever
-    // the stage does meanwhile; `rfmos` fades over the live one.
-    const int W = opt_.virtualWidth, H = opt_.virtualHeight;
+void StageRenderer::drawMosaic(GLuint src, int sw, int sh, GLuint fbo, int w, int h, int block, float alpha) {
     if (!mosaicProgram_) mosaicProgram_ = link(kTransitionVs, kMosaicFs);
     glDisable(GL_BLEND);
     glUseProgram(mosaicProgram_);
@@ -3122,49 +3120,55 @@ void StageRenderer::mosaic(const cs2::Transition& tr, uint32_t elapsed, const Ta
     glUniform1i(uniform("uSrc"), 0);
     glUniform1i(uniform("uNext"), 1);
     glBindVertexArray(emptyVao_);
-    auto draw = [&](GLuint src, int sw, int sh, GLuint fbo, int w, int h, int block, float alpha) {
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        glViewport(0, 0, w, h);
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, scene_.tex);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, src);
-        glUniform2i(uniform("uSrcSize"), sw, sh);
-        glUniform2i(uniform("uSize"), w, h);
-        glUniform1i(uniform("uBlock"), block);
-        glUniform1f(uniform("uAlpha"), alpha);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-    };
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, w, h);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, scene_.tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, src);
+    glUniform2i(uniform("uSrcSize"), sw, sh);
+    glUniform2i(uniform("uSize"), w, h);
+    glUniform1i(uniform("uBlock"), block);
+    glUniform1f(uniform("uAlpha"), alpha);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+}
+
+void StageRenderer::makeMosaic(const cs2::Transition& tr, int32_t picture) {
+    // Both keep their pictures from the start (cs2::mosaicLevels), the new screen's too for `rwmos`, whatever
+    // the stage does meanwhile; `rfmos` fades over the live one.
+    const int W = opt_.virtualWidth, H = opt_.virtualHeight;
     if (mosaicLevels_.empty() || mosaicStart_ != tr.start) {
         dropMosaic();
         mosaicStart_ = tr.start;
         mosaicLevels_ = cs2::mosaicLevels(tr, W, H);
         mosaicPictures_.resize(mosaicLevels_.size());
-        auto make = [&](size_t k, GLuint src, int sw, int sh) {
-            const auto& l = mosaicLevels_[k];
-            sizeTarget(mosaicPictures_[k], l.w, l.h);
-            draw(src, sw, sh, mosaicPictures_[k].fbo, l.w, l.h, 0, 1.0f);
-        };
-        // Each from the one a step finer: the old screen's come in that order, the new one's from the end.
-        const size_t n = mosaicLevels_.size();
-        for (size_t k = 0; k < n && mosaicLevels_[k].picture == 0; ++k) {
-            if (k == 0) make(k, prev_.tex, W, H);
-            else make(k, mosaicPictures_[k - 1].tex, mosaicLevels_[k - 1].w, mosaicLevels_[k - 1].h);
-        }
-        for (size_t k = n; k-- > 0 && mosaicLevels_[k].picture == 1;) {
-            if (k + 1 == n) make(k, scene_.tex, W, H);
-            else make(k, mosaicPictures_[k + 1].tex, mosaicLevels_[k + 1].w, mosaicLevels_[k + 1].h);
-        }
     }
+    // Each from the one a step finer: the old screen's come in that order, the new one's from the end.
+    const size_t n = mosaicLevels_.size();
+    GLuint src = picture ? scene_.tex : prev_.tex;
+    int sw = W, sh = H;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t k = picture ? n - 1 - i : i;
+        const auto& l = mosaicLevels_[k];
+        if (l.picture != picture || mosaicPictures_[k].fbo) return;
+        sizeTarget(mosaicPictures_[k], l.w, l.h);
+        drawMosaic(src, sw, sh, mosaicPictures_[k].fbo, l.w, l.h, 0, 1.0f);
+        src = mosaicPictures_[k].tex, sw = l.w, sh = l.h;
+    }
+}
+
+void StageRenderer::mosaic(const cs2::Transition& tr, uint32_t elapsed, const Target& mix) {
+    const int W = opt_.virtualWidth, H = opt_.virtualHeight;
+    makeMosaic(tr, 0);
     const int32_t k = cs2::mosaicLevelAt(mosaicLevels_, elapsed);
     if (k < 0) {
-        draw(scene_.tex, W, H, mix.fbo, W, H, 0, 1.0f);
+        drawMosaic(scene_.tex, W, H, mix.fbo, W, H, 0, 1.0f);
     } else {
         const auto& l = mosaicLevels_[static_cast<size_t>(k)];
-        draw(mosaicPictures_[static_cast<size_t>(k)].tex, l.w, l.h, mix.fbo, W, H, tr.mosaicSoft || l.block == 1 ? 0 : l.block,
-             static_cast<float>(l.alpha) / 255.0f);
+        drawMosaic(mosaicPictures_[static_cast<size_t>(k)].tex, l.w, l.h, mix.fbo, W, H, tr.mosaicSoft || l.block == 1 ? 0 : l.block,
+                   static_cast<float>(l.alpha) / 255.0f);
     }
-    glBindVertexArray(0);
 }
 
 void StageRenderer::drawBreak(const cs2::Transition& tr, uint64_t elapsed, float part) {
@@ -5282,7 +5286,16 @@ void StageRenderer::render(const cs2::Stage& stage, cs2::Moment at, int width, i
     // The layers a render transition leaves out go over it whole, once the screens are mixed (Transition::depthTo).
     const float to = mixes(stage.transition, frame) ? stage.transition.depthTo : std::numeric_limits<float>::infinity();
     const bool above = to < std::numeric_limits<float>::infinity() && (facesShown_ || cs2::drawsOutside(stage, -1e9f, to, mplFaceFrom_));
-    drawScene(stage, at, -std::numeric_limits<float>::infinity(), above ? to : std::numeric_limits<float>::infinity());
+    const float below = above ? to : std::numeric_limits<float>::infinity();
+    // `rwmos` takes the new screen's pictures from the frame after its keyword (Cyanotype 0x0bdd60: native 859 in the
+    // update's third step), also where that frame was not drawn itself or this is a picture between two.
+    const cs2::Transition& tr = stage.transition;
+    if (tr.kind == cs2::Transition::Kind::Mosaic && mixes(tr, frame) && frame >= tr.start + std::min<uint32_t>(1, tr.delay) &&
+        (mosaicStart_ != tr.start || mosaicPictures_.empty() || !mosaicPictures_.back().fbo)) {
+        drawScene(stage, cs2::Moment{tr.start + std::min<uint32_t>(1, tr.delay)}, -std::numeric_limits<float>::infinity(), below);
+        makeMosaic(tr, 1);
+    }
+    drawScene(stage, at, -std::numeric_limits<float>::infinity(), below);
     composite(stage, at);
     if (above) {
         Target& mix = at.part > 0 ? between_ : display_;

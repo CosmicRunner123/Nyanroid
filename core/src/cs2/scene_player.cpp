@@ -1142,6 +1142,7 @@ void ScenePlayer::tick() {
         return a.second.player.expired() || (!has(shown_) && !has(pending_));
     });
     ++frame_;
+    if (endedAt_ && endedAt_ < frame_) oldAgain_.reset(), endedAt_ = 0;  // (a click's is given the frame to come)
     endSoundMotions(frame_);  // the last frame's sound update
     dropFinishedArcs(pending_, frame_);
     dropFinishedArcs(shown_, frame_);
@@ -1211,23 +1212,9 @@ void ScenePlayer::tick() {
     // The click's skip flag: a render transition up ends (on PC a click during one of Nekopara's
     // `rwipe` transitions showed the next screen at once). Skip mode and the held key raise it each frame
     // (0x08a670: the flag |= the skip test 0x016081; Fruit 0x064c0c, Nekopara 0x086f2e, Amakano 2 0x089bda).
-    if (skips()) {
-        // While the flag is up, sscript's per-frame skip (0x08a765 -> 0x0b79e1) closes each running
-        // render transition, effect kinds 2-8 (0x0b7101: natives 528 and 67, the record cleared):
-        // `rdraw`, `rwipe` / `rwipe2`, `rwmos`, `rfmos`, `wbreak`, `rpflip`, `rcflip`. The 2D ones
-        // (`draw`, `wipe`, `wipe2`, `wipe3`: planeFades) are not in that table and run on.
-        for (Stage* st : {&shown_, &pending_}) {
-            if (st->transition.active(frame_) && st->transition.render) st->transition.frames = 0;
-        }
-    }
-    // Skipping and the skip flag: the classic motions end at once (setSkipping; sscript's per-frame
-    // update 0x0888aa calls 0x08a765 while the flag is up), unless a render transition holds them
-    // (0x0b984d reads only the render effects' records, kinds 2-8, by their phase; fitted: any
-    // part of one while it runs). A 2D `draw` / `wipe` does not.
-    if (skips() && !(shown_.transition.active(frame_) && shown_.transition.render)) {
-        finishClassicMotions(pending_);
-        finishClassicMotions(shown_);
-    }
+    // The classic motions and the planes' effects end with it (sscript's per-frame update, Nekopara 0x0888aa,
+    // Cyanotype 0x08c213).
+    if (skips()) endEffects(frame_);
     // The 2D transitions over by now (0x09ca3e clears their marks on the plane).
     for (Stage* st : {&shown_, &pending_}) std::erase_if(st->planeFades, [&](const Transition& f) { return !f.active(frame_); });
     // The waits with the flag up (Nekopara's per-frame checks 0x085dd6): its first use is the
@@ -1318,6 +1305,29 @@ bool ScenePlayer::startsRender() {
     return false;
 }
 
+void ScenePlayer::endEffects(uint64_t step) {
+    // What a page that is left (a click, auto, skipping: the scene step's end, Cyanotype 0x08a5da) and the skip flag
+    // end, in one call (Cyanotype 0x08e1d1, Nekopara 0x08a765, Fruit 0x067d78): each object's group 0 motions, its 2D
+    // effects (`draw`, `wipe`, `wipe2`, `wipe3`: the mark at +292, Cyanotype 0x0a0b7f, their tasks closed by 0x09feba) and
+    // the render transition (effect kinds 2-8: Cyanotype 0x0bcdbd, Nekopara 0x0b79e1). All of it or, while the
+    // transition is still being set up (Cyanotype 0x0bec29, Nekopara 0x0b984d, by its record's phase), nothing: the keyword's own update
+    // and that of its frame take the first two steps (0x0bd061), so in the frame after only `rwipe` (phases 1-3) and
+    // `rwmos` (1-4, another frame) are. (Fruit's and Ikinari's `rwipe` is through a frame sooner; not followed.)
+    const Transition& tr = shown_.transition;
+    if (tr.up(frame_)) {
+        const uint64_t setup = tr.kind == Transition::Kind::Wipe ? 1 : tr.kind == Transition::Kind::Mosaic ? 2 : 0;
+        if (step <= tr.start + setup) return;
+    }
+    const bool running = tr.up(frame_) || !animationsDone();
+    for (Stage* st : {&pending_, &shown_}) {
+        if (st->transition.render) st->transition.frames = 0;
+        st->planeFades.clear();
+        finishClassicMotions(*st);
+    }
+    // The next transition's old picture is drawn from this (see Transition::pictured), not from what was on screen.
+    if (running) oldAgain_ = oldPicture(), endedAt_ = step;
+}
+
 std::shared_ptr<const Stage> ScenePlayer::oldPicture() const {
     auto from = std::make_shared<Stage>(shown_);
     from->transition = Transition{};
@@ -1348,7 +1358,7 @@ void ScenePlayer::planeEffect(Transition t) {
 bool ScenePlayer::renderTransitionUp() const {
     // sscript 0x0bce46 (Cyanotype): any of the effect records 2-8 (the render transitions) holds
     // a task, from its keyword on until the task ends; one asked for this frame counts too.
-    return (shown_.transition.render && shown_.transition.active(frame_)) ||
+    return shown_.transition.up(frame_) ||
            (nextTransition_.render && nextTransition_.kind != Transition::Kind::Cut);
 }
 
@@ -1583,18 +1593,14 @@ void ScenePlayer::advance() {
             dramaVoice_ = false;  // the advance's resets (Cyanotype 0x0cfe50: m[0x2ba54])
             // The advance (a click, auto or skip) ends the scene step there (Amakano 1 0x0827a3,
             // states -6 / -9: local 24), and the step's end stops every object's group 0 motions
-            // (0x082eb4 -> 0x086747: native 310, then native 313 with 0) unless a render transition
-            // holds them (0x0b4c5d: effect records 2-8 by their phase). The main loop then runs the
-            // update (0x0c0354 -> 0x082f11), where they take their end values, before any later
-            // line. Every sscript has it (Fruit 0x064741, Nekopara 0x086776, Amakano 2 0x089422).
+            // (0x082eb4 -> 0x086747: native 310, then native 313 with 0), and what else runs (endEffects).
+            // The main loop then runs the update (0x0c0354 -> 0x082f11), where they take their end
+            // values, before any later line. Every sscript has it (Fruit 0x064741, Nekopara 0x086776, Amakano 2 0x089422).
             // So `pl <n> stop` and a bare `pl <n>` after the click find nothing running and put the
             // planes back whole: in Amakano 1 a 6-second pan clicked through ends at once at the
             // click and the reset brings the backdrop home, as on PC; kept running, it held its end
             // through the reset, the backdrop high.
-            if (!(shown_.transition.active(frame_) && shown_.transition.render)) {
-                finishClassicMotions(pending_);
-                finishClassicMotions(shown_);
-            }
+            endEffects(frame_ + 1);  // the click is this step's, before its tick
             // The window hears the click before the next lines run (see WindowEvent).
             windowEvents_.push_back({WindowEvent::Kind::Click, inputClears_, {}, {}});
             state_ = State::Running;
@@ -1720,7 +1726,7 @@ bool ScenePlayer::animationsDone(uint64_t at) const {
     // (0x0bce46), or a slot with a group-0 motion or a 2D effect running (0x08de04: native 310 with group 0,
     // 0x0a0b7f the slot's effect marks). The mc* (looping) and m2* motions are group 1 and do not hold it: Cyanotype pans its background
     // with `m2move 1800` and goes on at once.
-    if (shown_.transition.active(at)) return false;
+    if (shown_.transition.up(at)) return false;
     if (std::any_of(shown_.planeFades.begin(), shown_.planeFades.end(), [&](const Transition& f) { return f.active(at); })) return false;
     if (!shown_.window.alpha.done(at)) return false;
     auto oneShotRunning = [&](const std::vector<Motion>& ms) {
@@ -1779,7 +1785,7 @@ void ScenePlayer::commit() {
     Transition t = nextTransition_;
     const Transition& running = shown_.transition;
     const uint64_t id = running.id + 1;
-    if (t.kind == Transition::Kind::Cut && running.render && running.active(frame_)) {
+    if (t.kind == Transition::Kind::Cut && running.up(frame_)) {
         // A render transition goes on while the stage under it changes (see Transition).
         t = running;
         if (oldAgain_) {
@@ -1791,9 +1797,14 @@ void ScenePlayer::commit() {
     } else {
         t.start = frame_;
         t.pictured = id;
-        if (t.render && drawsOutside(shown_, t.depthFrom, t.depthTo, layout_.mplFaceFrom)) {
-            // What was on screen holds layers this one leaves out.
-            t.from = oldPicture();
+        // Its record is made in the keyword's frame F and goes one step a frame (Cyanotype 0x0bd061; the keyword calls it
+        // once itself): the task starts in F + 1, `rwmos` and `rfmos`, two steps longer, in F + 3. Its time counts from
+        // there, `rdraw`'s in the newer exes from its third picture. Until then its callback draws the old picture.
+        using Kind = Transition::Kind;
+        t.delay = !t.render ? 0 : t.kind == Kind::Fade ? drawDelay_ : t.kind == Kind::Mosaic || t.kind == Kind::FadeMosaic ? 3 : 1;
+        if (t.render && (oldAgain_ || drawsOutside(shown_, t.depthFrom, t.depthTo, layout_.mplFaceFrom))) {
+            // What was on screen holds layers this one leaves out, or what has just been ended (endEffects).
+            t.from = oldAgain_ ? oldAgain_ : oldPicture();
             t.redrawn = true;
             t.fromFrame = frame_ > 0 ? frame_ - 1 : 0;
         }
@@ -1801,8 +1812,7 @@ void ScenePlayer::commit() {
     t.id = id;
     std::vector<Transition> planeFades = std::move(shown_.planeFades);
     shown_.planeFades.clear();
-    // With the skip flag up the update that would start a 2D effect drops it (0x09cae9; Fruit 0x073540, Nekopara 0x098802);
-    // one that runs already goes on.
+    // With the skip flag up the update that would start a 2D effect drops it (0x09cae9; Fruit 0x073540, Nekopara 0x098802).
     if (skips()) nextPlaneFades_.clear();
     if (!nextPlaneFades_.empty()) {
         // Each starts from its plane as it is now.
@@ -5318,7 +5328,7 @@ void ScenePlayer::markImageGroups(Layer layer, int32_t index, const std::string&
 }
 
 void ScenePlayer::finishClassicMotions(Stage& st) {
-    // 0x08a765 -> native 313 with 0: the stop flag on group 0, so the classic one-shots take their
+    // Nekopara 0x08a765 -> native 313 with 0: the stop flag on group 0, so the classic one-shots take their
     // end values at their next update (see `stop`); the group 1 ones are left running. sscript's
     // main loop (Amakano 1 0x0c0022) runs the scene step (0x081e26), whose end raises the flag
     // (0x082ed7 -> 0x086747), and then the update (0x082f11), whose motions (native 307) end there.

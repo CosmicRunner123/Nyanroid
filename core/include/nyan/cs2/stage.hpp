@@ -649,8 +649,8 @@ struct TextReveal {
 // How newly committed stage contents replace what was on screen.
 struct Stage;
 
-// A render transition's task runs by itself: it goes on whatever the story does meanwhile (its end is only the
-// task's, Cyanotype 0x0b79e1 with the skip flag up apart), the new stage changing under it.
+// A render transition's task runs by itself: it goes on over the lines after it, the new stage changing under it, until
+// its time is over or a page is left or skipped (ScenePlayer::endEffects).
 struct Transition {
     enum class Kind : uint8_t { Cut, Fade, Wipe, Mosaic, PageFlip, Break, FadeMosaic, CellFlip };
     Kind kind = Kind::Cut;
@@ -698,12 +698,25 @@ struct Transition {
     // commit). -1: the whole screen.
     int32_t plane = -1;
     // One of sscript's render transitions (`rdraw`, `rwipe` / `rwipe2`, `rwmos`, `rfmos`, `wbreak`,
-    // `rpflip`, `rcflip`: its effect kinds 2-8), which the skip flag ends; the 2D ones (`draw`, `wipe`, `wipe2`,
-    // `wipe3`: Stage::planeFades) run on.
+    // `rpflip`, `rcflip`: its effect kinds 2-8); the others are the 2D ones (`draw`, `wipe`, `wipe2`, `wipe3`:
+    // Stage::planeFades).
     bool render = false;
+    // A render transition's frames from its keyword to the frame its time counts from; the old picture shows until
+    // then (ScenePlayer::commit).
+    uint32_t delay = 0;
     std::shared_ptr<const Stage> from;
 
-    bool active(uint64_t now) const { return kind != Kind::Cut && now < start + frames; }
+    // The frames of its time gone by.
+    uint64_t elapsed(uint64_t now) const { return now > start + delay ? now - start - delay : 0; }
+    // Whether it is part of the picture. (`rwmos` still shows a mosaic when its time is over, the others nothing of the
+    // old screen: Cyanotype 0x504320 / 0x504500.)
+    bool active(uint64_t now) const {
+        return kind != Kind::Cut && frames > 0 && now < start + delay + frames + (render && kind == Kind::Mosaic ? 1 : 0);
+    }
+    // Whether the scene still finds a render transition up (sscript 0x0bce46, Cyanotype): its callback clears the task's
+    // running mark as it draws the last picture (0x501a30, step 5), and the update of the frame after, which runs behind
+    // that frame's lines, drops the record (0x0bd76d: native 520, then 0x0bc4dd).
+    bool up(uint64_t now) const { return render && kind != Kind::Cut && frames > 0 && now < start + delay + frames + 2; }
 };
 
 // Snapshot of everything the renderer needs to draw a frame.

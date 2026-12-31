@@ -58,6 +58,10 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     // The window face banks start at `mpl 8` in Nekopara's sscript (2.6.1.76; objects 75 on) and at
     // `mpl 10` in Amakano's (2.6.1.90; 77 on): the sscript constant, gated on the engine's version.
     player_.setMplFaceFrom(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 8 : 10);
+    // From 2.6.1.90 on `rdraw`'s callback starts its time again at each of its first three pictures (step 1: Cyanotype
+    // 0x501a78, Yukikoi 0x552238, Amakano 2 Perfect Edition 0x58aec8, Happiness 2 0x5012a8; no older exe has it, nor
+    // any other transition).
+    player_.setDrawDelay(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 1 : 3);
     player_.setWaitTagFrames(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 0 : 120);
     // The voice check (Cyanotype 0xa8833, REBELLIONS 0x08f5db): its <VOICE> entry not muted by
     // `voiceoff`, then the config's play for its character (native 606).
