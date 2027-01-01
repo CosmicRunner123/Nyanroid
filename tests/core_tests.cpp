@@ -9768,20 +9768,36 @@ void testEmoteJumps() {
     CHECK_EQ((!p.ahead(5)), true);
 }
 
-// CatSystem2: the exchange of red and blue after the JPEG decoder, in the two forms that the engines have.
+// CatSystem2: the exchange of red and blue after the JPEG decoder, in the two forms that the engines
+// have, whatever registers hold the pixel.
 void testJpegColourOrder() {
-    nyan::Bytes exe(4096, 0x90);
-    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), false);
-    const uint8_t loop[] = {0x8a, 0x54, 0x30, 0x02, 0x30, 0x14, 0x30, 0x8a, 0x0c, 0x30, 0x30,
-                            0x4c, 0x30, 0x02, 0x8a, 0x4c, 0x30, 0x02, 0x30, 0x0c, 0x30};
-    std::copy(std::begin(loop), std::end(loop), exe.begin() + 1000);
-    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), true);
-    exe.resize(1000 + sizeof loop - 1);  // cut short
-    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), false);
-    const uint8_t wide[] = {0x0f, 0xb6, 0x4c, 0x17, 0x02, 0x0f, 0xb6, 0x04, 0x3a, 0x33, 0xc1, 0x88, 0x04,
-                            0x3a, 0x0f, 0xb6, 0xc0, 0x33, 0xc1, 0x30, 0x04, 0x3a, 0x88, 0x44, 0x17, 0x02};
-    std::copy(std::begin(wide), std::end(wide), exe.begin() + 100);
-    CHECK_EQ(nyan::cs2::exchangesJpegColours(exe), true);
+    using nyan::Bytes;
+    auto found = [](const Bytes& code, size_t cut = 0) {
+        Bytes exe(4096, 0x90);
+        std::copy(code.begin(), code.end(), exe.begin() + 1000);
+        if (cut) exe.resize(1000 + code.size() - cut);
+        return nyan::cs2::exchangesJpegColours(exe);
+    };
+    CHECK_EQ(found({}), false);
+    // mov al, [ecx + 2]; xor [ecx], al; mov dl, [ecx]; xor [ecx + 2], dl; mov al, [ecx + 2]; xor [ecx], al
+    const Bytes bytes = {0x8a, 0x41, 2, 0x30, 0x01, 0x8a, 0x11, 0x30, 0x51, 2, 0x8a, 0x41, 2, 0x30, 0x01};
+    CHECK_EQ(found(bytes), true);
+    CHECK_EQ(found(bytes, 1), false);  // cut short
+    Bytes other = bytes;
+    other[4] = 0x03;  // xor [ebx], al: not the same pixel
+    CHECK_EQ(found(other), false);
+    other = bytes;
+    other[2] = 1;  // green
+    CHECK_EQ(found(other), false);
+    // movzx ebx, [esi + ecx + 2]; movzx edx, [ecx + esi]; xor edx, ebx; mov [esi + ecx], dl; movzx edx, dl;
+    // xor edx, ebx; xor [esi + ecx], dl; mov [ecx + esi + 2], dl
+    const Bytes wide = {0x0f, 0xb6, 0x5c, 0x0e, 2, 0x0f, 0xb6, 0x14, 0x31, 0x33, 0xd3, 0x88, 0x14, 0x0e,
+                        0x0f, 0xb6, 0xd2, 0x33, 0xd3, 0x30, 0x14, 0x0e, 0x88, 0x54, 0x31, 2};
+    CHECK_EQ(found(wide), true);
+    CHECK_EQ(found(wide, 1), false);
+    other = wide;
+    other[25] = 1;
+    CHECK_EQ(found(other), false);
 }
 
 int main() {

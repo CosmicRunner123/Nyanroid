@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "nyan/cs2/blowfish.hpp"
+#include "nyan/cs2/hg_image.hpp"
 #include "nyan/cs2/pe_resources.hpp"
 
 namespace nyan::cs2 {
@@ -81,6 +82,7 @@ std::optional<VCodes> findVCodes(const GameFolder& folder, bool traits) {
                 for (char16_t c : std::u16string_view(kLanguage)) wide.push_back(static_cast<uint8_t>(c)), wide.push_back(static_cast<uint8_t>(c >> 8));
                 codes->languageTables = holds(wide.data(), wide.size());
                 codes->fileVersion = peFileVersion(SpanFile(image));
+                codes->jpegRedFirst = exchangesJpegColours(image);
                 return codes;
             }
         } catch (const Error&) {

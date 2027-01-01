@@ -55,7 +55,6 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     loadSoundConf();
     loadNameTable();
     loadEngineVersion();
-    loadJpegOrder();
     // The window face banks start at `mpl 8` in Nekopara's sscript (2.6.1.76; objects 75 on) and at
     // `mpl 10` in Amakano's (2.6.1.90; 77 on): the sscript constant, gated on the engine's version.
     player_.setMplFaceFrom(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 8 : 10);
@@ -369,28 +368,20 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     loadDictionary();
 }
 
-void Game::loadJpegOrder() {
-    bool redFirst = false;
-    for (const auto& n : folder_->list()) {
-        const std::string l = toLowerAscii(n);
-        if (redFirst || (!l.ends_with(".exe") && !l.ends_with(".bin"))) continue;
-        auto f = folder_->open(n);
-        if (!f || f->size() < 1u << 20 || f->size() > 64u << 20) continue;  // launchers; installers
-        redFirst = exchangesJpegColours(f->readAll());
-    }
-    setJpegRedFirst(redFirst);
-}
-
 void Game::loadEngineVersion() {
     // The engine is the game's main executable (sometimes shipped as .bin behind a small launcher):
     // the one the archive codes came from (Happiness 2 ships a far larger updater), else the largest
     // top-level program with a version resource. Launchers, boot menus and uninstallers are far
     // smaller.
+    // Only that one says how the JPEG pictures are stored: installers beside it can have the
+    // exchange where the engine has none (Amakano+'s setup.exe).
+    setJpegRedFirst(assets_.vcodes() && assets_.vcodes()->jpegRedFirst);
     if (const auto& codes = assets_.vcodes()) {
         engineVersion_ = codes->fileVersion;
         if (engineVersion_) return;
     }
     uint64_t best = 0;
+    std::string engine;
     for (const auto& n : folder_->list()) {
         std::string l = toLowerAscii(n);
         if (!l.ends_with(".exe") && !l.ends_with(".bin")) continue;
@@ -399,8 +390,11 @@ void Game::loadEngineVersion() {
         if (uint64_t v = peFileVersion(*f)) {
             best = f->size();
             engineVersion_ = v;
+            engine = n;
         }
     }
+    if (assets_.vcodes() || engine.empty()) return;
+    if (auto f = folder_->open(engine)) setJpegRedFirst(exchangesJpegColours(f->readAll()));
 }
 
 void Game::syncTheme() {
