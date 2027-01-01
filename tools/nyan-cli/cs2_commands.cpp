@@ -266,7 +266,7 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
              const std::vector<std::string>& assigns) {
     DirectoryGameFolder folder(dir);
     AssetIndex index = AssetIndex::load(folder);
-    Bytes file = index.read(name);
+    Bytes file = index.read(cs2::EmoteProfiles::modelFile(name));
     std::ifstream lib(fs::path(dir) / "emotedriver.dll", std::ios::binary);
     Bytes dll((std::istreambuf_iterator<char>(lib)), {});
     uint32_t key = 0;
@@ -277,7 +277,7 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
         }
     }
     std::printf("key %u\n", key);
-    auto model = EmoteModel::load(file, key);
+    auto model = EmoteModel::load(file, key, cs2::EmoteProfiles::modelStart(name));
     if (!model) {
         std::fprintf(stderr, "not an E-mote model\n");
         return 1;
@@ -343,6 +343,7 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
         }
     };
     for (const auto& d : pose.draws) {
+        if (d.maskOnly) continue;
         const int g = EmoteModel::kGrid;
         for (int j = 0; j < g; ++j) {
             for (int i = 0; i < g; ++i) {

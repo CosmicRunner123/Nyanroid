@@ -49,8 +49,9 @@ inline std::string psbArray(const std::vector<uint32_t>& v) {
     return out;
 }
 
-// A version 2 file (nothing encrypted) with one resource.
-inline std::string psbFile(const Psb& root, const std::string& resource) {
+// A version 2 file (nothing encrypted) with its resources. `bare`: its own length left at 0, as the oldest files
+// have it.
+inline std::string psbFile(const Psb& root, const std::vector<std::string>& resources, bool bare = false) {
     std::map<std::string, uint32_t> names;
     std::vector<std::string> strings;
     auto collect = [&](auto& self, const Psb& v) -> void {
@@ -124,13 +125,18 @@ inline std::string psbFile(const Psb& root, const std::string& resource) {
     std::string text;
     for (const auto& s : strings) at.push_back(static_cast<uint32_t>(text.size())), text += s + '\0';
     const std::string nameTable = psbArray(offsets) + psbArray(nodes) + psbArray(ends);
-    const std::string parts[] = {nameTable, psbArray(at), text, tree, psbArray({0}),
-                                 psbArray({static_cast<uint32_t>(resource.size())}), resource};
+    std::vector<uint32_t> places, sizes;
+    std::string resource;
+    for (const auto& one : resources) {
+        places.push_back(static_cast<uint32_t>(resource.size())), sizes.push_back(static_cast<uint32_t>(one.size()));
+        resource += one;
+    }
+    const std::string parts[] = {nameTable, psbArray(at), text, tree, psbArray(places), psbArray(sizes), resource};
     uint32_t start[8] = {56};
     for (int k = 0; k < 7; ++k) start[k + 1] = start[k] + static_cast<uint32_t>(parts[k].size());
     std::string out("PSB\0\2\0\0\0", 8);
     // Its own length; the names, strings, their text; the resource's place and length, itself; the tree.
-    for (uint32_t v : {56u, start[0], start[1], start[2], start[4], start[5], start[6], start[3], 0u, 0u, 0u, 0u}) le32(out, v);
+    for (uint32_t v : {bare ? 0u : 56u, start[0], start[1], start[2], start[4], start[5], start[6], start[3], 0u, 0u, 0u, 0u}) le32(out, v);
     for (const auto& p : parts) out += p;
     return out;
 }
@@ -211,7 +217,68 @@ inline std::string emoteModel(int red) {
                                               {"variableList", variables},
                                               {"timelineControl", List{idle, nod}},
                                               {"hairControl", List{pend}}}}},
-                   pixels);
+                   {pixels});
+}
+
+// An older model: no metadata, its base motion ("one|base") named by the caller, a source per group of parts with
+// its own texture, and another character ("two") in the same file. Its layers, each a 16 x 16 square unless said:
+//   big      at 10, 20, twice as wide, turned over; under it `small` at 4, 0, which takes no zoom from it, and
+//            `plain`, the same place, which takes all
+//   ghost    unseen and 500 away, but passed over: `kept` under it is at 0, 40
+//   eased    from 0 to 100 over `way` 0..10 along a curve that is a quarter of the way at the half
+//   window   a clip of 32 x 32 about 200, 0; `seen` under it
+//   white    a mask, unseen itself; under `lid` (masked by it, and by nothing of another showing) `iris`
+//   hole     a cut-out with `lash` under it
+//   eyes     the motion with white, lid and iris shown twice, 300 apart
+//   tail     a motion that runs by itself: 0 to 40 over 20 frames, and around
+inline std::string oldEmoteModel(bool bare) {
+    auto key = [](double time, int type, Object content) {
+        return Psb(Object{{"time", time}, {"type", type}, {"content", std::move(content)}});
+    };
+    auto at = [](double x, double y, const char* src = nullptr, const char* icon = nullptr, Object more = {}) {
+        more.emplace("coord", List{x, y, 0});
+        if (src) more.emplace("src", src), more.emplace("icon", icon);
+        return more;
+    };
+    auto layer = [](const char* label, int type, List frames, List children = {}, Object more = {}) {
+        more.insert({{"label", label}, {"type", type}, {"frameList", std::move(frames)}, {"children", std::move(children)}});
+        return Psb(std::move(more));
+    };
+    const Psb small = layer("small", 0, {key(0, 2, at(4, 0, "skin", "s"))}, {}, {{"inheritMask", 0x1fc & ~0x60}});
+    const Psb plain = layer("plain", 0, {key(0, 2, at(4, 0, "skin", "s"))});
+    const Psb big = layer("big", 0, {key(0, 2, at(10, 20, "skin", "s", {{"zx", 2}, {"fx", 1}}))}, {small, plain});
+    const Psb kept = layer("kept", 0, {key(0, 2, at(0, 40, "skin", "s"))});
+    const Psb ghost = layer("ghost", 0, {key(0, 2, at(500, 0, "skin", "s", {{"opa", 0}}))}, {kept}, {{"inheritMask", 0x1fc | 0x400000}});
+    const Psb eased = layer("eased", 0, {key(0, 3, at(0, 0, "skin", "s", {{"ccc", 0}})), key(10, 2, at(100, 0, "skin", "s"))}, {}, {{"parameterize", 0}});
+    const Psb seen = layer("seen", 0, {key(0, 2, at(10, 0, "skin", "s"))});
+    const Psb window = layer("window", 7, {key(0, 2, at(200, 0))}, {seen});
+    const Psb lash = layer("lash", 0, {key(0, 2, at(0, 0, "skin", "s"))});
+    const Psb hole = layer("hole", 0, {key(0, 2, at(0, 90, "grey", "s"))}, {lash}, {{"stencilType", 2}});
+    const Psb white = layer("white", 0, {key(0, 2, at(0, 0, "mask", "s", {{"opa", 0}}))});
+    const Psb iris = layer("iris", 0, {key(0, 2, at(2, 0, "skin", "s"))});
+    const Psb lid = layer("lid", 12, {key(0, 2, at(0, 0))}, {iris}, {{"stencilType", 5}, {"stencilCompositeMaskLayerList", List{"white"}}});
+    const Psb left = layer("left", 3, {key(0, 2, at(-150, 0, "one", "eye"))}), right = layer("right", 3, {key(0, 2, at(150, 0, "one", "eye"))});
+    const Psb tail = layer("tail", 3, {key(0, 2, at(0, -90, "one", "wag"))});
+    const Psb tip = layer("tip", 0, {key(0, 3, at(0, 0, "skin", "s")), key(20, 2, at(40, 0, "skin", "s"))});
+    const Psb other = layer("other", 0, {key(0, 2, at(0, 0, "coat", "s"))});
+    const Psb way = Object{{"id", "way"}, {"rangeBegin", 0}, {"rangeEnd", 10}, {"division", 10}};
+    auto source = [](int resource, const char* type, int size) {
+        const Object icon{{"left", 0}, {"top", 0}, {"width", 16}, {"height", 16}, {"originX", 8}, {"originY", 8}};
+        return Psb(Object{{"icon", Object{{"s", icon}}},
+                          {"texture", Object{{"width", size}, {"height", size}, {"type", type}, {"pixel", Psb::resource(resource)}}}});
+    };
+    std::string skin, grey;
+    for (int k = 0; k < 16 * 16; ++k) skin += "\x10\x20\x30\xFF", grey += "\x50\x60";
+    return psbFile(Object{{"source", Object{{"skin", source(0, "RGBA8", 16)}, {"grey", source(1, "A8L8", 16)}, {"mask", source(2, "A8", 16)},
+                                            {"coat", source(3, "A8", 64)}}},
+                          {"easing", List{List{Object{{"x", List{0, 0.5, 1}}, {"y", List{0, 0.25, 1}}, {"p", List{0, 0, 0}}}}}},
+                          {"object",
+                           Object{{"one", Object{{"motion", Object{{"base", Object{{"parameter", List{way}},
+                                                                                  {"layer", List{big, ghost, eased, window, hole, left, right, tail}}}},
+                                                                   {"eye", Object{{"layer", List{white, lid}}}},
+                                                                   {"wag", Object{{"lastTime", 20}, {"loopTime", 0}, {"layer", List{tip}}}}}}}},
+                                  {"two", Object{{"motion", Object{{"base", Object{{"layer", List{other}}}}}}}}}}},
+                   {skin, grey, std::string(16 * 16, '\x70'), std::string(64 * 64, '\x7F')}, bare);
 }
 
 // The files a game keeps it in: `mpl <bank> who,<a or b>,<eye>,<arm>,<face>`, a and b two models. Eye 0 blinks

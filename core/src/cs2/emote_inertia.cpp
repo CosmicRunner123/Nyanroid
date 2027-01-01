@@ -152,4 +152,8 @@ void EmoteInertia::step(float x, float y, EmotePlayer& player, bool active) {
     }
 }
 
+void EmoteInertia::add(const std::string& name, float value, EmotePlayer& player) const {
+    if (const auto it = springs_.find(name); it != springs_.end()) player.addOffset(name, value * it->second.base.scale);
+}
+
 }  // namespace nyan::cs2

@@ -3674,7 +3674,8 @@ void testSaveRoundTrip() {
             b.erase(at, at + static_cast<std::ptrdiff_t>(n));
         };
         cut(le(bits(7.625f), 4), 2);                // group, marked
-        cut(le(bits(12.375f), 4), 3 + 4);           // position, opacity and scale groups; the default plane (45)
+        cut(le(bits(12.375f), 4), 3 + 4 + 1 + 4);   // position, opacity and scale groups; the default plane (45); the
+                                                    // bank's effects and the length of its course's name (46)
         cut(le(0x0123456789abcdefull, 8), 7 * 11 + 4 + 21);  // 7 x (set, group, until, timed); the afterimage's dz (41), the plane's z (44)
         cut(le(0x1122334455667788ull, 8), 16);      // the counts of `fesds` slot records, loop positions and delays (0; 40),
                                                     // once-played sounds (42)
@@ -9768,6 +9769,189 @@ void testEmoteJumps() {
     CHECK_EQ((!p.ahead(5)), true);
 }
 
+// Witch's Garden's kind of model: older, its base motion named by the caller.
+void testOldEmoteModel() {
+    using namespace nyan::cs2;
+    const auto load = [](const std::string& file, const char* start) {
+        return EmoteModel::load({reinterpret_cast<const uint8_t*>(file.data()), file.size()}, 0, start);
+    };
+    const std::string file = testdata::oldEmoteModel(true);
+    const auto m = load(file, "one|base"), full = load(testdata::oldEmoteModel(false), "one|base");
+    CHECK_EQ((m.has_value() && full.has_value()), true);
+    if (!m || !full) return;
+    CHECK_EQ((m->rgba() == full->rgba()), true);  // whatever its header says of its length
+    // The three textures the character needs, in a row; the other's is left out. Grey with alpha, and alpha alone.
+    CHECK_EQ(m->textureHeight(), 16);
+    CHECK_EQ((m->textureWidth() >= 48 && m->textureWidth() < 64), true);
+    std::set<std::array<int, 4>> colours;
+    for (size_t k = 0; k + 3 < m->rgba().size(); k += 4) colours.insert({m->rgba()[k], m->rgba()[k + 1], m->rgba()[k + 2], m->rgba()[k + 3]});
+    CHECK_EQ((colours == std::set<std::array<int, 4>>{{0, 0, 0, 0}, {0x30, 0x20, 0x10, 0xFF}, {0x50, 0x50, 0x50, 0x60}, {0, 0, 0, 0x70}}), true);
+
+    EmoteModel::Pose pose;
+    using Box = std::array<int, 4>;  // the first corner, then the last
+    const auto boxes = [&](const char* label) {
+        std::vector<Box> out;
+        for (const auto& d : pose.draws) {
+            if (m->label(d.label) != label || d.maskOnly) continue;
+            constexpr int last = EmoteModel::kPoints - 1;
+            const auto whole = [](float v) { return static_cast<int>(std::lround(v)); };
+            out.push_back({whole(pose.x(d)[0]), whole(pose.y(d)[0]), whole(pose.x(d)[last]), whole(pose.y(d)[last])});
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    using Boxes = std::vector<Box>;
+    m->evaluate({{"way", 5}}, 0, pose);
+    CHECK_EQ((boxes("big") == Boxes{{26, 12, -6, 28}}), true);
+    CHECK_EQ((boxes("plain") == Boxes{{18, 12, -14, 28}}), true);
+    CHECK_EQ((boxes("small") == Boxes{{10, 12, -6, 28}}), true);  // its place as the other's, its size its own
+    for (const auto& d : pose.draws) CHECK_EQ((d.opacity > 0), (m->label(d.label) != "ghost" && m->label(d.label) != "white"));
+    CHECK_EQ((boxes("kept") == Boxes{{-8, 32, 8, 48}}), true);
+    CHECK_EQ((boxes("eased") == Boxes{{17, -8, 33, 8}}), true);  // 25, not 50
+    CHECK_EQ((boxes("other").empty()), true);
+
+    for (const auto& d : pose.draws) {
+        const std::string& label = m->label(d.label);
+        if (label == "seen") {
+            CHECK_EQ(d.clip >= 0, true);
+            if (d.clip >= 0) CHECK_EQ((pose.clips[static_cast<size_t>(d.clip)] == std::array<float, 4>{184, -16, 216, 16}), true);
+        } else {
+            CHECK_EQ(d.clip, -1);
+        }
+        if (label == "lash" || label == "iris") {
+            CHECK_EQ(d.stencilCount, 1u);
+            const auto& s = pose.stencils[d.stencilAt];
+            CHECK_EQ(s.mode, label == "lash" ? 2 : 1);
+            CHECK_EQ(s.maskCount, 1u);  // (not the other showing's too)
+            const auto& mask = pose.draws[pose.masks[s.maskAt]];
+            CHECK_EQ(m->label(mask.label), std::string(label == "lash" ? "hole" : "white"));
+            CHECK_EQ(mask.opacity, label == "lash" ? 1.0f : 0.0f);  // unseen, it masks all the same
+            if (label == "iris") CHECK_EQ(std::lround(pose.x(d)[0] - pose.x(mask)[0]), 2L);
+        } else {
+            CHECK_EQ(d.stencilCount, 0u);
+        }
+    }
+    CHECK_EQ((boxes("iris") == Boxes{{-156, -8, -140, 8}, {144, -8, 160, 8}}), true);
+
+    // The motion that runs by itself, by the clock the player keeps.
+    CHECK_EQ(m->runs(), true);
+    const std::string clock = EmoteModel::kClock;
+    for (const auto& [frames, x] : std::vector<std::pair<float, int>>{{0, 0}, {10, 20}, {20, 0}, {35, 30}}) {
+        m->evaluate({{"way", 0}, {clock, frames}}, 0, pose);
+        CHECK_EQ((boxes("tip") == Boxes{{x - 8, -98, x + 8, -82}}), true);
+    }
+    EmotePlayer player(std::make_shared<const EmoteModel>(*m));
+    for (int k = 0; k < 7; ++k) player.step();
+    CHECK_EQ(player.values()[clock], 7.0f);
+
+    // The other character; and no name or a wrong one: nothing to show.
+    const auto other = load(file, "two|base");
+    CHECK_EQ((other && other->textureWidth() == 64 && !other->runs()), true);
+    for (const char* none : {"", "one", "one|nothing", "three|base"}) {
+        if (const auto e = load(file, none)) {
+            e->evaluate(std::map<std::string, float>{}, 0, pose);
+            CHECK_EQ((pose.draws.empty()), true);
+        }
+    }
+}
+
+// `mpl <n> m2draw`, `m2eff` and `m2splay`, and a model that can't be read.
+void testEmoteCommands() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-emote-commands-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto files = testdata::emoteFiles();
+    for (auto& [name, text] : files) {
+        if (name == "m2view.cnf") text = "#profile\nwho who.pfl\nbad bad.pfl\n#fade\n14\n";
+    }
+    files.push_back({"broken.psz", "no model"});
+    files.push_back({"bad.pfl", "#charaname\na x broken\n#motname\na 0 idle who.dif\n"});
+    // (1, 10) (2, 20) (4, 40): a straight line but for what goes before and after; then the same around.
+    files.push_back({"spline.inf", "#up\nsway 1,10 2,10 4,20\nnothing 9,10 9,20\n#round loop // around\nsway 3,10 3,10 3,10\n#two\nsway 1,10 5,10\n"});
+    std::vector<std::pair<T, std::string>> lines;
+    const auto page = [&](std::initializer_list<const char*> commands) {
+        for (const char* c : commands) lines.push_back({T::Command, c});
+        lines.push_back({T::Message, "."});
+        lines.push_back({T::Input, ""});
+    };
+    page({"mpl 0 who,a,0,0,0", "mpl 0 pos 100 300"});
+    page({"mpl 0 who,a,0,1,0", "mpl 0 m2draw 40"});   // 1: no fade of its own (the arm comes at once)
+    page({"mpl 0 who,b,0,1,0", "mpl 0 m2draw 50"});   // 2: a model change's 14, made 50
+    page({"mpl 0 who,a,0,1,0"});                      // 3: 14
+    page({"mpl 0 m2draw"});                           // 4: 30
+    page({"mpl 0 m2eff 0", "mpl 0 who,b,0,1,0"});     // 5: none
+    page({"mpl 0 m2draw 20", "mpl 0 m2eff 1"});       // 6: none
+    page({"mpl 0 who,a,0,1,0", "mpl 0 m2draw 0"});    // 7: none
+    page({"mpl 0 m2splay up"});
+    page({"mpl 0 m2splay"});
+    page({"mpl 3 m2draw 9", "mpl 3 m2splay up", "mpl 2 bad,a,0,0,0"});
+    files.push_back({"ch.cst", cstFile(lines)});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        const EmoteProfiles profiles = EmoteProfiles::load(assets);
+        CHECK_EQ((profiles.course("none") == nullptr), true);
+        const auto* up = profiles.course("up");
+        const auto* round = profiles.course("round");
+        const auto* two = profiles.course("two");
+        CHECK_EQ((up && round && two && !up->loop && round->loop), true);
+        if (up && round && two) {
+            const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+            const auto& line = up->vars.at("sway");
+            for (const auto& [t, v] : std::vector<std::pair<int, float>>{{0, 0}, {10, 1}, {15, 1.5f}, {30, 3}, {40, 4}, {900, 4}}) {
+                CHECK_EQ(near(up->at(line, t), v), true);
+            }
+            CHECK_EQ(round->vars.at("sway").size(), size_t{6});
+            for (int t : {0, 25, 49, 50, 1234}) CHECK_EQ(near(round->at(round->vars.at("sway"), t), 3), true);
+            CHECK_EQ(two->at(two->vars.at("sway"), 15), 1.0f);  // two points: held
+            CHECK_EQ(two->at(two->vars.at("sway"), 20), 5.0f);
+        }
+
+        VarStore vars;
+        ScenePlayer scene(assets, vars);
+        int complaints = 0;
+        scene.log = [&](const std::string& s) { complaints += s.find("broken.psz") != std::string::npos; };
+        scene.start("ch");
+        const auto bank = [&]() -> const StageImage& { return scene.stage().layer(Layer::Mpl).at(0); };
+        const auto next = [&] {  // the next page, then how long a crossfade it has
+            scene.advance();
+            int fading = 0;
+            for (int k = 0; k < 5; ++k) scene.tick();
+            for (int k = 0; k < 100; ++k) {
+                fading = std::max(fading, bank().emoteFading(scene.frame()) ? bank().emoteFadeFrames : 0);
+                scene.tick();
+            }
+            return fading;
+        };
+        for (int k = 0; k < 100; ++k) scene.tick();
+        for (int expected : {40, 50, 14, 30, 0, 0, 0}) CHECK_EQ(next(), expected);
+        // The course on the spring's variable, times its scale (30); what the springs do besides is small.
+        const auto sway = [&] { return bank().emotePlayer->values()["sway"]; };
+        const float before = sway();
+        next();
+        CHECK_EQ((std::fabs(sway() - before - 120) < 20), true);
+        // It is kept in a save, and begins again there.
+        const auto saved = scene.capture();
+        CHECK_EQ((saved.has_value()), true);
+        next();
+        CHECK_EQ((std::fabs(sway() - before) < 20), true);
+        next();
+        CHECK_EQ(complaints, 1);  // tried once, not every frame
+        if (saved) {
+            scene.load(*saved, 0, 0);
+            for (int k = 0; k < 100; ++k) scene.tick();
+            CHECK_EQ(bank().emoteCourse, std::string("up"));
+            CHECK_EQ((std::fabs(sway() - before - 120) < 20), true);
+        }
+        scene.stop();
+    }
+    fs::remove_all(dir);
+}
+
 // CatSystem2: the exchange of red and blue after the JPEG decoder, in the two forms that the engines
 // have, whatever registers hold the pixel.
 void testJpegColourOrder() {
@@ -9841,6 +10025,8 @@ int main() {
     testEmotePoints();
     testEmoteAhead();
     testEmoteJumps();
+    testOldEmoteModel();
+    testEmoteCommands();
     testLoadAhead();
     testFesFileFont();
     testFesWaitTiming();

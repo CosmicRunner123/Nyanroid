@@ -1050,7 +1050,7 @@ void StageRenderer::run(const DrawOp& op, const Vertex* vertices) {
         case DrawOp::Enable: glEnable(static_cast<GLenum>(v[0])); return;
         case DrawOp::Disable: glDisable(static_cast<GLenum>(v[0])); return;
         case DrawOp::ClearStencil:
-            glClearStencil(0);
+            glClearStencil(v[0]);
             glClear(GL_STENCIL_BUFFER_BIT);
             return;
         case DrawOp::StencilFunc: glStencilFunc(static_cast<GLenum>(v[0]), v[1], 0xFF); return;
@@ -1815,7 +1815,63 @@ void StageRenderer::emitEmote(const EmoteEntry& e, const cs2::EmoteModel::Pose& 
     if (!batch_.empty() && (batchMode_ != Mode::Texture || batchTex_ != e.tex || batchGrids_ == 0)) flush();
     batchMode_ = Mode::Texture;
     batchTex_ = e.tex;
+    // An image a clip layer cuts: its grid's triangles, each cut along the sides of the rectangle.
+    // False: it is all inside.
+    auto cut = [&](const cs2::EmoteModel::Draw& d, float a) {
+        const std::array<float, 4>& box = pose.clips[static_cast<size_t>(d.clip)];
+        const float *x = pose.x(d), *y = pose.y(d);
+        constexpr int n = kGrid;
+        const auto [x0, x1] = std::minmax_element(x, x + kGridPoints);
+        const auto [y0, y1] = std::minmax_element(y, y + kGridPoints);
+        if (*x0 >= box[0] && *y0 >= box[1] && *x1 <= box[2] && *y1 <= box[3]) return false;
+        if (*x0 >= box[2] || *y0 >= box[3] || *x1 <= box[0] || *y1 <= box[1] || box[0] >= box[2] || box[1] >= box[3]) return true;
+        flush();
+        struct Point {
+            float x, y, u, v;
+        };
+        std::vector<Point> shape, kept;
+        auto triangle = [&](int p, int q, int r) {
+            shape.clear();
+            for (int k : {p, q, r}) {
+                shape.push_back({x[k], y[k], (d.icon->left + d.icon->width * static_cast<float>(k % (n + 1)) / n) / tw,
+                                 (d.icon->top + d.icon->height * static_cast<float>(k / (n + 1)) / n) / th});
+            }
+            for (int side = 0; side < 4 && !shape.empty(); ++side) {
+                auto inside = [&](const Point& o) {  // how far in
+                    const float at = side % 2 ? o.y : o.x;
+                    return side < 2 ? at - box[static_cast<size_t>(side)] : box[static_cast<size_t>(side)] - at;
+                };
+                kept.clear();
+                for (size_t k = 0; k < shape.size(); ++k) {
+                    const Point &s = shape[k], &e = shape[(k + 1) % shape.size()];
+                    const float ds = inside(s), de = inside(e);
+                    if (ds >= 0) kept.push_back(s);
+                    if ((ds >= 0) != (de >= 0)) {
+                        const float t = ds / (ds - de);
+                        kept.push_back({s.x + (e.x - s.x) * t, s.y + (e.y - s.y) * t, s.u + (e.u - s.u) * t, s.v + (e.v - s.v) * t});
+                    }
+                }
+                shape.swap(kept);
+            }
+            for (size_t k = 2; k < shape.size(); ++k) {
+                for (const Point& o : {shape[0], shape[k - 1], shape[k]}) {
+                    const auto [px, py] = toScreen(o.x, o.y);
+                    batch_.push_back({px, py, o.u, o.v, tone[0], tone[1], tone[2], a});
+                }
+            }
+        };
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                const int k = j * (n + 1) + i, below = k + n + 1;
+                triangle(k, k + 1, below);
+                triangle(k + 1, below + 1, below);
+            }
+        }
+        flush();
+        return true;
+    };
     auto emit = [&](const cs2::EmoteModel::Draw& d, float a) {
+        if (d.clip >= 0 && cut(d, a)) return;
         if (batchGrids_ == kMaxGrids) flush();
         // Four points at a time (GCC / Clang vector extensions: SSE or NEON), the same arithmetic as one.
         typedef float F4 __attribute__((vector_size(16)));
@@ -1844,35 +1900,40 @@ void StageRenderer::emitEmote(const EmoteEntry& e, const cs2::EmoteModel::Pose& 
     };
     for (const auto& d : pose.draws) {
         const float a = alpha * d.opacity;
-        if (a <= 0) continue;
+        if (a <= 0 || d.maskOnly) continue;
         if ((d.blend == 3) != multiply_) {
             flush();
             multiply_ = d.blend == 3;
         }
         if (stencils && d.stencilCount > 0) {
-            // emotedriver.dll's stencil back end (0x10062cb0, 0x10062f70, 0x100633b0): the stencil
-            // cleared, each mask's images drawn unseen (depth always failing, z-fail raising the
-            // stencil where it equals the masks so far, alpha test over 64/255), then the image
-            // where it equals their count.
+            // emotedriver.dll's stencil back end (0x10062cb0, 0x10062f70, 0x10063220, 0x100633b0): the
+            // stencil cleared, each mask's images drawn unseen (depth always failing, z-fail raising the
+            // stencil where it equals the masks so far, alpha test over 64/255), then the image where it
+            // equals their count. Cut-outs come last and lower it, from 1 up so there is room.
+            const auto* masks = &pose.stencils[d.stencilAt];
+            const bool cutOuts = std::any_of(masks, masks + d.stencilCount, [](const auto& s) { return s.mode == 2; });
             flush();
             const bool mul = multiply_;
             multiply_ = false;
             state(DrawOp::Enable, GL_STENCIL_TEST);
-            state(DrawOp::ClearStencil);
+            int ref = cutOuts ? 1 : 0;
+            state(DrawOp::ClearStencil, ref);
             state(DrawOp::ColorMask, 0);
             alphaTest_ = true;
-            int ref = 0;
-            for (uint32_t k = 0; k < d.stencilCount; ++k) {
-                const cs2::EmoteModel::Stencil& s = pose.stencils[d.stencilAt + k];
-                if (s.mode != 1) continue;
-                state(DrawOp::StencilFunc, GL_EQUAL, ref);
-                state(DrawOp::StencilOp, GL_KEEP, GL_INCR, GL_INCR);
-                for (uint32_t q = 0; q < s.maskCount; ++q) {
-                    const auto& m = pose.draws[pose.masks[s.maskAt + q]];
-                    emit(m, alpha * m.opacity);
+            for (const int mode : {1, 2}) {
+                for (uint32_t k = 0; k < d.stencilCount; ++k) {
+                    const cs2::EmoteModel::Stencil& s = masks[k];
+                    if (s.mode != mode) continue;
+                    const int32_t op = mode == 1 ? GL_INCR : GL_DECR;
+                    state(DrawOp::StencilFunc, GL_EQUAL, ref);
+                    state(DrawOp::StencilOp, GL_KEEP, op, op);
+                    for (uint32_t q = 0; q < s.maskCount; ++q) {
+                        const auto& m = pose.draws[pose.masks[s.maskAt + q]];
+                        emit(m, 1);  // opaque, whatever its layer's opacity (0x10089d30)
+                    }
+                    flush();
+                    ref += mode == 1;
                 }
-                flush();
-                ++ref;
             }
             alphaTest_ = false;
             state(DrawOp::ColorMask, 1);
@@ -2002,7 +2063,7 @@ void StageRenderer::drawEmoteFade(const cs2::StageImage& img, cs2::Moment at, co
         auto bounds = [&](EmoteEntry& e, const cs2::EmotePlayer& p, float offX, float offY, float ms) {
             e.model->evaluate(p.values(), 0, e.pose);
             for (const auto& d : e.pose.draws) {
-                if (d.opacity <= 0) continue;
+                if (d.opacity <= 0 || d.maskOnly) continue;
                 const float *x = e.pose.x(d), *y = e.pose.y(d);
                 for (size_t q = 0; q < kGridPoints; ++q) {
                     x0 = std::min(x0, offX + x[q] * ms), x1 = std::max(x1, offX + x[q] * ms);

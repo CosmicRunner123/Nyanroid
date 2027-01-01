@@ -26,8 +26,18 @@ class AssetIndex;
 // Argument numbering: 0 is the body, so `#dif 9 <part>` is the tenth argument.
 class EmoteProfiles {
 public:
+    // A model's file, and the motion it starts with (EmoteModel::load's `start`; empty: its own).
+    static std::string modelFile(const std::string& model) { return model.substr(0, model.find('|')); }
+    static std::string modelStart(const std::string& model) {
+        const size_t bar = model.find('|');
+        return bar == std::string::npos ? std::string() : model.substr(bar + 1);
+    }
+
     struct Resolved {
-        std::string model;  // .psz name
+        // The .psz's name. In games without emotedriver.dll (Witch's Garden), whose models have the
+        // characters' costumes as objects and name no base motion, "|<object>|<motion>" follows: what
+        // #charaname and #motname pick. Each is a model of its own to the host.
+        std::string model;
         std::map<std::string, float> vars;
         // Placement, the .dif's (cs2.exe 0x587ba0 reads it, 0x574070 uses it every frame; Amakano's
         // 0x4d3bb0 the same): the model's coordinate (from the centre of the view) is the bank's
@@ -138,6 +148,22 @@ public:
     };
     const Action* action(const std::string& name) const;
 
+    // A named course of variables (spline.inf: `#<name> [loop]`, then `<variable> <value>,<frames> ...`), which
+    // `mpl <n> m2splay` adds to the springs (cs2.exe 0x5a1f90 reads it, 0x5a2a80 fits the curves, 0x5a28c0
+    // gives a value).
+    struct Course {
+        // A point's place and the cubic from it on: y + b t + c t^2 + d t^3.
+        struct Point {
+            float x = 0, y = 0, b = 0, c = 0, d = 0;
+        };
+        bool loop = false;
+        std::map<std::string, std::vector<Point>> vars;
+
+        // The variable's value `frames` after the course began.
+        float at(const std::vector<Point>& points, int32_t frames) const;
+    };
+    const Course* course(const std::string& name) const;
+
     // Reads m2view.cnf; empty (no profiles) for games without E-mote.
     static EmoteProfiles load(const AssetIndex& assets);
     bool empty() const { return profiles_.empty(); }
@@ -189,6 +215,7 @@ private:
     std::vector<LipChannel> lipChannels_;
     bool lipMpl_ = false;
     mutable std::map<std::string, std::optional<Action>> actions_;
+    mutable std::optional<std::map<std::string, Course>> courses_;
 };
 
 }  // namespace nyan::cs2

@@ -661,6 +661,10 @@ private:
     // A bank's model loaded again (a restored save): its spec's and body digits' variables are
     // re-sent every frame (StageImage::emotePinned).
     void pinLoaded(StageImage& img);
+    // A bank's pose as last drawn, kept before this frame's first change to it (for `m2draw`), and the crossfade
+    // from a pose.
+    void keepPose(StageImage& img);
+    void startPoseFade(StageImage& img, std::shared_ptr<const EmotePlayer> from, int32_t frames);
     // `m2body` digits on a bank (Nekopara's sscript 0x0536bd keeps them, 0x0c27df applies them through
     // native 917; cs2.exe 0x57dbc0 -> 0x5735a0): each digit of the body profile whose value changes
     // sets its #pattern's variables, moving there along the digit's #chain when `animate` (a shown
@@ -857,6 +861,7 @@ private:
     std::string language_, subLanguage_;
     EmoteProfiles emoteProfiles_;
     std::map<std::string, std::weak_ptr<const EmoteModel>> emoteModels_;
+    std::set<std::string> badModels_;  // that can't be loaded: not tried again every frame
     std::deque<std::shared_ptr<const EmoteModel>> recentModels_;
     bool loadAhead_ = false;
     std::unique_ptr<LoadAhead<std::shared_ptr<const EmoteModel>>> modelsAhead_;

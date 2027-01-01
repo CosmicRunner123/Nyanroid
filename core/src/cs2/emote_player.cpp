@@ -598,6 +598,7 @@ void EmotePlayer::stepBlink(float dt) {
 
 std::map<std::string, float> EmotePlayer::values() const {
     std::map<std::string, float> out = values_;
+    if (model_->runs()) out[EmoteModel::kClock] = static_cast<float>(clock_);
     // Difference timelines' values on top (0x10020170; blend ratio 1, cs2 never changes it).
     for (const auto& p : playing_) {
         for (size_t i = 0; i < p.diff.size(); ++i) {

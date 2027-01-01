@@ -357,13 +357,13 @@ const CstScene* ScenePlayer::calledScene(const std::string& name) {
 void ScenePlayer::wantModels(const std::vector<std::string>& models) {
     std::vector<std::pair<std::string, LoadAhead<std::shared_ptr<const EmoteModel>>::Job>> jobs;
     for (const auto& name : models) {
-        auto ref = assets_.find(name);
-        if (!ref || ref->archive->loose()) continue;
-        jobs.emplace_back(name, [ref = *ref, keys = assets_.emoteKeys()]() -> std::optional<std::shared_ptr<const EmoteModel>> {
+        auto ref = assets_.find(EmoteProfiles::modelFile(name));
+        if (!ref || ref->archive->loose() || badModels_.count(name)) continue;
+        jobs.emplace_back(name, [ref = *ref, keys = assets_.emoteKeys(), start = EmoteProfiles::modelStart(name)]() -> std::optional<std::shared_ptr<const EmoteModel>> {
             // As AssetIndex::emoteKey, which keeps the key when the line asks for a model itself.
             const Bytes file = ref.archive->read(*ref.entry);
             auto key = std::find_if(keys.begin(), keys.end(), [&](uint32_t k) { return Psb::keyFits(file, k); });
-            auto model = EmoteModel::load(file, key == keys.end() ? 0 : *key);
+            auto model = EmoteModel::load(file, key == keys.end() ? 0 : *key, start);
             if (!model) return std::nullopt;
             return std::make_shared<const EmoteModel>(std::move(*model));
         });

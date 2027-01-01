@@ -25,6 +25,9 @@ struct PsbValue;
 // z for depth (higher is in front; the motion's priority list breaks ties), and 4x4 Bezier meshes
 // that bend the layer's own image and, with meshTransform, its children.
 class EmoteModel {
+    struct Layer;
+    struct Motion;
+
 public:
     struct Icon {
         float left = 0, top = 0, width = 0, height = 0, originX = 0, originY = 0;
@@ -37,7 +40,7 @@ public:
     // One image to draw: the icon's rectangle as a grid of points in model space.
     struct Draw {
         const Icon* icon = nullptr;
-        float opacity = 1;  // 0..1
+        float opacity = 1;  // 0..1; masks count whatever theirs is, so some have 0
         float z = 0;
         // The layer's blend mode (`bm` & 0xF, emotedriver.dll's table at 0x1008bc98, set at
         // 0x10061770): 0 normal; 3 multiply (dest x source premultiplied by its alpha, plus dest x
@@ -47,13 +50,18 @@ public:
         uint32_t slot = 0;  // its points: Pose::x / y from slot x kStride
         // Its stencils in Pose::stencils, outermost first.
         uint32_t stencilAt = 0, stencilCount = 0;
+        bool maskOnly = false;  // a stencil layer's own picture: only ever drawn as a mask
+        int clip = -1;          // in Pose::clips: shows only inside it
     };
-    // Stencils (type-12 layers above an image, outermost first; emotedriver.dll 0x10005930 with
-    // the stencil back end 0x10062cb0 / 0x10062f70 / 0x100633b0): before drawing, each one's
-    // mask layers (stencilCompositeMaskLayerList, by label; all their images in the pose) are
-    // drawn into the stencil where it equals the stencils so far, pixels of alpha over 64/255
-    // raising it by one; the image then shows where all of them did. Mode is stencilType & 3
-    // (1 adds a mask; 2, a cut-out, and masks without bit 4 are not used by Amakano 2).
+    // Stencils (the layers above an image with a stencilType, outermost first; emotedriver.dll
+    // 0x10005930 with the stencil back end 0x10062cb0 / 0x10062f70 / 0x10063220 / 0x100633b0): before
+    // drawing, each one's masks are drawn into the stencil where it equals the stencils so far, pixels
+    // of alpha over 64/255 raising it by one (the picture's own: masks are drawn in opaque white,
+    // 0x10089d30, not with their layer's opacity); the image then shows where all of them did. The masks are
+    // the layer's own images and, with bit 4, those of the layers of its motion that
+    // stencilCompositeMaskLayerList names (0x10049130), all of a shown motion's. Mode is stencilType & 3:
+    // 1 such a mask; 2 a cut-out, which takes its masks' pixels away after all the others (the stencil
+    // lowered by one there).
     struct Stencil {
         int mode = 1;
         uint32_t maskAt = 0, maskCount = 0;  // the mask images: draws named by Pose::masks from maskAt
@@ -62,6 +70,7 @@ public:
     // memory, and the same model with the same values needs no work.
     struct Pose {
         std::vector<Draw> draws;
+        std::vector<std::array<float, 4>> clips;  // left, top, right, bottom in model space
         std::vector<Stencil> stencils;
         std::vector<uint32_t> masks;
         std::vector<float> xs, ys;  // kStride per slot
@@ -78,12 +87,22 @@ public:
             uint32_t from, to;
         };
         std::vector<Item> items;
-        std::vector<const std::vector<int>*> maskLabels;  // per stencil, while evaluating
+        // While evaluating: each stencil's layer, and the slots of the images of the layers that masks
+        // are made of, both with the showing of a motion they belong to.
+        struct Shown {
+            const Layer* layer;
+            const Motion* motion;
+            int showing;
+            uint32_t from = 0, to = 0;
+        };
+        std::vector<Shown> maskOf, shown;
         std::vector<Draw> sorted;
         std::vector<uint32_t> place;
     };
 
-    static std::optional<EmoteModel> load(ByteSpan psz, uint32_t key);
+    // `start`: "<object>|<motion>", the base motion of a model that names none itself (see
+    // EmoteProfiles::Resolved::model); only what this motion can show is then kept.
+    static std::optional<EmoteModel> load(ByteSpan psz, uint32_t key, const std::string& start = {});
 
     // The pose at `time` (frames of the base motion) with the given variables.
     void evaluate(const std::map<std::string, float>& vars, float time, Pose& pose) const;
@@ -96,6 +115,10 @@ public:
     }
     const std::vector<std::string>& inputNames() const { return params_; }
     int input(const std::string& name) const;
+    // The input that is the time the model has been shown (frames), for models whose base motion shows
+    // motions that run by themselves.
+    static constexpr const char* kClock = "#clock";
+    bool runs() const { return clock_ >= 0; }
 
     // Where along each input the pose changes at once instead of going on: a layer's key with another
     // image, motion or blend mode, one where it comes or goes, a held key's end, another drawing order.
@@ -204,6 +227,8 @@ private:
         bool content = false;
         bool hasCoord = false, hasAngle = false, hasOpa = false;
         bool hasRect = false;
+        bool shaped = false;  // any of the fields from flipX on is there
+        bool flipX = false, flipY = false;
         int mesh = -1;    // in meshes_; -1: none
         int icon = -1;    // in icons_
         int motion = -1;  // in motions_: the motion `src` / `icon` name, if there is one
@@ -211,6 +236,11 @@ private:
         float x = 0, y = 0, z = 0, angle = 0, opa = 255, timeOffset = 0;
         // The layer's rectangle: the icon's, or the one a blank layer's icon name gives.
         float rw = 0, rh = 0, rox = 0, roy = 0;
+        float zoomX = 1, zoomY = 1, slantX = 0, slantY = 0;
+        float pivotX = 0, pivotY = 0;  // added to the picture's origin, and to a shown motion's
+        // How the way to the next key goes, in curves_ (-1: evenly): position, angle, zoom, slant,
+        // opacity, mesh.
+        std::array<int16_t, 6> curve{-1, -1, -1, -1, -1, -1};
     };
     struct Layer {
         int label = 0;
@@ -223,10 +253,17 @@ private:
         int inheritMask = -1;
         // meshSyncChildMask: bit 8 lets this mesh layer bend its children (0x1003f530: +0x2c0).
         int meshSyncChildMask = 8;
+        // inheritMask's bits 0x1fc (flips, angle, zooms, slants): all there, the layer's own matrix goes
+        // on top of its parents'; otherwise it is made from the sums of those that are (0x1003e5d0).
+        bool inherits = true;
+        bool passedOver = false;  // bit 0x400000: what is under it has its place from the layer above it
+        bool independent = false;  // motionIndependentLayerInherit: a shown motion goes on with the sums
+        bool masks = false;      // its images are a mask of its motion's
+        bool holdsMask = false;  // itself or something under it or in it does
         int stencilType = 0;
         int anchor = -1;            // in anchors_
         bool holdsAnchor = false;   // itself or something under it is an anchor layer
-        std::vector<int> stencilMasks;  // labels
+        std::vector<int> stencilMasks;  // labels while loading, then layers of the same motion
         std::vector<float> times;   // each frame's
         std::vector<Frame> frames;
         std::vector<int> children;
@@ -239,14 +276,21 @@ private:
         std::vector<Layer> layers;
         std::vector<int> roots;
         int parameterize = -1;
+        float last = 0, loop = -1;  // lastTime, loopTime
         std::vector<Param> params;
         // The priority lists that order something, from their times on: each layer's place, front to
         // back; -1 if not listed.
         std::vector<std::pair<float, std::vector<int>>> priority;
     };
+    // `easing`: a natural cubic spline through (x, y), p its second derivatives.
+    struct Curve {
+        std::vector<float> x, y, p;
+        float at(float t) const;
+    };
     struct Step;
     struct Walk;
     struct Loader;
+    struct Place;
 
     void addLayers(Loader& ld, Motion& m, const PsbValue& list, std::vector<int>& out);
 
@@ -256,6 +300,9 @@ private:
     std::vector<std::array<float, 32>> meshes_;  // the first: the undeformed rectangle
     std::vector<Motion> motions_;
     int base_ = -1;                     // the base motion
+    int clock_ = -1;                    // kClock's place in params_
+    bool sums_ = false;                 // some layer doesn't inherit all
+    std::vector<Curve> curves_;
     std::vector<std::string> labels_;
     std::vector<std::string> params_;   // the variables the motions read, sorted
     std::vector<std::string> anchors_;

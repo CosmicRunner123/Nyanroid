@@ -2066,6 +2066,64 @@ void testParticlesMenu(const nyan::Bytes& font) {
     fs::remove_all(dir);
 }
 
+// An older kind of character (testdata::oldEmoteModel): a clip, a mask that is unseen itself, a cut-out.
+void testOldCharacter() {
+    using T = nyan::cs2::CstLineType;
+    using nyan::render::GameSession;
+    using nyan::render::Session;
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path dir = fs::path(tmp && *tmp ? tmp : "/tmp") / ("nyan-render-old-character-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "saves");
+    std::vector<std::pair<std::string, std::string>> files{{"m2view.cnf", "#profile\nwho who.pfl\n"},
+                                                           {"who.pfl", "#charaname\na one old\n#motname\na 0 base who.dif\n"},
+                                                           {"who.dif", "#position\n0 0\n#scale\n1\n"},
+                                                           {"old.psz", testdata::oldEmoteModel(true)}};
+    files.push_back({"start.cst", cstFile({{T::Command, "mpl 0 who,a,0"}, {T::Command, "mpl 0 pos -128 -72"}, {T::Input, ""}})});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    constexpr int kW = 1024, kH = 576;
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kW, kH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    {
+        Session::Options o;
+        o.saveDirectory = (dir / "saves").string();
+        GameSession s(std::make_unique<nyan::DirectoryGameFolder>(dir.string()), nullptr, o);
+        for (int f = 0; f < 20; ++f) s.step();
+        s.renderBetween(kW, kH, 0, fbo);
+        nyan::Bytes px(static_cast<size_t>(kW) * kH * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        // The pixel at a place of the model, whose origin is the middle of the picture.
+        const auto at = [&](int x, int y) {
+            const size_t k = (static_cast<size_t>(kH / 2 - 1 - y) * kW + static_cast<size_t>(kW / 2 + x)) * 4;
+            return std::array<int, 3>{px[k], px[k + 1], px[k + 2]};
+        };
+        const std::array<int, 3> skin{0x30, 0x20, 0x10}, none{0, 0, 0};
+        CHECK(at(0, 40) == skin);  // passed over
+        CHECK(at(203, 0) == skin);
+        CHECK(at(215, 0) == skin);
+        CHECK(at(216, 0) == none);  // past the clip (it goes on to 218)
+        for (int eye : {-150, 150}) {
+            CHECK(at(eye - 7, 0) == none);  // in the mask alone
+            CHECK(at(eye - 5, 0) == skin);
+            CHECK(at(eye + 7, 0) == skin);
+            CHECK(at(eye + 8, 0) == none);  // in the picture alone
+        }
+        // The cut-out shows itself (grey, thin); what is under it is gone.
+        const auto hole = at(0, 90);
+        CHECK(hole[0] == hole[2] && std::abs(hole[0] - 0x50 * 0x60 / 255) <= 1);
+    }
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+    fs::remove_all(dir);
+}
+
 // Smooth motion of an E-mote character's pose, on a made-up one: a loop, blinks, springs, changes at once and
 // eased, a crossfade. Whole frames are those without smooth motion, whatever was shown between them; the
 // pictures between are the same however they came about; and the character turns evenly.
@@ -3152,6 +3210,7 @@ int main() {
         testCardSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testMenuSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testMenuSmoothTurns(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
+        testOldCharacter();
         testCharacterSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesSmooth(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));
         testParticlesMenu(nyan::Bytes(data, data + sizeof(kLayoutFont) - 1));

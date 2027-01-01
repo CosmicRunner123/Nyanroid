@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "cs2/emote_points.hpp"
 #include "nyan/common/error.hpp"
@@ -57,6 +58,7 @@ bool parseRect(const std::string& icon, float& w, float& h, float& ox, float& oy
 
 // What only the loading needs: names not yet turned into indices.
 struct EmoteModel::Loader {
+    bool started = false;  // the base motion was given: curves are only looked for in such models
     std::unordered_map<std::string, int> icons, labels, params;
     std::unordered_map<std::string, int> motions;  // "<object>\n<motion>"
     std::vector<std::string> paramNames;           // in the order found
@@ -68,46 +70,130 @@ struct EmoteModel::Loader {
     }
 };
 
-std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
+namespace {
+
+// A tweened curve `easing` lists, or none.
+int16_t curveOf(const PsbValue& content, const char* name) {
+    const PsbValue* v = content.get(name);
+    return v && v->isNumber() ? static_cast<int16_t>(v->number()) : int16_t{-1};
+}
+
+// The sources the motion `start` ("<object>|<motion>") and those it shows take their pictures from.
+std::unordered_set<std::string> sourcesOf(const PsbValue& root, const std::string& start) {
+    std::unordered_set<std::string> sources, seen;
+    std::vector<std::string> todo{start};
+    while (!todo.empty()) {
+        const std::string name = std::move(todo.back());
+        todo.pop_back();
+        const size_t bar = name.find('|');
+        if (bar == std::string::npos || !seen.insert(name).second) continue;
+        const PsbValue* motion = root["object"][name.substr(0, bar)]["motion"].get(name.substr(bar + 1));
+        if (!motion) continue;
+        auto layers = [&](auto& self, const PsbValue& list) -> void {
+            for (const auto& l : list.list) {
+                for (const auto& f : l["frameList"].list) {
+                    const PsbValue& c = f["content"];
+                    if (c.type != PsbValue::Type::Object) continue;
+                    sources.insert(c["src"].str());
+                    todo.push_back(c["src"].str() + '|' + c["icon"].str());
+                }
+                self(self, l["children"]);
+            }
+        };
+        layers(layers, (*motion)["layer"]);
+    }
+    return sources;
+}
+
+}  // namespace
+
+float EmoteModel::Curve::at(float t) const {
+    const size_t n = std::min({x.size(), y.size(), p.size()});
+    if (n < 2) return t;
+    size_t k = 1;
+    while (k + 1 < n && t > x[k]) ++k;
+    const float h = x[k] - x[k - 1];
+    if (!(h > 0)) return y[k];
+    const float u = (t - x[k - 1]) / h, v = 1 - u;
+    return v * y[k - 1] + u * y[k] + ((v * v * v - v) * p[k - 1] + (u * u * u - u) * p[k]) * h * h / 6;
+}
+
+std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key, const std::string& start) {
     auto psb = Psb::load(psz, key);
     if (!psb) return std::nullopt;
     const PsbValue& root = psb->root();
     EmoteModel m;
     Loader ld;
+    ld.started = !start.empty() && root["metadata"]["base"].isNull();
     m.meshes_.push_back(kIdentity);
 
     // The textures: source/<name>/texture (RGBA8 stored as BGRA) and their icons (sprite
     // rectangles), which image layers name as src <name>, icon <icon>. Version 3 models (Amakano 1)
     // split the parts over several sources (tex#000, tex#001); later ones have one, `tex`. They are
-    // stacked into one atlas, each icon moved down by its texture's place in it.
+    // stacked into one atlas, each icon moved by its texture's place in it. Version 2 models (Witch's
+    // Garden) have a source per group of parts, for all the costumes in the file: too much for one
+    // column, so what the base motion can show is set out in rows.
     struct Source {
         const std::string* name;
         const PsbValue* icons;
         int w, h;
         ByteSpan px;
+        int bytes;  // per pixel: 4, 2 (A8L8) or 1 (A8)
+        int left = 0, top = 0;
     };
+    const auto wanted = ld.started ? sourcesOf(root, start) : std::unordered_set<std::string>{};
     std::vector<Source> sources;
     constexpr int kGap = 2;  // clear rows between stacked textures, so filtering never mixes them
     if (const PsbValue* source = root.get("source"); source && source->type == PsbValue::Type::Object) {
         for (const auto& [name, src] : source->object) {
             const PsbValue& tex = src["texture"];
-            if (tex.isNull()) continue;
+            if (tex.isNull() || (ld.started && !wanted.count(name))) continue;
             int w = static_cast<int>(tex.num("width")), h = static_cast<int>(tex.num("height"));
             int th = static_cast<int>(tex.num("truncated_height", h));
             ByteSpan px = psb->resource(static_cast<size_t>(tex["pixel"].i));
-            if (tex["type"].str() != "RGBA8" || w <= 0 || th <= 0 || px.size() < static_cast<size_t>(w) * th * 4) continue;
-            sources.push_back({&name, &src["icon"], w, th, px});
-            m.texW_ = std::max(m.texW_, w);
-            m.texH_ += th + (sources.size() > 1 ? kGap : 0);
+            const std::string& type = tex["type"].str();
+            const int bytes = type == "RGBA8" ? 4 : type == "A8L8" ? 2 : type == "A8" ? 1 : 0;
+            if (!bytes || w <= 0 || th <= 0 || px.size() < static_cast<size_t>(w) * th * bytes) continue;
+            sources.push_back({&name, &src["icon"], w, th, px, bytes});
         }
     }
     if (sources.empty()) return std::nullopt;
+    if (!ld.started) {
+        for (auto& s : sources) {
+            s.top = m.texH_ + (m.texH_ ? kGap : 0);
+            m.texW_ = std::max(m.texW_, s.w);
+            m.texH_ = s.top + s.h;
+        }
+    } else {
+        // The tallest first, each row as tall as its first.
+        std::vector<Source*> order;
+        for (auto& s : sources) order.push_back(&s), m.texW_ = std::max(m.texW_, s.w);
+        std::stable_sort(order.begin(), order.end(), [](const Source* a, const Source* b) { return a->h > b->h; });
+        const int wide = std::max(m.texW_, 4096);
+        int left = 0, top = 0;
+        m.texW_ = 0;
+        for (Source* s : order) {
+            if (left > 0 && left + s->w > wide) left = 0, top = m.texH_ + kGap;
+            s->left = left, s->top = top;
+            left += s->w + kGap;
+            m.texW_ = std::max(m.texW_, s->left + s->w);
+            m.texH_ = std::max(m.texH_, top + s->h);
+        }
+    }
     m.rgba_.assign(static_cast<size_t>(m.texW_) * m.texH_ * 4, 0);
-    int top = 0;
     for (const auto& s : sources) {
         for (int y = 0; y < s.h; ++y) {
-            const uint8_t* from = s.px.data() + static_cast<size_t>(y) * s.w * 4;
-            uint8_t* to = m.rgba_.data() + (static_cast<size_t>(top + y) * m.texW_) * 4;
+            const uint8_t* from = s.px.data() + static_cast<size_t>(y) * s.w * s.bytes;
+            uint8_t* to = m.rgba_.data() + (static_cast<size_t>(s.top + y) * m.texW_ + s.left) * 4;
+            if (s.bytes < 4) {
+                // Direct3D's A8L8 and A8 (black with its alpha), which the DLL's loader gives them to (0x10054b10).
+                for (int x = 0; x < s.w; ++x) {
+                    const uint8_t l = s.bytes == 2 ? from[x * 2] : uint8_t{0};
+                    to[x * 4] = to[x * 4 + 1] = to[x * 4 + 2] = l;
+                    to[x * 4 + 3] = s.bytes == 2 ? from[x * 2 + 1] : from[x];
+                }
+                continue;
+            }
             for (int x = 0; x < s.w; ++x) {
                 to[x * 4] = from[x * 4 + 2], to[x * 4 + 1] = from[x * 4 + 1];
                 to[x * 4 + 2] = from[x * 4], to[x * 4 + 3] = from[x * 4 + 3];
@@ -116,10 +202,20 @@ std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
         for (const auto& [iname, ic] : s.icons->object) {
             ld.icons[*s.name + '/' + iname] = static_cast<int>(m.icons_.size());
             m.icons_.push_back(
-                Icon{static_cast<float>(ic.num("left")), static_cast<float>(ic.num("top") + top), static_cast<float>(ic.num("width")),
+                Icon{static_cast<float>(ic.num("left") + s.left), static_cast<float>(ic.num("top") + s.top), static_cast<float>(ic.num("width")),
                      static_cast<float>(ic.num("height")), static_cast<float>(ic.num("originX")), static_cast<float>(ic.num("originY"))});
         }
-        top += s.h + kGap;
+    }
+    if (ld.started) {
+        for (const auto& e : root["easing"].list) {
+            Curve c;
+            if (!e.list.empty()) {
+                for (double v : e.list[0]["x"].numbers()) c.x.push_back(static_cast<float>(v));
+                for (double v : e.list[0]["y"].numbers()) c.y.push_back(static_cast<float>(v));
+                for (double v : e.list[0]["p"].numbers()) c.p.push_back(static_cast<float>(v));
+            }
+            m.curves_.push_back(std::move(c));
+        }
     }
 
     const PsbValue& meta = root["metadata"];
@@ -247,11 +343,25 @@ std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
         for (const auto& [mname, mv] : obj["motion"].object) {
             Motion mo;
             if (const PsbValue* p = mv.get("parameterize"); p && p->isNumber()) mo.parameterize = static_cast<int>(p->number());
+            mo.last = static_cast<float>(mv.num("lastTime")), mo.loop = static_cast<float>(mv.num("loopTime", -1));
             for (const auto& pv : mv["parameter"].list) {
                 mo.params.push_back({Loader::intern(ld.params, ld.paramNames, pv["id"].str()), static_cast<float>(pv.num("rangeBegin")),
                                      static_cast<float>(pv.num("rangeEnd")), static_cast<float>(pv.num("division"))});
             }
             m.addLayers(ld, mo, mv["layer"], mo.roots);
+            // The masks' layers, by name; only images and shown motions make a mask (0x10049130).
+            for (auto& L : mo.layers) {
+                std::vector<int> at;
+                for (size_t k = 0; k < mo.layers.size(); ++k) {
+                    Layer& o = mo.layers[k];
+                    if ((o.type != 0 && o.type != 3) || (L.stencilType & 4) == 0) continue;
+                    if (std::find(L.stencilMasks.begin(), L.stencilMasks.end(), o.label) == L.stencilMasks.end()) continue;
+                    at.push_back(static_cast<int>(k)), o.masks = true;
+                }
+                L.stencilMasks = std::move(at);
+                if ((L.stencilType & 3) != 0 && !L.children.empty() && (L.type == 0 || L.type == 3 || L.type == 12)) L.masks = true;
+                m.sums_ = m.sums_ || !L.inherits;
+            }
             // Each layer's index (layerIndexMap, by label; 999 without one), which the priority lists name.
             const PsbValue& indexMap = mv["layerIndexMap"];
             std::vector<int> index(mo.layers.size(), 999);
@@ -273,6 +383,27 @@ std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
         }
     }
     if (auto it = ld.motions.find(meta["base"]["chara"].str() + '\n' + meta["base"]["motion"].str()); it != ld.motions.end()) m.base_ = it->second;
+    if (const size_t bar = start.find('|'); ld.started && bar != std::string::npos) {
+        if (auto it = ld.motions.find(start.substr(0, bar) + '\n' + start.substr(bar + 1)); it != ld.motions.end()) m.base_ = it->second;
+        // Whether it shows motions that run by themselves: more than one key, and no variable picks it.
+        std::vector<bool> seen(m.motions_.size());
+        bool runs = false;
+        auto look = [&](auto& self, int index) -> void {
+            if (index < 0 || seen[static_cast<size_t>(index)]) return;
+            seen[static_cast<size_t>(index)] = true;
+            const Motion& mo = m.motions_[static_cast<size_t>(index)];
+            for (const auto& L : mo.layers) {
+                int keys = 0;
+                for (const auto& f : L.frames) {
+                    keys += f.content;
+                    if (L.type == 3) self(self, f.motion);
+                }
+                runs = runs || (keys > 1 && L.parameterize < 0 && mo.parameterize < 0);
+            }
+        };
+        look(look, m.base_);
+        if (runs) m.clock_ = Loader::intern(ld.params, ld.paramNames, kClock);
+    }
 
     // The variables in name order, so a pose's are gathered in one pass over the player's map.
     std::vector<int> byName(ld.paramNames.size()), place(byName.size());
@@ -286,6 +417,7 @@ std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
     for (auto& mo : m.motions_) {
         for (auto& p : mo.params) p.var = place[static_cast<size_t>(p.var)];
     }
+    if (m.clock_ >= 0) m.clock_ = place[static_cast<size_t>(m.clock_)];
 
     // Which layers lead to an anchor layer, through the motions they show too (these may nest in any
     // order, so until nothing changes).
@@ -307,6 +439,25 @@ std::optional<EmoteModel> EmoteModel::load(ByteSpan psz, uint32_t key) {
             }
         }
     }
+    // The same for the masks.
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (auto& mo : m.motions_) {
+            for (size_t k = mo.layers.size(); k-- > 0;) {
+                Layer& L = mo.layers[k];
+                if (L.holdsMask) continue;
+                bool holds = L.masks;
+                for (int c : L.children) holds = holds || mo.layers[static_cast<size_t>(c)].holdsMask;
+                if (L.type == 3) {
+                    for (const auto& f : L.frames) {
+                        if (holds || f.motion < 0) continue;
+                        for (const auto& n : m.motions_[static_cast<size_t>(f.motion)].layers) holds = holds || n.holdsMask;
+                    }
+                }
+                if (holds) L.holdsMask = changed = true;
+            }
+        }
+    }
     return m;
 }
 
@@ -324,6 +475,8 @@ void EmoteModel::addLayers(Loader& ld, Motion& m, const PsbValue& list, std::vec
         L.meshTransform = lv.num("meshTransform") != 0;
         if (const PsbValue* im = lv.get("inheritMask"); im && im->isNumber()) L.inheritMask = static_cast<int>(im->number());
         if (const PsbValue* ms = lv.get("meshSyncChildMask"); ms && ms->isNumber()) L.meshSyncChildMask = static_cast<int>(ms->number());
+        L.passedOver = L.inheritMask >= 0 && (L.inheritMask & 0x400000) != 0;
+        L.independent = lv.num("motionIndependentLayerInherit") != 0;
         L.stencilType = static_cast<int>(lv.num("stencilType"));
         for (const auto& sv : lv["stencilCompositeMaskLayerList"].list) L.stencilMasks.push_back(Loader::intern(ld.labels, labels_, sv.str()));
         const auto& frames = lv["frameList"].list;
@@ -364,6 +517,16 @@ void EmoteModel::addLayers(Loader& ld, Motion& m, const PsbValue& list, std::vec
                         meshes_.push_back(mesh);
                     }
                 }
+                auto field = [&](const char* name, float& v) {
+                    if (const PsbValue* n = c.get(name); n && n->isNumber()) v = static_cast<float>(n->number()), f.shaped = true;
+                };
+                field("zx", f.zoomX), field("zy", f.zoomY), field("sx", f.slantX), field("sy", f.slantY);
+                field("ox", f.pivotX), field("oy", f.pivotY);
+                f.flipX = c.num("fx") != 0, f.flipY = c.num("fy") != 0;
+                f.shaped = f.shaped || f.flipX || f.flipY;
+                if (ld.started) {
+                    f.curve = {curveOf(c, "ccc"), curveOf(c, "acc"), curveOf(c, "zcc"), curveOf(c, "scc"), curveOf(c, "occ"), curveOf(c["mesh"], "cc")};
+                }
                 f.timeOffset = static_cast<float>(c["motion"].num("timeOffset"));
                 f.bm = static_cast<int>(c.num("bm"));
             }
@@ -374,7 +537,10 @@ void EmoteModel::addLayers(Loader& ld, Motion& m, const PsbValue& list, std::vec
         out.push_back(index);
         std::vector<int> children;
         addLayers(ld, m, lv["children"], children);
-        m.layers[static_cast<size_t>(index)].children = std::move(children);
+        Layer& made = m.layers[static_cast<size_t>(index)];
+        made.children = std::move(children);
+        // (An anchor layer with nothing under it is only a place, which takes no matrix of its own.)
+        made.inherits = made.inheritMask < 0 || (made.inheritMask & 0x1fc) == 0x1fc || (made.type == 1 && made.children.empty());
     }
 }
 
@@ -383,6 +549,50 @@ const EmoteModel::Timeline* EmoteModel::timeline(const std::string& label) const
     return it == timelines_.end() ? nullptr : &it->second;
 }
 
+namespace {
+
+// A layer's flips, slants, zooms and angle, and the matrix they make (0x1003d1b0; transformOrder is
+// always flip, slant, zoom, turn).
+struct Shape {
+    bool flipX = false, flipY = false;
+    float angle = 0, zoomX = 1, zoomY = 1, slantX = 0, slantY = 0;
+};
+struct Linear {
+    float a = 1, b = 0, c = 0, d = 1;  // x' = a x + b y, y' = c x + d y
+    Linear operator*(const Linear& o) const {
+        return {a * o.a + b * o.c, a * o.b + b * o.d, c * o.a + d * o.c, c * o.b + d * o.d};
+    }
+};
+
+Linear matrix(const Shape& s) {
+    const float fx = s.flipX ? -1.0f : 1.0f, fy = s.flipY ? -1.0f : 1.0f, r = s.angle * 3.14159265f / 180.0f;
+    const Linear slanted{s.zoomX * fx, s.zoomX * s.slantX * fy, s.zoomY * s.slantY * fx, s.zoomY * fy};
+    const float c = std::cos(r), n = std::sin(r);
+    return Linear{c, -n, n, c} * slanted;
+}
+
+// m^-1 x o; nothing (all at one point) if m has no inverse.
+Linear under(const Linear& m, const Linear& o) {
+    const float det = m.a * m.d - m.b * m.c;
+    if (det == 0) return {0, 0, 0, 0};
+    return Linear{m.d / det, -m.b / det, -m.c / det, m.a / det} * o;
+}
+
+}  // namespace
+
+// What a layer hands on to what is under it.
+struct EmoteModel::Place {
+    const Step* step = nullptr;
+    bool rigid = false;  // there is a Rigid step on the way
+    float z = 0, opa = 1;
+    int clip = -1;  // in Pose::clips
+    bool masking = false;  // in a motion that is a mask
+    // For models with layers that don't inherit all (sums_): the sums and the matrix since the shown
+    // motion's root.
+    Shape sum;
+    Linear linear;
+};
+
 // A walk over the layers for one set of variables: the images of a pose (Anchors false), or only the
 // anchor layers' places.
 struct EmoteModel::Walk {
@@ -390,8 +600,9 @@ struct EmoteModel::Walk {
     const float* vars;
     Pose* pose = nullptr;
     std::vector<std::optional<std::array<float, 2>>>* found = nullptr;
-    // The stencils in force (type-12 layers being walked), outermost first.
-    std::vector<const Layer*> stencils;
+    // The stencils in force (the layers being walked that are some), outermost first.
+    std::vector<Pose::Shown> stencils;
+    int showings = 0;  // of motions, so far
 
     float paramTime(const Motion& m, int idx) const {
         if (idx < 0 || idx >= static_cast<int>(m.params.size())) return 0.0f;
@@ -401,12 +612,18 @@ struct EmoteModel::Walk {
     }
 
     template <bool Anchors>
-    void motion(int index, float t, const Step* up, bool rigid, float z0, float opa0, int depth) {
+    void motion(int index, float t, const Place& at, int depth) {
         if (depth > 16 || index < 0) return;
         const Motion& m = model.motions_[static_cast<size_t>(index)];
-        if (m.parameterize >= 0) t = paramTime(m, m.parameterize);
+        const int showing = showings++;
+        if (m.parameterize >= 0) {
+            t = paramTime(m, m.parameterize);
+        } else if (model.clock_ >= 0 && t >= m.last && m.last > 0) {
+            // Around from loopTime (0x10040ea0), or staying before the end (fitted: the keys end there).
+            t = m.loop >= 0 && m.last > m.loop ? m.loop + std::fmod(t - m.loop, m.last - m.loop) : m.last - 1;
+        }
         if constexpr (Anchors) {
-            layers<true>(m, m.roots, t, up, rigid, z0, opa0, nullptr, depth);
+            layers<true>(m, m.roots, t, at, nullptr, showing, depth);
         } else {
             // The priority list in force (front to back) orders this motion's items (each layer's
             // images, its children's apart); depth sorting later keeps this order between items at
@@ -417,7 +634,7 @@ struct EmoteModel::Walk {
             }
             auto& items = pose->items;
             const size_t first = items.size(), from = pose->draws.size();
-            layers<false>(m, m.roots, t, up, rigid, z0, opa0, ranks, depth);
+            layers<false>(m, m.roots, t, at, ranks, showing, depth);
             auto front = [](const Pose::Item& a, const Pose::Item& b) { return a.rank > b.rank; };
             const auto begin = items.begin() + static_cast<std::ptrdiff_t>(first);
             if (ranks && !std::is_sorted(begin, items.end(), front)) {
@@ -434,8 +651,8 @@ struct EmoteModel::Walk {
     }
 
     template <bool Anchors>
-    void layers(const Motion& m, const std::vector<int>& list, float t, const Step* parent, bool rigid, float zp, float op,
-                const std::vector<int>* ranks, int depth) {
+    void layers(const Motion& m, const std::vector<int>& list, float t, const Place& parent, const std::vector<int>* ranks,
+                int showing, int depth) {
         for (int li : list) {
             const Layer& L = m.layers[static_cast<size_t>(li)];
             if (Anchors && !L.holdsAnchor) continue;
@@ -449,34 +666,71 @@ struct EmoteModel::Walk {
             float x = cur->x, y = cur->y, fz = cur->z, angle = cur->angle, fopa = cur->opa;
             const float* mesh = cur->mesh >= 0 ? model.meshes_[static_cast<size_t>(cur->mesh)].data() : nullptr;
             float mixed[32];
+            bool shaped = cur->shaped;
+            float zoomX = cur->zoomX, zoomY = cur->zoomY, slantX = cur->slantX, slantY = cur->slantY;
             if (cur->type == 3 && k < L.frames.size() && L.frames[k].content && L.times[k] > L.times[k - 1]) {
                 const Frame& nxt = L.frames[k];
                 const float at = (lt - L.times[k - 1]) / (L.times[k] - L.times[k - 1]);
-                auto mix = [at](float a, float b) { return a + (b - a) * at; };
-                if (cur->hasCoord || nxt.hasCoord) turns = true, x = mix(x, nxt.x), y = mix(y, nxt.y), fz = mix(fz, nxt.z);
-                if (cur->hasAngle || nxt.hasAngle) turns = true, angle = mix(angle, nxt.angle);
-                if (cur->hasOpa || nxt.hasOpa) fopa = mix(fopa, nxt.opa);
+                auto way = [&](size_t which) {
+                    const int c = cur->curve[which];
+                    return c < 0 || c >= static_cast<int>(model.curves_.size()) ? at : model.curves_[static_cast<size_t>(c)].at(at);
+                };
+                auto mix = [](float a, float b, float w) { return a + (b - a) * w; };
+                if (cur->hasCoord || nxt.hasCoord) {
+                    const float w = way(0);
+                    turns = true, x = mix(x, nxt.x, w), y = mix(y, nxt.y, w), fz = mix(fz, nxt.z, w);
+                }
+                if (cur->hasAngle || nxt.hasAngle) turns = true, angle = mix(angle, nxt.angle, way(1));
+                if (shaped || nxt.shaped) {
+                    shaped = true;
+                    const float z = way(2), s = way(3);
+                    zoomX = mix(zoomX, nxt.zoomX, z), zoomY = mix(zoomY, nxt.zoomY, z);
+                    slantX = mix(slantX, nxt.slantX, s), slantY = mix(slantY, nxt.slantY, s);
+                }
+                if (cur->hasOpa || nxt.hasOpa) fopa = mix(fopa, nxt.opa, way(4));
                 if ((cur->mesh >= 0 || nxt.mesh >= 0) && cur->mesh != nxt.mesh) {
                     const float* a = model.meshes_[static_cast<size_t>(std::max(0, cur->mesh))].data();
                     const float* b = model.meshes_[static_cast<size_t>(std::max(0, nxt.mesh))].data();
-                    for (int q = 0; q < 32; ++q) mixed[q] = a[q] + (b[q] - a[q]) * at;
+                    const float w = way(5);
+                    for (int q = 0; q < 32; ++q) mixed[q] = a[q] + (b[q] - a[q]) * w;
                     mesh = mixed;
                 }
             }
-            const float opa = op * std::clamp(fopa / 255.0f, 0.0f, 1.0f);
-            if (!Anchors && !(opa > 0)) continue;  // nothing under it shows either
-            const float z = zp + fz;
+            const float opa = parent.opa * std::clamp(fopa / 255.0f, 0.0f, 1.0f);
+            // Nothing under it shows either, but it can be a mask.
+            if (!Anchors && !(opa > 0) && !L.passedOver && !L.holdsMask && !parent.masking) continue;
+            const float z = parent.z + fz;
 
             // Not taking the parents' bending (inheritMask without 0x2000000): the meshes above
             // only move this layer and what is under it (0x1003f530, +0x2c1).
-            const Step* mine = parent;
-            bool held = rigid;
+            const Step* mine = parent.step;
+            bool held = parent.rigid;
             Step hold, own, bend;
+            Place here;
             if (L.inheritMask >= 0 && (L.inheritMask & 0x2000000) == 0) {
                 hold.kind = Step::Kind::Rigid, hold.up = mine;
                 mine = &hold, held = true;
             }
-            if (turns) {
+            if (shaped || !L.inherits) {
+                const Shape& up = parent.sum;
+                Shape& sum = here.sum;
+                sum = {cur->flipX, cur->flipY, angle, zoomX, zoomY, slantX, slantY};
+                const Linear alone = matrix(sum);
+                const int bits = L.inherits ? 0x1fc : L.inheritMask;
+                if (bits & 4) sum.flipX ^= up.flipX;
+                if (bits & 8) sum.flipY ^= up.flipY;
+                if (bits & 0x10) sum.angle += up.angle;
+                if (bits & 0x20) sum.zoomX *= up.zoomX;
+                if (bits & 0x40) sum.zoomY *= up.zoomY;
+                if (bits & 0x80) sum.slantX += up.slantX;
+                if (bits & 0x100) sum.slantY += up.slantY;
+                here.linear = L.inherits ? parent.linear * alone : matrix(sum);
+                const Linear l = L.inherits ? alone : under(parent.linear, here.linear);
+                own.a = l.a, own.b = l.b, own.tx = x;
+                own.c = l.c, own.d = l.d, own.ty = y;
+                own.up = mine;
+                mine = &own;
+            } else if (turns) {
                 const float a = angle * 3.14159265f / 180.0f;
                 const float c = a == 0 ? 1.0f : std::cos(a), s = a == 0 ? a : std::sin(a);
                 own.a = c, own.b = -s, own.tx = x;
@@ -484,6 +738,28 @@ struct EmoteModel::Walk {
                 own.up = mine;
                 mine = &own;
             }
+            if (model.sums_ && L.inherits && !shaped) {
+                here.sum = parent.sum;
+                here.sum.angle += angle;
+                here.linear = turns ? parent.linear * Linear{own.a, own.b, own.c, own.d} : parent.linear;
+            }
+            here.step = mine, here.rigid = held, here.z = z, here.opa = opa, here.clip = parent.clip, here.masking = parent.masking;
+            // A shown motion: from its own start, sums included, unless the layer says otherwise. Its time
+            // goes on from the key that shows it (0x10040ea0); under a variable's key, as the clock does.
+            Step moved;
+            auto inside = [&] {
+                Place p = here;
+                p.masking = p.masking || L.masks;
+                if (!L.independent) p.sum = {}, p.linear = {};
+                if (cur->pivotX != 0 || cur->pivotY != 0) {
+                    moved.tx = -cur->pivotX, moved.ty = -cur->pivotY, moved.up = mine;
+                    p.step = &moved;
+                }
+                return p;
+            };
+            const float inner = model.clock_ < 0 ? lt + cur->timeOffset
+                                : L.parameterize >= 0 || m.parameterize >= 0 ? vars[model.clock_] + cur->timeOffset
+                                                      : lt - (k > 0 ? L.times[k - 1] : 0.0f) + cur->timeOffset;
             if constexpr (Anchors) {
                 if (L.anchor >= 0 && !(*found)[static_cast<size_t>(L.anchor)]) {
                     // Its origin through its own and its parents' transforms.
@@ -491,10 +767,11 @@ struct EmoteModel::Walk {
                     emote::applySteps<float>(mine, held, &px, &py, 1);
                     (*found)[static_cast<size_t>(L.anchor)] = {px, py};
                 }
-                if (L.type == 3 && cur->motion >= 0) motion<true>(cur->motion, lt + cur->timeOffset, mine, held, z, opa, depth + 1);
+                if (L.type == 3 && cur->motion >= 0) motion<true>(cur->motion, inner, inside(), depth + 1);
             } else {
                 const uint32_t from = static_cast<uint32_t>(pose->draws.size());
-                if (L.type == 0 && cur->icon >= 0) {
+                const bool ownMask = L.type == 12 && L.masks && (L.stencilType & 4) == 0;
+                if ((L.type == 0 || ownMask) && cur->icon >= 0) {
                     Draw d;
                     d.icon = &model.icons_[static_cast<size_t>(cur->icon)];
                     d.opacity = opa;
@@ -504,19 +781,24 @@ struct EmoteModel::Walk {
                     d.slot = from;
                     d.stencilAt = static_cast<uint32_t>(pose->stencils.size());
                     d.stencilCount = static_cast<uint32_t>(stencils.size());
-                    for (const Layer* s : stencils) {
-                        pose->stencils.push_back({s->stencilType & 3, 0, 0});
-                        pose->maskLabels.push_back(&s->stencilMasks);  // evaluate() finds their images
+                    d.maskOnly = ownMask, d.clip = here.clip;
+                    for (const auto& s : stencils) {
+                        pose->stencils.push_back({s.layer->stencilType & 3, 0, 0});
+                        pose->maskOf.push_back(s);  // evaluate() finds their images
                     }
                     const size_t at = static_cast<size_t>(from) * kStride;
                     if (pose->xs.size() < at + kStride) pose->xs.resize(at + kStride), pose->ys.resize(at + kStride);
-                    emote::gridPoints(mesh, cur->rw, cur->rh, cur->rox, cur->roy, mine, held, &pose->xs[at], &pose->ys[at]);
+                    emote::gridPoints(mesh, cur->rw, cur->rh, cur->rox + cur->pivotX, cur->roy + cur->pivotY, mine, held, &pose->xs[at],
+                                      &pose->ys[at]);
                     pose->draws.push_back(d);
                 } else if (L.type == 3 && cur->motion >= 0) {
-                    motion<false>(cur->motion, lt + cur->timeOffset, mine, held, z, opa, depth + 1);
+                    motion<false>(cur->motion, inner, inside(), depth + 1);
+                } else if (L.type == 7 && cur->content) {
+                    here.clip = clipped(*cur, here);
                 }
                 const uint32_t to = static_cast<uint32_t>(pose->draws.size());
                 if (to > from) pose->items.push_back({ranks ? (*ranks)[static_cast<size_t>(li)] : -1, from, to});
+                if (to > from && L.masks) pose->shown.push_back({&L, &m, showing, from, to});
             }
 
             if (L.children.empty()) continue;
@@ -525,15 +807,40 @@ struct EmoteModel::Walk {
                 bend.w = cur->rw, bend.h = cur->rh, bend.ox = cur->rox, bend.oy = cur->roy;
                 bend.mesh = mesh;
                 bend.up = mine;
-                mine = &bend;
+                here.step = &bend;
             }
-            // A stencil layer (type 12) masks what is under it (0x1004958b copies stencilType to
-            // each draw's chain, 0x10049287 links it to the stencil above).
-            const bool stencil = L.type == 12 && (L.stencilType & 3) != 0 && (L.stencilType & 4) != 0;
-            if (stencil) stencils.push_back(&L);
-            layers<Anchors>(m, L.children, t, mine, held, z, opa, ranks, depth);
+            // A layer with a stencilType masks what is under it, not what it shows itself (0x1004958b
+            // copies stencilType to each draw's chain, 0x10049287 links it to the stencil above). One
+            // without a picture where its picture is the mask is none (the DLL's 0x1003ea40).
+            const bool stencil = (L.stencilType & 3) != 0 &&
+                                 (L.type == 12 && (L.stencilType & 4) != 0 ? true : L.type == 3 ? cur->content : cur->icon >= 0);
+            if (stencil) stencils.push_back({&L, &m, showing});
+            if (L.passedOver) {
+                const int clip = here.clip;
+                here = parent;
+                here.clip = clip;
+            }
+            layers<Anchors>(m, L.children, t, here, ranks, showing, depth);
             if (stencil) stencils.pop_back();
         }
+    }
+
+    // A clip layer (type 7): 32 x 32 about its origin by its own matrix, as the upright rectangle around
+    // that, within the one it is under (0x10040980). The meshes above only move it.
+    int clipped(const Frame& f, const Place& at) {
+        float x[4] = {-16 - f.pivotX, 16 - f.pivotX, 16 - f.pivotX, -16 - f.pivotX};
+        float y[4] = {-16 - f.pivotY, -16 - f.pivotY, 16 - f.pivotY, 16 - f.pivotY};
+        Step still;
+        still.kind = Step::Kind::Rigid, still.up = at.step;
+        emote::applySteps<float>(&still, true, x, y, 4);
+        std::array<float, 4> r{std::min({x[0], x[1], x[2], x[3]}), std::min({y[0], y[1], y[2], y[3]}),
+                               std::max({x[0], x[1], x[2], x[3]}), std::max({y[0], y[1], y[2], y[3]})};
+        if (at.clip >= 0) {
+            const auto& o = pose->clips[static_cast<size_t>(at.clip)];
+            r = {std::max(r[0], o[0]), std::max(r[1], o[1]), std::min(r[2], o[2]), std::min(r[3], o[3])};
+        }
+        pose->clips.push_back(r);
+        return static_cast<int>(pose->clips.size()) - 1;
     }
 };
 
@@ -561,18 +868,28 @@ void EmoteModel::evaluate(const std::vector<float>& inputs, float time, Pose& po
     if (evaluated(inputs, time, pose)) return;
     pose.vars = inputs;
     pose.model = this, pose.time = time;
-    pose.draws.clear(), pose.stencils.clear(), pose.masks.clear(), pose.items.clear(), pose.maskLabels.clear();
+    pose.draws.clear(), pose.stencils.clear(), pose.masks.clear(), pose.items.clear();
+    pose.clips.clear(), pose.maskOf.clear(), pose.shown.clear();
     Walk walk{*this, pose.vars.data(), &pose, nullptr, {}};
-    walk.motion<false>(base_, time, nullptr, false, 0, 1, 0);
+    walk.motion<false>(base_, clock_ >= 0 ? time + pose.vars[static_cast<size_t>(clock_)] : time, {}, 0);
 
     auto& draws = pose.draws;
-    // Each stencilled image gets its masks' images (by layer label, as the pose has them), by slot.
+    // Each stencilled image gets its masks' images (of the stencil's layer and those it names), by slot.
     for (const auto& d : draws) {
         for (uint32_t k = d.stencilAt; k < d.stencilAt + d.stencilCount; ++k) {
-            const std::vector<int>& labels = *pose.maskLabels[k];
+            const Pose::Shown& s = pose.maskOf[k];
+            const std::vector<int>& named = s.layer->stencilMasks;
+            auto masks = [&](const Draw& m) {
+                for (const auto& o : pose.shown) {
+                    if (m.slot < o.from || m.slot >= o.to || o.showing != s.showing) continue;
+                    if (o.layer == s.layer || std::any_of(named.begin(), named.end(), [&](int n) { return &s.motion->layers[static_cast<size_t>(n)] == o.layer; }))
+                        return true;
+                }
+                return false;
+            };
             pose.stencils[k].maskAt = static_cast<uint32_t>(pose.masks.size());
             for (const auto& m : draws) {
-                if (&m != &d && std::find(labels.begin(), labels.end(), m.label) != labels.end()) pose.masks.push_back(m.slot);
+                if (&m != &d && masks(m)) pose.masks.push_back(m.slot);
             }
             pose.stencils[k].maskCount = static_cast<uint32_t>(pose.masks.size()) - pose.stencils[k].maskAt;
         }
@@ -640,8 +957,11 @@ EmoteModel::Swaps EmoteModel::swaps() const {
                 for (size_t k = 1; k < L.frames.size(); ++k) {
                     const Frame &a = L.frames[k - 1], &b = L.frames[k];
                     const bool both = shows(a) && shows(b);
-                    const bool other = both ? a.icon != b.icon || a.motion != b.motion || a.bm != b.bm : shows(a) != shows(b);
+                    const bool other = both ? a.icon != b.icon || a.motion != b.motion || a.bm != b.bm || a.flipX != b.flipX || a.flipY != b.flipY ||
+                                                    a.pivotX != b.pivotX || a.pivotY != b.pivotY
+                                              : shows(a) != shows(b);
                     const bool jump = both && a.type != 3 && (a.x != b.x || a.y != b.y || a.z != b.z || a.angle != b.angle ||
+                                                             a.zoomX != b.zoomX || a.zoomY != b.zoomY || a.slantX != b.slantX || a.slantY != b.slantY ||
                                                              a.opa != b.opa || a.mesh != b.mesh || a.timeOffset != b.timeOffset);
                     if (other || jump) times.push_back(L.times[k]);
                 }
@@ -649,7 +969,7 @@ EmoteModel::Swaps EmoteModel::swaps() const {
             }
             if (L.type != 3) continue;
             for (const Frame& f : L.frames) {
-                Time inner = lt;
+                Time inner = clock_ >= 0 ? Time{} : lt;
                 inner.offset += f.timeOffset;
                 self(self, f.motion, inner, depth + 1);
             }
@@ -727,7 +1047,7 @@ void EmoteModel::anchorPositions(const std::map<std::string, float>& vars,
     std::vector<float> values;
     inputs(vars, values);
     Walk walk{*this, values.data(), nullptr, &out, {}};
-    walk.motion<true>(base_, 0, nullptr, false, 0, 1, 0);
+    walk.motion<true>(base_, 0, {}, 0);
 }
 
 }  // namespace nyan::cs2

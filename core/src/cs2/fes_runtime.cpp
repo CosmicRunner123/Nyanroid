@@ -1233,7 +1233,7 @@ bool foreseeable(const std::vector<std::string>& t, bool object) {
         "if", "else", "endif", "next", "call", "break", "exit", "wait", "reset_frame", "rwipe", "rdraw", "react", "resetactive",
         "decode", "force_redraw", "restoremove", "lockactive", "config_open", "btnsimulate", "deletebgbutton", "enablebgbutton",
         "basebtnpri", "sendbtn", "keyskip", "getsndconfex", "m2_getconf", "getconf", "config", "cgreg_t", "cgregnum", "cgregmax",
-        "cgregtbl", "cgreg", "debug", "getexvar", "newsave", "saveexist", "saveget_str", "replacespace", "wndmenu", "bitcount",
+        "cgregtbl", "cgreg", "debug", "isdebug", "getexvar", "newsave", "saveexist", "saveget_str", "replacespace", "wndmenu", "bitcount",
         "strvar", "clearstrvar", "strcmp", "dbgstr", "bgm", "se",
         "steam_isbroadcast"};  // (not known here: it does nothing)
     // The other statements execute() knows: an object may have the name of one, which is run all the same.
@@ -1751,6 +1751,11 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         // `debug <n>` (0x71a000): the number written to the engine's debug log ("debug = %d").
         const int32_t v = t.size() >= 2 ? num(t[1]) : 0;
         if (log && t.size() >= 2 && std::getenv("NYAN_FES_TRACE")) log("fes " + name_ + ": debug = " + std::to_string(v));
+        return true;
+    }
+    if (k == "isdebug" && t.size() >= 2) {
+        // `isdebug <var>` (Amakano 2 0x71d3a0): whether the engine runs as the developers' (a game's doesn't).
+        globals_.set(num(t[1]), 0);
         return true;
     }
     if (k == "getexvar" && t.size() >= 3) {

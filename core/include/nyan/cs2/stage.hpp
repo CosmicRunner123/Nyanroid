@@ -336,6 +336,20 @@ struct StageImage {
     float emoteFadeScale = 1, emoteFadeScaleOffX = 0, emoteFadeScaleOffY = 0;
     uint64_t emoteFadeStart = 0;
     int32_t emoteFadeFrames = 0;
+    // `mpl <n> m2draw [frames]` asks for that crossfade whatever the change is (0x5743f0): the pose as it was
+    // drawn before the changes of frame emoteBeforeFrame. Not saved.
+    std::shared_ptr<const EmotePlayer> emoteBefore;
+    uint64_t emoteBeforeFrame = UINT64_MAX;
+    struct EmotePlace {
+        int32_t x = 0, y = 0;
+        float scale = 1, scaleOffX = 0, scaleOffY = 0;
+    } emoteBeforePlace;
+    // `mpl <n> m2eff 0`: no crossfades, no springs and no moves on this bank (the engine's +0x10c).
+    bool emoteEffects = true;
+    // `mpl <n> m2splay <name>`: the named course running on the springs' variables (EmoteProfiles::Course),
+    // and the frame it began (UINT64_MAX: at its first step).
+    std::string emoteCourse;
+    uint64_t emoteCourseStart = UINT64_MAX;
     bool emoteFading(uint64_t now) const { return emoteFadeFrom && now < emoteFadeStart + static_cast<uint64_t>(std::max(0, emoteFadeFrames)); }
     // `mpl <n> m2body` (Nekopara): the bank's body digits (sscript object +820, merged by native 904,
     // `@` keeping a digit) and the body profile they go through (.pfl #motname's fifth column). A
