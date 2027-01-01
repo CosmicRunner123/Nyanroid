@@ -695,13 +695,25 @@ const VoiceRules& voiceRulesFor(LucaGame game) {
          {-1, -1, 0x499788, 0x2eef, false, false, {{0x499788, 0x4997d4, 0x499818}}, {{0x4997b8, 0x4997a8, 0x4997e0}}},
          {-1, -1, 0x499788, 0x2eef, true, false, {{0x4997f8, 0x499838, 0x499828}}, {}}}};
     static const VoiceRules air{{30, 30}, {{8, 10, 0, 0x2f2f, true, true, {}, {}}}};
+    // HarmoniaFHD.exe 0x1402f0be0 (letters 0x140559240), planetarian_SnowGlobe.exe 0x140317e10 (0x140584310): everyone with the table's name.
+    static constexpr OptionsPage::TextLooks kHarmonia{{{nullptr, 44, 1.0f, -1, 0, 0}, {nullptr, 44, 1.0f, -1, 0, 0}, {nullptr, 44, 1.0f, -1, 0, 0}}};
+    static constexpr OptionsPage::TextLooks kSnowGlobe{
+        {{nullptr, 30, 1.0f, 0, 0, 0}, {nullptr, 30, 1.0f, 0, 0, 0}, {nullptr, 30, 1.0f, 0, 0, 0}, {nullptr, 30, 1.0f, 0, 0, 0}, {nullptr, 30, 1.0f, 0, 0, 0}}};
+    static const VoiceRules harmonia{{.all = &kHarmonia}, {}};
+    static const VoiceRules snowGlobe{{.all = &kSnowGlobe}, {}};
+    // KOUSAI_TOSHI.exe 0x14035cc50 (0x14059ef10): one character, known by either of two names, has both, one above the other.
+    constexpr uint32_t kOwn = OptionWords::kOwn;
+    static const OptionWords kFirst{{0x50aea0 | kOwn, 0x50af18 | kOwn, 0x50af48 | kOwn}}, kSecond{{0x50aef8 | kOwn, 0x50aee8 | kOwn, 0x50af28 | kOwn}};
+    static const VoiceRules kousai{
+        {44, 40},
+        {{-1, -1, 0x50aeb8 | kOwn, 0, false, false, kFirst, kSecond}, {-1, -1, 0x50aea0 | kOwn, 0, false, false, kFirst, kSecond}}};
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return harmonia;
+        case LucaGame::KousaiToshi: return kousai;
+        case LucaGame::SnowGlobe: return snowGlobe;
         case LucaGame::Kanon: return kanon;
-        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return cartagra;
         case LucaGame::Lunaria: return lunaria;
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return air;
         case LucaGame::SummerPocketsRB: {  // guess: every character with the name in _voice_param; not checked in SummerPocketsRB.exe
             static const VoiceRules summerPockets{{44, 44}, {}};
@@ -721,7 +733,8 @@ OptionsPage::Texts read(const ExeImage& exe, const OptionWords& words) {
     OptionsPage::Texts texts;
     for (size_t i = 0; i < texts.size(); ++i) {
         if (words.at[i] == 0) continue;
-        texts[i] = utf8ToUtf16(exe.string(exe.base() + words.at[i]));
+        const uint64_t at = exe.base() + (words.at[i] & ~OptionWords::kOwn);
+        texts[i] = utf8ToUtf16(exe.string((words.at[i] & OptionWords::kOwn) != 0 ? at | ExeImage::kHere : at));
         // LOOPERS.exe writes a number in front of some words, "[398]...": guess, their width; it isn't shown. No other exe has it.
         if (const size_t end = texts[i].find(u']'); texts[i].starts_with(u'[') && end != std::u16string::npos &&
                                                     texts[i].find_first_not_of(u"0123456789", 1) == end)
@@ -734,12 +747,22 @@ OptionsPage::Texts read(const ExeImage& exe, const OptionWords& words) {
 
 const std::vector<OptionsTabRows>& optionsTabsFor(LucaGame game) {
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon: {
             static const std::vector<OptionsTabRows> tabs = kanonTabs();
             return tabs;
         }
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia: {
+            static const std::vector<OptionsTabRows> tabs = harmoniaTabs();
+            return tabs;
+        }
+        case LucaGame::KousaiToshi: {
+            static const std::vector<OptionsTabRows> tabs = kousaiTabs();
+            return tabs;
+        }
+        case LucaGame::SnowGlobe: {
+            static const std::vector<OptionsTabRows> tabs = snowGlobeTabs();
+            return tabs;
+        }
         case LucaGame::Cartagra: {
             static const std::vector<OptionsTabRows> tabs = cartagraTabs();
             return tabs;
@@ -748,7 +771,6 @@ const std::vector<OptionsTabRows>& optionsTabsFor(LucaGame game) {
             static const std::vector<OptionsTabRows> tabs = lunariaTabs();
             return tabs;
         }
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: {
             static const std::vector<OptionsTabRows> tabs = airTabs();
             return tabs;
@@ -787,7 +809,7 @@ std::vector<VoiceRow> voiceRows(LucaGame game, const ExeImage& exe, const VoiceT
         const std::string first = names.empty() ? std::string() : names[0];
         if (first.find('\\') != std::string::npos) continue;
         const auto met = [&](const VoiceRule& r) {
-            const bool his = r.named != 0 ? toLowerAscii(exe.string(exe.base() + r.named)) == toLowerAscii(first) : c >= r.first && c <= r.last;
+            const bool his = r.named != 0 ? toLowerAscii(exe.string(exe.base() + (r.named & ~OptionWords::kOwn) + (r.named & OptionWords::kOwn ? ExeImage::kHere : 0))) == toLowerAscii(first) : c >= r.first && c <= r.last;
             return his && (r.variable == 0 || (variable(r.variable) == 0) == r.unset);
         };
         const auto rule = std::find_if(rules.rules.begin(), rules.rules.end(), met);
@@ -812,6 +834,7 @@ int* settingOf(const OptionRow& row, Options& options) {
 }
 
 OptionsPage::TextLooks textLooks(const OptionRow::Letters& letters) {
+    if (letters.all) return *letters.all;
     OptionsPage::TextLooks looks;
     for (OptionsPage::TextLook& look : looks) look.size = letters.size;
     looks[1].size = letters.englishSize;

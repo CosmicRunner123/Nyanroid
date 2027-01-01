@@ -1105,19 +1105,7 @@ void Script::showLayerRecord(int index) {
     layer.asked.sepia = r.sepia;
     layer.askSaturation(halfToFloat(r.saturation));
     layer.askContrast(halfToFloat(r.contrast));
-    const int custom = static_cast<int16_t>(r.custom.id);
-    if (custom == 0) {
-        if (layer.custom.id != 0) {  // 0x14020b780(layer, 0): the one that runs is to end
-            CustomRequest& asked = layer.askedCustom;
-            asked.id = 0;
-            asked.move.reset();
-            asked.waited = asked.flag6 = asked.flag7 = false;
-            asked.data = 0;
-            asked.text.clear();
-        }
-    } else if (layer.custom.id != custom || layer.custom.data != static_cast<int32_t>(r.custom.data)) {
-        commands_.customMove(mainContext, -1, index, custom, static_cast<int32_t>(r.custom.data), false, true, 0);
-    }
+    showLayerCustom(index, r);
     layer.apply();
 }
 
@@ -1131,7 +1119,8 @@ void Script::dropOtherPicture(int group, int index) {
     // The shakes and the arcs outlive it: 0x14020b720 keeps the bytes, 0x14020b6e0 puts them back at the end of the block.
     const auto shakes = image.shake;
     const auto arcs = image.arc;
-    const bool sameCustom = r.custom.id != 0 && static_cast<int16_t>(r.custom.id) == image.custom.id;
+    const bool sameCustom = (r.custom.id != 0 && static_cast<int16_t>(r.custom.id) == image.custom.id) ||
+                            (r.custom2.id != 0 && static_cast<int16_t>(r.custom2.id) == image.custom2.id);
     if (sameCustom || (image.wave.state != 0 && kindOf(r.motion[0].kind) == 8)) {
         image.asked.update = true;
         image.letGo(true);
@@ -1153,7 +1142,8 @@ void Script::decidePictureStays(int group, int index) {
     const int slot = slotOf(m.kind);
     const bool sameId = image.picture == r.picture;
     const bool known = sameId || image.asked.updating;
-    const bool sameCustom = r.custom.id != 0 && static_cast<int16_t>(r.custom.id) == image.custom.id;
+    const bool sameCustom = (r.custom.id != 0 && static_cast<int16_t>(r.custom.id) == image.custom.id) ||
+                            (r.custom2.id != 0 && static_cast<int16_t>(r.custom2.id) == image.custom2.id);
 
     // The slot's move is one of these and goes to this place of the record.
     const auto movesTo = [&](int ofSlot, LiveMove which, float x, float y) {

@@ -352,7 +352,7 @@ bool MessageWin::layOut(bool restoring) {
     const Style& style = *engine_.style;
     const auto var = [&script](EngineVar number) { return script.variable(number); };
 
-    variable26036 = var(kVarKeepsOpen) != 0;
+    variable26036 = var(kVarKeepsOpen) != 0 || var(kVarWindowStaysOpenToo) != 0;  // KOUSAI_TOSHI.exe 0x14020965c
     typingSpeed = var(kVarTypingSpeed);
     // The message only waits: no text in the language on show, and it goes on without waiting or finishing.
     const bool onlyWaits = toShow[tableLanguage(engine_)].empty() && marks.cont && !marks.wait && !marks.finish;

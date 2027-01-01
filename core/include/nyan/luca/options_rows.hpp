@@ -23,9 +23,10 @@ namespace nyan::luca {
 enum class OptionsTab : uint8_t { Basic, Text1, Text2, Sound, Voice, Keyboard, Mouse, Touch, System };  // as they are made
 constexpr int kOptionsTabs = 9;
 
-// A text in Japanese, English and Chinese: where the exe has its UTF-8 strings, less 0x140000000; 0 = there is none (the
-// drawing takes another language's then).
+// A text in Japanese, English and Chinese (planetarian_SnowGlobe.exe: in five languages): where the exe has its UTF-8 strings, less
+// 0x140000000; 0 = there is none (the drawing takes another language's then).
 struct OptionWords {
+    static constexpr uint32_t kOwn = 0x80000000;  // with it: a place of this very exe (ExeImage::kHere)
     std::array<uint32_t, kMostLanguages> at{};
     bool empty() const { return std::all_of(at.begin(), at.end(), [](uint32_t a) { return a == 0; }); }
 };
@@ -43,6 +44,7 @@ struct OptionRow {
         int englishSize = 0;
         float englishStretch = 1.0f;
         int englishDown = 0;
+        const OptionsPage::TextLooks* all = nullptr;  // each language's own, instead
     };
 
     Maker maker = Maker::Choices;

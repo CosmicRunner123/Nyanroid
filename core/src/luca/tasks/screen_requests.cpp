@@ -969,13 +969,16 @@ void Screen::sepia(int group, int index, int level) {
 // is. Nothing is done in the first two states of a jump. The exe's caller hands the movement itself over; here it is looked up
 // by its number in ImageWorld::customMoves.
 // The object has room for one movement: a slot other than 0 falls on the fields behind it in the exe (slip); the port has slot 0
-// for all. `reset`: a picture is dropped when the movement is over (flag7). `rebuilding` is only kept (flag6).
+// for all. Only KOUSAI_TOSHI.exe has two (0x14022fe20). `reset`: a picture is dropped when the movement is over (flag7). `rebuilding` is only kept (flag6).
 // `waited`: WAIT waits for its end.
-void Screen::customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int /*slot*/, bool waited) {
+void Screen::customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot, bool waited,
+                        std::array<int32_t, 3> more) {
     const int jump = engine_.script().jumpState;
     if (jump == 1 || jump == 2) return;
     if (group >= rules_.groups || static_cast<unsigned>(index) >= (group < 0 ? static_cast<unsigned>(ImageList::kLayers) : 10u)) return;
     const bool drops = reset && rules_.customMoveDrops;
+    if (engine_.game != LucaGame::KousaiToshi) slot = 0;
+    if (slot < 0 || slot > 1) fail("Luca System: a custom move in a slot that no picture has");
     std::shared_ptr<const CustomMove> movement;
     if (id != 0) {
         const auto found = engine_.images->customMoves.find(id);
@@ -987,6 +990,7 @@ void Screen::customMove(int group, int index, int id, int64_t data, bool reset, 
         request.id = id;
         request.move = movement;
         request.data = static_cast<int32_t>(data);
+        request.more = more;
         request.waited = waited;
         request.flag6 = rebuilding;
         request.flag7 = drops;
@@ -994,10 +998,10 @@ void Screen::customMove(int group, int index, int id, int64_t data, bool reset, 
     };
     if (group < 0) {
         Layer& l = layer(index);
-        ask(l.askedCustom);
+        ask(l.askedCustomAt(slot));
         if (!transition.running) return;
         Layer& old = oldLayer(index);
-        ask(old.askedCustom);
+        ask(old.askedCustomAt(slot));
         l.apply();
         old.apply();
         return;
@@ -1005,18 +1009,18 @@ void Screen::customMove(int group, int index, int id, int64_t data, bool reset, 
     Image& image = picture(group, index);
     if (image.asked.update) {
         // The picture only shows another one: at once. What there is ends with its next frame.
-        if (!movement && image.custom.move) {
-            image.custom.ended = true;
+        if (!movement && image.customAt(slot).move) {
+            image.customAt(slot).ended = true;
         } else {
-            image.setCustom(id, movement, static_cast<int32_t>(data), {}, waited, drops, rebuilding);
+            image.setCustom(id, movement, static_cast<int32_t>(data), {}, waited, drops, rebuilding, slot, more);
         }
         return;
     }
-    ask(image.askedCustom);
+    ask(image.askedCustomAt(slot));
     if (image.asked.updating && transition.running) {
         // Only the old side takes it at once (exe).
         Image& old = oldPicture(group, index);
-        ask(old.askedCustom);
+        ask(old.askedCustomAt(slot));
         old.apply();
     }
 }

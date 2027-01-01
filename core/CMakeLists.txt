@@ -349,6 +349,7 @@ add_library(nyan_core STATIC
   src/luca/context.cpp
   src/luca/context_save.cpp
   src/luca/context_save_early.cpp
+  src/luca/custom_moves_kousai.cpp
   src/luca/custom_moves_lunaria.cpp
   src/luca/custom_moves_lunaria2.cpp
   src/luca/engine.cpp
@@ -358,6 +359,7 @@ add_library(nyan_core STATIC
   src/luca/options_page_rows.cpp
   src/luca/options_rows.cpp
   src/luca/options_rows_data.cpp
+  src/luca/options_rows_data_newer.cpp
   src/luca/rumble.cpp
   src/luca/save_text.cpp
   src/luca/siglus_draw.cpp

@@ -108,6 +108,8 @@ struct MessageWinRules {
     bool musicEndsLook = false;
     // Variable 30020, the typing speed, is unset (-1) when a block is over. CARTAGRA.exe 0x14023be90.
     bool typingSpeedUnset = false;
+    // close() forgets that the window stays open unless both variables for it are set. KOUSAI_TOSHI.exe 0x140214931.
+    bool secondStaysOpen = false;
 
     // ==== message_win_show.cpp ===========================================================================================
 

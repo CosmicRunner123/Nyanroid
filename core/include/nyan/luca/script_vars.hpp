@@ -35,10 +35,13 @@ struct VariableRules {
     // nullptr: all have the numbers they are named by. Else those that are not in the list are always 0.
     const Renamed* engineVariables = nullptr;
     size_t engineVariableCount = 0;
+    // Those that are not in the list have the numbers they are named by, too.
+    bool restKeepsNumbers = false;
 
     Renamed engine(EngineVar variable) const;
 
     static VariableRules littleBusters();
+    static VariableRules kousaiToshi();
 };
 
 // How many of each kind of variable a game has: `_varnum` of SCRIPT.PAK, 24 numbers of 16 bits, a missing one is 0

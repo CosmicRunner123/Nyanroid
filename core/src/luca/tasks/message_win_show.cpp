@@ -901,7 +901,9 @@ bool MessageWin::close(int frames, bool withText) {
     const MotionFrame& now = engine_.motion;
     const MotionRules& motionRules = engine_.motionRules;
 
-    if (script.variable(kVarWindowStaysOpen) == 0) staysOpen = variable26036 = false;  // 16 bits at +0x27c09
+    // 16 bits at +0x27c09. KOUSAI_TOSHI.exe 0x140214931: unless both variables are set.
+    if (script.variable(kVarWindowStaysOpen) == 0 || (rules_.secondStaysOpen && script.variable(kVarWindowStaysOpenToo) == 0))
+        staysOpen = variable26036 = false;
     if (textOnShow && !marks.wait && marks.cont && pageMode == 0) markBlockRead();
 
     // ---- the faces: each waits until the window is gone, and goes in a frame then

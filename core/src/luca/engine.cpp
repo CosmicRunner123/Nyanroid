@@ -382,6 +382,13 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     // LUNARiA.exe 0x1402e4bd0. The numbers up to 206 are LOOPERS.exe's and SummerPocketsRB.exe's as well (Data: custom_moves_lunaria.cpp);
     // guess: 1200, too. customMove() in commands_scene.cpp keeps the others away.
     if (game == LucaGame::Lunaria || game == LucaGame::Loopers || game == LucaGame::SummerPocketsRB) s.world->customMoves = lunariaCustomMoves();
+    if (game == LucaGame::KousaiToshi) s.world->customMoves = kousaiCustomMoves();
+    if (game == LucaGame::Harmonia) addHarmoniaCustomMoves(s.world->customMoves);
+    s.world->scriptVariable = [this](int number) { return static_cast<int>(script().context().read(number)); };
+    s.world->random = [this] { return static_cast<int>(script().context().random.next()); };
+    s.world->skipsCommands = [this] { return script().maySkipCommands(); };
+    s.world->playEffect = [this](int channel, int id) { scriptSounds().playEffect({.channel = channel, .id = id}); };
+    s.world->stopEffect = [this](int channel) { scriptSounds().stopEffect(channel, 0, 0); };
     // What those reach besides their picture: numbers 267 and 1004 (LUNARiA.exe 0x1402ef6f0, 0x1402eb5a0).
     s.world->firstPicture = [this]() -> const Image* { return &screen().picture(0, 0); };
     s.world->scriptSepia = [this](const SepiaTone& tone) { script().context().sepia = tone; };

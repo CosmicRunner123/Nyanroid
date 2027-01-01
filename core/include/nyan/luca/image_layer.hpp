@@ -87,6 +87,7 @@ struct ImageRules {
     static ImageRules air();
     static ImageRules lunaria();
     static ImageRules littleBusters();
+    static ImageRules kousaiToshi();
 };
 // See image_layer.cpp for what was compared and what is taken from a sister game.
 ImageRules imageRulesFor(LucaGame game);
@@ -100,6 +101,7 @@ struct CustomMoveState {
     std::shared_ptr<const CustomMove> move;  // +0xcb8
     double start = 0.0;    // +0xcd0: FrameClock::counter() when it began
     int32_t data = 0;      // +0xcd8
+    std::array<int32_t, 3> more{};  // the rest of the 16 bytes that KOUSAI_TOSHI.exe has there (0x140173b00)
     int32_t work = 0;      // +0xcdc: its own
     int32_t id = 0;        // +0xce0
     bool waited = false;   // +0xce4: WAIT waits for its end
@@ -121,6 +123,13 @@ bool lunariaHasCustomMove(int id);
 // parameter, which number 1001 asks.
 enum class CustomMoveRecording : uint8_t { None, PicturesOnly, PicturesAndLayers };
 CustomMoveRecording lunariaCustomMoveRecording(int id, int64_t data);
+
+// KOUSAI_TOSHI.exe's and what HarmoniaFHD.exe has beside number 5 (custom_moves_kousai.cpp).
+std::map<int, std::shared_ptr<const CustomMove>> kousaiCustomMoves();
+void addHarmoniaCustomMoves(std::map<int, std::shared_ptr<const CustomMove>>& moves);
+// Whether CUSTOMMOVE writes the number into the record of the scene (KOUSAI_TOSHI.exe 0x140337aa0), by the first and the last
+// word of its data; every other number clears the record's.
+bool kousaiRecordsCustomMove(int id, int32_t data, int32_t last, bool ofLayer);
 
 // The global objects that only pictures and layers use. One for each running game; it has to be there before the first
 // picture is made and outlive them all.
@@ -179,6 +188,13 @@ public:
     // number 1004 sets with the canvas' ([0x141567098] on).
     std::function<const Image*()> firstPicture;
     std::function<void(const SepiaTone&)> scriptSepia;
+    // What KOUSAI_TOSHI.exe's and HarmoniaFHD.exe's custom moves reach (custom_moves_kousai.cpp): a variable of the script, its
+    // random numbers, whether its commands are skipped, and its channels for effects.
+    std::function<int(int number)> scriptVariable;
+    std::function<int()> random;
+    std::function<bool()> skipsCommands;
+    std::function<void(int channel, int id)> playEffect;
+    std::function<void(int channel)> stopEffect;
 
     // Lists the scripts set: SPLINE_SET, SHAKELIST_SET (Kanon.exe 0x14109e250, 0x1410a9dd0).
     std::map<int, std::vector<SplineEntry>> splines;
@@ -251,6 +267,7 @@ struct CustomRequest {
     int32_t id = -1;  // +0xd20
     std::shared_ptr<const CustomMove> move;  // +0xcf8
     int32_t data = 0;                        // +0xd18
+    std::array<int32_t, 3> more{};           // see CustomMoveState
     bool waited = false, flag6 = false, flag7 = false;  // +0xd24, +0xd26, +0xd27
     std::string text;                        // +0xd28
 };
@@ -288,15 +305,31 @@ public:
     Fader<int> alpha2;                // +0xa18: a second alpha, for custom moves; a picture's reset makes it 255
     std::array<Move, 4> move;         // +0xad8
     CustomMoveState custom;           // +0xcb8
+    // What KOUSAI_TOSHI.exe's custom moves 1008 to 1010 add to the shakes (+0xa78: two places like the position's parts, of
+    // which only the first is ever written).
+    float customShakeX = 0.0f, customShakeY = 0.0f;
+    CustomMoveState custom2;          // KOUSAI_TOSHI.exe has a second one, +80; both run in every frame, this one behind
 
     std::array<MoveRequest, 4> askedMove;  // +0xbc8
     LoopRequest askedLoop;
     CustomRequest askedCustom;             // +0xcf8
+    CustomRequest askedCustom2;            // for custom2
+
+    CustomMoveState& customAt(int slot) { return slot == 1 ? custom2 : custom; }
+    CustomRequest& askedCustomAt(int slot) { return slot == 1 ? askedCustom2 : askedCustom; }
+    // One of them runs.
+    bool hasCustom() const { return custom.move || custom2.move; }
 
     // Takes a custom move; none: ends the one there is. Kanon.exe 0x140139db0, CARTAGRA.exe 0x140195420.
-    void setCustom(int id, std::shared_ptr<const CustomMove> custom, int data, std::string text, bool waited, bool flag7, bool flag6);
-    // Ends it. Kanon.exe 0x140139520.
-    void endCustom();
+    void setCustom(int id, std::shared_ptr<const CustomMove> custom, int data, std::string text, bool waited, bool flag7, bool flag6,
+                   int slot = 0, std::array<int32_t, 3> more = {});
+    // Ends one, or both. Kanon.exe 0x140139520.
+    void endCustom(int slot);
+    void endCustom() { endCustom(0), endCustom(1); }
+    // What was asked for is forgotten.
+    void forgetAskedCustom();
+    // What another one was asked for, but for its flags and what it has running.
+    void copyAskedCustom(const ImageLayer& other);
     // One frame of it: over when it says so.
     void stepCustom();
 
@@ -309,8 +342,8 @@ public:
     bool shakesWaited() const { return shake[0].waited() || shake[1].waited(); }
     bool shaking() const { return shake[0].state != Shake::Off || shake[1].state != Shake::Off; }  // 0x140138f40
     // What the two add, in the exe's order.
-    float shakeX() const { return (shake[0].x + 0.0f) + shake[1].x; }
-    float shakeY() const { return (shake[0].y + 0.0f) + shake[1].y; }
+    float shakeX() const { return ((shake[1].x + customShakeX) + shake[0].x) + 0.0f; }
+    float shakeY() const { return ((shake[1].y + customShakeY) + shake[0].y) + 0.0f; }
 
     // Nothing is asked of slot 0's move, as ImageRules::moveKindsFromOne has it.
     int16_t noMove() const { return world_.rules.moveKindsFromOne ? 0 : -1; }

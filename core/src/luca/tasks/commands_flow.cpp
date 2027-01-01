@@ -774,7 +774,7 @@ void ScriptCommands::closeWindow(Context& c) {
     Script& s = script();
     MessageWin& win = engine_.messageWin();
     if (c.read(kVarWindowStaysClosed) == 1) c.write(kVarWindowStaysClosed, 2);
-    if (c.read(kVarWindowStaysOpen) == 0) win.staysOpen = false;
+    if (c.read(kVarWindowStaysOpen) == 0 && c.read(kVarWindowStaysOpenToo) == 0) win.staysOpen = false;
     c.windowOnShow = false;
     c.makersLine = 0;
     const auto emptyFaces = [&] {

@@ -14,4 +14,8 @@ struct EngineVar {
     constexpr explicit operator bool() const { return number != 0; }
 };
 
+// A second variable for what 26036 says, the window stays open behind a message. KOUSAI_TOSHI.exe alone, where its number is 26037;
+// the other games have none, and theirs is one that no game has, always 0.
+inline constexpr EngineVar kVarWindowStaysOpenToo{26900};
+
 }  // namespace nyan::luca

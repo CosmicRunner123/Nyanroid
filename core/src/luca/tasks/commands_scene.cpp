@@ -1863,13 +1863,33 @@ void ScriptCommands::waitSkippable(Context& c) {
 // setCustomMove(). LUNARiA.exe 0x1402e4bd0 has a list of its own.
 int ScriptCommands::perGroup() const { return engine_.screen().perGroup(); }
 
-void ScriptCommands::customMove(Context& c, int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot) {
+void ScriptCommands::customMove(Context& c, int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot, std::array<int32_t, 3> more) {
     Screen& screen = engine_.screen();
     const RecordForm& form = c.records.form();
     PictureRecord* picture = group >= 0 ? pictureRecord(c, group, index) : nullptr;
     LayerRecord* layer = group < 0 ? layerRecord(c, index) : nullptr;
     // The exe writes outside its records for a group or an index it doesn't have.
     if (!picture && !layer) fail("Luca System: CUSTOMMOVE for a picture that is not there");
+    if (rules_.customMoveTwice) {
+        // KOUSAI_TOSHI.exe 0x140337aa0. The movements are custom_moves_kousai.cpp's. A number taken away clears the record's data,
+        // one that is not recorded its id only.
+        if (slot < 0 || slot > 1) fail("Luca System: CUSTOMMOVE for a slot that is not there");
+        const auto record = [&](auto& r) {
+            if (id == 0) r.setCustomMove(slot, 0, form);
+            else (slot == 0 ? r.custom : r.custom2).id = kousaiRecordsCustomMove(id, static_cast<int32_t>(data), more[2], layer != nullptr) ? static_cast<uint16_t>(id) : uint16_t{0};
+        };
+        if (picture) record(*picture);
+        else record(*layer);
+        if (id == 0 || id == 26) {
+            screen.customMove(group, index, 0, 0, false, false, slot);
+        } else if (engine_.images->customMoves.contains(id)) {
+            screen.customMove(group, index, id, data, false, rebuilding, slot, false, more);
+        } else if ((id >= 1001 && id <= 1018) && unreadMoves_.insert(id).second) {
+            // No script of the game uses 1001 to 1005, 1007, 1012, 1013 and 1018.
+            engine_.log("Luca System: the movement " + std::to_string(id) + " of this game is left out, the picture rests");
+        }
+        return;
+    }
     if (rules_.customMoveList) {
         // LUNARiA.exe 0x1402e4bd0. The movements are ImageWorld::customMoves (custom_moves_lunaria.cpp).
         const CustomMoveRecording recorded = lunariaCustomMoveRecording(id, data);
@@ -2316,7 +2336,8 @@ bool ScriptCommands::sceneCommand(Context& c) {
         return true;
     case 92: {  // CUSTOMMOVE; the same in all four but for the group in AIR.exe and the data's width in LUNARiA.exe
         const int group = in.s8(), index = in.s8(), id = in.i16();
-        const int64_t data = rules_.customMoveList ? in.i64() : in.i32();
+        const int64_t data = rules_.customMoveList || rules_.customMoveTwice ? in.i64() : in.i32();
+        const int64_t behind = rules_.customMoveTwice ? in.i64() : 0;
         const bool reset = in.s8() != 0;
         const int slot = in.s8();
         if (index < 0 || index >= (group < 0 ? 32 : perGroup()) || group > screen.extrasGroup()) fail("Luca System: CUSTOMMOVE for a picture that is not there");
@@ -2324,11 +2345,13 @@ bool ScriptCommands::sceneCommand(Context& c) {
         if (group == rules_.customMoveGroup) screen.picture(group, index).asked.updating = true;
         // The data goes into the record before the id. A slot other than 0 falls on the fields behind in the exe (the record has
         // room for one); the port keeps the data of slot 0 only.
-        if (slot == 0) {
-            if (PictureRecord* record = pictureRecord(c, group, index)) record->custom.data = static_cast<uint64_t>(data);
-            else if (LayerRecord* layer = group < 0 ? layerRecord(c, index) : nullptr) layer->custom.data = static_cast<uint64_t>(data);
+        {
+            const RecordForm& form = c.records.form();
+            if (PictureRecord* record = pictureRecord(c, group, index)) record->setCustomData(slot, static_cast<uint64_t>(data), static_cast<uint64_t>(behind), form);
+            else if (LayerRecord* layer = group < 0 ? layerRecord(c, index) : nullptr) layer->setCustomData(slot, static_cast<uint64_t>(data), static_cast<uint64_t>(behind), form);
         }
-        customMove(c, group, index, id, data, reset, false, slot);
+        customMove(c, group, index, id, data, reset, false, slot,
+                   {static_cast<int32_t>(data >> 32), static_cast<int32_t>(behind), static_cast<int32_t>(behind >> 32)});
         if (reset) {
             if (PictureRecord* record = pictureRecord(c, group, index)) s.resetRecord(*record);  // 0x140181510
         }

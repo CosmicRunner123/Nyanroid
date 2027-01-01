@@ -228,9 +228,7 @@ void Image::clearAsked() {
     }
     askedLoop.kind = noMove();
     askedLoop.frames = -1;
-    askedCustom.id = -1;
-    askedCustom.move.reset();
-    askedCustom.text.clear();
+    forgetAskedCustom();
     // The exe lets go of the second page here even when both are shown.
     pages.second.close();
 }
@@ -813,13 +811,9 @@ void Image::copyFrom(const Image& other, bool movesOnly) {
             takeScaleDrawn();
             if (from.update) copyAskedMoves(other);
             endCustom();
-            askedCustom.move = other.askedCustom.move;
-            if (world_.rules.copiesWholeRequests) askedCustom.data = other.askedCustom.data;
-            askedCustom.id = other.askedCustom.id;
-            askedCustom.waited = other.askedCustom.waited;
+            copyAskedCustom(other);
             askedCustom.flag6 = other.askedCustom.flag6;
-            // Asks whether the one that runs has a text (exe slip).
-            askedCustom.text = other.custom.text.empty() ? std::string() : other.askedCustom.text;
+            askedCustom2.flag6 = other.askedCustom2.flag6;
             custom.ended = other.custom.ended;
             custom.flag6 = other.custom.flag6;
             custom.flag7 = other.custom.flag7;
@@ -983,7 +977,7 @@ bool Image::anythingAsked() const {
            a.alphaNow >= 0 || a.alpha >= 0 || !(a.zoom.x < 0.0f && a.zoom.y < 0.0f) || a.toneAsked || a.mode >= 0 || a.delay > 0 ||
            a.wave.on >= 0 || a.path >= 0 || a.raster.on >= 0 || a.stop != 0 || a.pageFrames > 0.0f || a.shakeList != kUnset ||
            a.shakeListAgain != kUnset || a.maskIndex != kUnset || a.shown != 0xff || a.sepia != -1 || a.quake.type >= 0 ||
-           a.linked != nullptr || a.spinFrames != 0x7fff || askedCustom.id >= 0 || a.addKind != 0 || a.source[2] >= 0.0f ||
+           a.linked != nullptr || a.spinFrames != 0x7fff || askedCustom.id >= 0 || askedCustom2.id >= 0 || a.addKind != 0 || a.source[2] >= 0.0f ||
            a.saturation != kUnset || a.contrast != kUnset || a.flag1288 >= 0 || a.level || a.negative >= 0 ||
            (a.clip[2] >= 0 && a.clip[3] >= 0) || a.curve != 0xff ||
            (a.layer >= 0 && !world_.rules.early);  // LITBUS_WIN32.exe 0x44fe70 doesn't look at it
@@ -1228,10 +1222,11 @@ void Image::apply() {
         }
         a.spinFrames = 0x7fff;
     }
-    if (askedCustom.id >= 0) {
-        CustomRequest& c = askedCustom;
-        if (c.move) setCustom(c.id, std::move(c.move), c.data, std::move(c.text), c.waited, c.flag7, c.flag6);
-        else custom.ended = true;
+    for (const int slot : {0, 1}) {
+        CustomRequest& c = askedCustomAt(slot);
+        if (c.id < 0) continue;
+        if (c.move) setCustom(c.id, std::move(c.move), c.data, std::move(c.text), c.waited, c.flag7, c.flag6, slot, c.more);
+        else customAt(slot).ended = true;
         c.id = -1;
         c.move.reset();
         c.text.clear();

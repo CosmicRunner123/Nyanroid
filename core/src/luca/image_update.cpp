@@ -541,8 +541,8 @@ int Image::update(int /*base*/) {
     speed = 0;
     if (drawnAt == frame.now) dt = 0.0;
 
-    if (custom.move) {
-        const bool dropsAtEnd = custom.flag7;
+    if (hasCustom()) {
+        const bool dropsAtEnd = custom.move && custom.flag7;
         stepCustom();
         if (!custom.move && dropsAtEnd) drop();
     }

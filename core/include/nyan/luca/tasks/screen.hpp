@@ -234,7 +234,8 @@ public:
     void display(int group, int index, bool on);                    // 0x1401f53b0 / 0x140259eb0
     void mask(int group, int index, int maskGroup, int kind);       // 0x1401f5670 / 0x14025a130
     void sepia(int group, int index, int level);                    // 0x1401f56d0 / 0x14025a190
-    void customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot, bool waited = false);  // 0x1401f5720 / 0x14025a1e0
+    void customMove(int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot, bool waited = false,
+                    std::array<int32_t, 3> more = {});  // 0x1401f5720 / 0x14025a1e0
     // Commands that act on the pictures themselves in the other exes, and MOVE2: LITBUS_WIN32.exe alone (ScreenRules::early).
     void secondPlace(int group, int index, int x, int y);                                    // 0x4b7b70
     void moveForEver(int group, int index, int frames, int x, int y, int pause);             // 0x4b82d0

@@ -31,20 +31,44 @@ int kindOf(uint16_t kind) { return kind & 0x1f; }
 int aboveKind(uint16_t kind) { return static_cast<int16_t>(kind) >> 5; }
 
 // Kanon.exe 0x14020b780 with slot 0 (the other slots lie behind the one a picture has): no custom move is asked for.
-void askNoCustomMove(ImageLayer& object) {
-    CustomRequest& asked = object.askedCustom;
+void askNoCustomMove(ImageLayer& object, int slot) {
+    CustomRequest& asked = object.askedCustomAt(slot);
     asked.id = 0;
     asked.move.reset();
     asked.waited = false;
     asked.flag6 = asked.flag7 = false;
     asked.data = 0;
+    asked.more = {};
     asked.text.clear();
+}
+// The three words behind the first one that KOUSAI_TOSHI.exe's records have.
+std::array<int32_t, 3> moreOf(const CustomMoveRecord& r, bool two) {
+    if (!two) return {};
+    return {static_cast<int32_t>(r.data >> 32), static_cast<int32_t>(r.more), static_cast<int32_t>(r.more >> 32)};
+}
+bool runsWith(const CustomMoveState& live, const CustomMoveRecord& r, bool two) {
+    return live.id == static_cast<int16_t>(r.id) && live.data == static_cast<int32_t>(r.data) && (!two || live.more == moreOf(r, two));
 }
 
 // The levels of SATURATION and CONTRAST as a picture is asked for them: cvttss2si, then cut to 0..255 (0x1401ff3a0 on).
 int level(float v) { return std::clamp(static_cast<int>(v), 0, 255); }
 
 }  // namespace
+
+// The same for a layer: 0x14020b780(layer, 0) for one that is to end.
+void Script::showLayerCustom(int index, const LayerRecord& r) {
+    Layer& layer = engine_.screen().layer(index);
+    const bool two = mainContext.records.form().twoCustomMoves;
+    for (int slot = 0; slot < (two ? 2 : 1); ++slot) {
+        const CustomMoveRecord& custom = slot == 0 ? r.custom : r.custom2;
+        if (custom.id == 0) {
+            if (layer.customAt(slot).id != 0) askNoCustomMove(layer, slot);
+        } else if (!runsWith(layer.customAt(slot), custom, two)) {
+            const int64_t data = two ? static_cast<int64_t>(custom.data) : static_cast<int32_t>(custom.data);
+            commands_.customMove(mainContext, -1, index, static_cast<int16_t>(custom.id), data, false, true, slot, moreOf(custom, two));
+        }
+    }
+}
 
 // Kanon.exe 0x1401fe838 to 0x1401ffa55, inside 0x1401fbe30: the body of the second loop over the pictures from the test in
 // front of the scale on, for a record that has a picture. (What comes before it, the source, the order and the alpha from
@@ -106,14 +130,17 @@ void Script::showPictureRest(int group, int index) {
 
     // The custom move (0x1401ff4a5). One that runs already with the same number and data: the picture only counts as
     // updated (+0xfad).
-    const int64_t data = mainContext.records.form().wideCustomMoves ? static_cast<int64_t>(r.custom.data)
-                                                                  : static_cast<int32_t>(r.custom.data);
-    if (r.custom.id == 0) {
-        if (image.custom.id != 0) askNoCustomMove(image);
-    } else if (image.custom.id == r.custom.id && image.custom.data == static_cast<int32_t>(r.custom.data)) {
-        image.asked.update = true;
-    } else {
-        commands_.customMove(mainContext, group, index, r.custom.id, data, false, true, 0);  // 0x1402f8890
+    const bool two = mainContext.records.form().twoCustomMoves;
+    for (int slot = 0; slot < (two ? 2 : 1); ++slot) {
+        const CustomMoveRecord& custom = slot == 0 ? r.custom : r.custom2;
+        const int64_t data = mainContext.records.form().wideCustomMoves ? static_cast<int64_t>(custom.data) : static_cast<int32_t>(custom.data);
+        if (custom.id == 0) {
+            if (image.customAt(slot).id != 0) askNoCustomMove(image, slot);
+        } else if (runsWith(image.customAt(slot), custom, two)) {
+            image.asked.update = true;
+        } else {
+            commands_.customMove(mainContext, group, index, custom.id, data, false, true, slot, moreOf(custom, two));  // 0x1402f8890
+        }
     }
 
     image.asked.clip = r.scissor;  // +0x1618

@@ -78,11 +78,17 @@ ImageRules ImageRules::lunaria() {
     return rules;
 }
 
+ImageRules ImageRules::kousaiToshi() {
+    ImageRules rules = cartagra();
+    rules.breathesByCustomMove = false;  // 0x140337aa0
+    return rules;
+}
+
 ImageRules imageRulesFor(LucaGame game) {
     switch (game) {
     case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon: return ImageRules::kanon();
-    case LucaGame::KousaiToshi:  // UNREAD
+    case LucaGame::KousaiToshi: return ImageRules::kousaiToshi();  // UNREAD
     case LucaGame::Cartagra: return ImageRules::cartagra();
     case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air: return ImageRules::air();
@@ -171,38 +177,64 @@ ImageLayer::ImageLayer(Services& services) : world_(ImageWorld::of(services)) {
 // Kanon.exe 0x140139db0, CARTAGRA.exe 0x140195420, LUNARiA.exe 0x1401346d0, AIR.exe 0x1401397a0. The one there was is called
 // a last time. Beside it the exes keep a second kind of function that nothing ever sets.
 void ImageLayer::setCustom(int id, std::shared_ptr<const CustomMove> move, int data, std::string text, bool waited, bool flag7,
-                           bool flag6) {
-    if (custom.move) (*std::shared_ptr<const CustomMove>(custom.move))(*this, custom, false);
+                           bool flag6, int slot, std::array<int32_t, 3> more) {
+    CustomMoveState& state = customAt(slot);
+    if (state.move) (*std::shared_ptr<const CustomMove>(state.move))(*this, state, false);
     if (!move) {
-        if (custom.move) {
-            const double start = custom.start;
-            const auto flag7 = custom.flag7;
-            custom = {};
-            custom.start = start;
-            custom.flag7 = flag7;
+        if (state.move) {
+            const double start = state.start;
+            const auto flag7 = state.flag7;
+            state = {};
+            state.start = start;
+            state.flag7 = flag7;
         }
         return;
     }
-    custom.move = std::move(move);
-    custom.start = services().motion.time;
-    custom.data = data;
-    custom.work = 0;
-    custom.id = id;
-    custom.waited = waited;
-    custom.ended = false;
-    custom.flag6 = flag6;
-    custom.flag7 = flag7;
-    custom.text = std::move(text);
+    state.move = std::move(move);
+    state.start = services().motion.time;
+    state.data = data;
+    state.more = more;
+    state.work = 0;
+    state.id = id;
+    state.waited = waited;
+    state.ended = false;
+    state.flag6 = flag6;
+    state.flag7 = flag7;
+    state.text = std::move(text);
 }
 
 // Kanon.exe 0x140139520.
-void ImageLayer::endCustom() { setCustom(0, nullptr, 0, {}, false, false, false); }
+void ImageLayer::endCustom(int slot) { setCustom(0, nullptr, 0, {}, false, false, false, slot); }
 
 // Asked to end (custom.ended): the call says so, as a last time. In Kanon.exe 0x14011a930, LUNARiA.exe 0x140115bd0 (pictures).
 void ImageLayer::stepCustom() {
-    if (!custom.move) return;
-    const std::shared_ptr<const CustomMove> move = custom.move;
-    if (!(*move)(*this, custom, !custom.ended)) endCustom();
+    for (const int slot : {0, 1}) {
+        CustomMoveState& state = customAt(slot);
+        if (!state.move) continue;
+        const std::shared_ptr<const CustomMove> move = state.move;
+        if (!(*move)(*this, state, !state.ended)) endCustom(slot);
+    }
+}
+
+void ImageLayer::forgetAskedCustom() {
+    for (CustomRequest* asked : {&askedCustom, &askedCustom2}) {
+        asked->id = -1;
+        asked->move.reset();
+        asked->text.clear();
+    }
+}
+
+void ImageLayer::copyAskedCustom(const ImageLayer& other) {
+    const auto copy = [&](CustomRequest& to, const CustomRequest& from, const CustomMoveState& running) {
+        to.id = from.id;
+        to.move = from.move;
+        to.waited = from.waited;
+        if (world_.rules.copiesWholeRequests) to.data = from.data, to.more = from.more;
+        // The exe looks whether the running one has a text (slip).
+        to.text = running.text.empty() ? std::string() : from.text;
+    };
+    copy(askedCustom, other.askedCustom, other.custom);
+    copy(askedCustom2, other.askedCustom2, other.custom2);
 }
 
 // Kanon.exe 0x1401392a0, CARTAGRA.exe 0x140194760.
@@ -338,9 +370,7 @@ void Layer::clearAsked() {
     for (Arc& a : asked.arc) a.frames = -1;
     askedMove[0].kind = noMove();
     askedMove[0].frames = askedMove[0].delay = -1.0f;
-    askedCustom.id = -1;
-    askedCustom.move.reset();
-    askedCustom.text.clear();
+    forgetAskedCustom();
 }
 
 // Kanon.exe 0x1401410f0, CARTAGRA.exe 0x14019d5a0, LUNARiA.exe 0x14013c030, AIR.exe 0x140141230.
@@ -363,7 +393,7 @@ bool Layer::anythingAsked() const {
     if (a.stop != 0 || a.visible >= 0 || a.sepia >= 0 || a.saturation >= 0 || a.contrast >= 0 || a.fill >= 0) return true;
     if (a.shakeList != kUnset || a.shakeListAgain != kUnset || a.quake[0].type >= 0 || a.quake[1].type >= 0) return true;
     if (a.swing >= 0 || a.swingLimit >= 0 || a.pend[0].frames >= 0 || a.pend[1].frames >= 0 || a.pend[2].frames >= 0) return true;
-    if (a.spinFrames >= 0 || askedCustom.id >= 0) return true;
+    if (a.spinFrames >= 0 || askedCustom.id >= 0 || askedCustom2.id >= 0) return true;
     return (a.scissor2[2] >= 0 && a.scissor2[3] >= 0) || a.delay >= 1 || a.negative >= 0;
 }
 
@@ -544,9 +574,10 @@ void Layer::apply() {
         spinFrames = static_cast<int16_t>(std::exchange(a.spinFrames, -1));
         spinStart = frame.time;
     }
-    if (askedCustom.id >= 0) {
-        CustomRequest& c = askedCustom;
-        setCustom(c.id, std::move(c.move), c.data, std::move(c.text), c.waited, c.flag7, c.flag6);
+    for (const int slot : {0, 1}) {
+        CustomRequest& c = askedCustomAt(slot);
+        if (c.id < 0) continue;
+        setCustom(c.id, std::move(c.move), c.data, std::move(c.text), c.waited, c.flag7, c.flag6, slot, c.more);
         c.id = -1;
         c.move.reset();
         c.text.clear();
@@ -626,12 +657,9 @@ void Layer::copyFrom(const Layer& other) {
     spinStart = other.spinStart;
     endCustom();
     custom = other.custom;
-    askedCustom.id = other.askedCustom.id;
-    askedCustom.move = other.askedCustom.move;
-    askedCustom.waited = other.askedCustom.waited;
-    if (world_.rules.copiesWholeRequests) askedCustom.data = other.askedCustom.data;
-    // The exe looks whether the running one has a text (slip).
-    askedCustom.text = other.custom.text.empty() ? std::string() : other.askedCustom.text;
+    custom2 = other.custom2;
+    customShakeX = other.customShakeX, customShakeY = other.customShakeY;
+    copyAskedCustom(other);
 }
 
 // ---- A frame of it --------------------------------------------------------------------------------------------------
@@ -876,7 +904,7 @@ int Layer::giveTo(Image& image) {
             if (clipW == 0.0f || clipH == 0.0f) return true;
             if (clipW != static_cast<float>(screenW) || clipH != static_cast<float>(world_.height())) return false;
             if (world_.cutsFullLayers == 0) return true;
-            return (x() == 0.0f && y() == 0.0f) || !(shaking() || custom.move);
+            return (x() == 0.0f && y() == 0.0f) || !(shaking() || hasCustom());
         };
         if (cornersUsed) {
             give(11, 0, 0, 0, 0);

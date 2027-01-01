@@ -399,7 +399,7 @@ bool restlessLayer(const Layer& layer, const MotionRules& rules) {
     if (moves(layer.move[0])) return true;
     if (layer.askedMove[0].frames > 0.0f || startsAgain(rules, layer.askedMove[0].kind)) return true;
     if (circling(layer.arc) || layer.wave.state != 0 || scaling(layer.scale) || layer.shaking()) return true;
-    return layer.shakeList.active || layer.custom.move || turning(layer);
+    return layer.shakeList.active || layer.hasCustom() || turning(layer);
 }
 
 bool restlessPicture(const Image& image, const MotionRules& rules) {
@@ -416,7 +416,7 @@ bool restlessPicture(const Image& image, const MotionRules& rules) {
     if (has && image.visible)
         for (const Place& place : image.place)
             if (place.x.busy() || place.y.busy()) return true;
-    if (image.custom.move || turning(image) || image.list.again) return true;
+    if (image.hasCustom() || turning(image) || image.list.again) return true;
     if (image.languages > 1 || image.curve != 0 || image.hasToneTable) return true;
     if (!has || !image.texture) return false;
     // A movie; or the picture behind it is one: that of a picture with parts.

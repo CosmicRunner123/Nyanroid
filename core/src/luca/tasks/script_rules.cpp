@@ -98,6 +98,40 @@ ScriptRules cartagraScript() {
     return r;
 }
 
+// HarmoniaFHD.exe. Its DRAW 0x140194240 has neither the slow end nor the date.
+ScriptRules harmoniaScript() {
+    ScriptRules r;
+    r.skipModeRunsAtOnce = true;  // 0x1401f16d0
+    return r;
+}
+
+// planetarian_SnowGlobe.exe.
+ScriptRules snowGlobeScript() {
+    ScriptRules r;
+    r.findsTextsByNumber = true;  // 0x140195490
+    r.noTextEndsSearch = true;
+    r.goesBackOncePerFrame = true;  // 0x140211950
+    r.fastRewindGoesOn = true;      // 0x1402136b0
+    r.lineEndUsesRewindInput = true;
+    r.wipeHasEdge = true;
+    r.facesAskPlaces = true;           // 0x14020b753
+    r.rebuildWaitsForPictures = true;  // 0x1402062c0
+    r.lineDropsVoiceWhenHurrying = true;
+    r.forbiddenSkipStopsCtrl = true;  // 0x14020eda0
+    r.skipModeRunsAtOnce = true;      // 0x1402047a0
+    return r;
+}
+
+// KOUSAI_TOSHI.exe: CARTAGRA.exe's with a larger screen.
+ScriptRules kousaiScript() {
+    ScriptRules r = cartagraScript();
+    r.edgeWidth = 1920, r.edgeHeight = 1080;  // 0x14023d3d0
+    r.alwaysSetsSepia = false;                // 0x1401da6a0
+    r.skipModeRunsAtOnce = true;              // 0x140232a50
+    r.customMoveTwice = true;                 // 0x140337aa0
+    return r;
+}
+
 // LITBUS_WIN32.exe. What only commands_flow.cpp, commands_scene.cpp and script_frame.cpp ask is left as it is: those parts have
 // their own form for it.
 ScriptRules littleBustersScript() {
@@ -124,10 +158,10 @@ uint32_t ScriptRules::levelColour(int amount, int r, int g, int b) const {
 
 ScriptRules scriptRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return snowGlobeScript();
         case LucaGame::Air: return airScript();
         case LucaGame::Lunaria: return lunariaScript();
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return kousaiScript();
         case LucaGame::Cartagra: return cartagraScript();
         case LucaGame::SummerPocketsRB: {  // guess: not checked in SummerPocketsRB.exe
             ScriptRules rules = cartagraScript();
@@ -143,7 +177,7 @@ ScriptRules scriptRulesFor(LucaGame game) {
             return r;
         }
         case LucaGame::LittleBusters: return littleBustersScript();
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return harmoniaScript();
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

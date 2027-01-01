@@ -128,6 +128,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
     default:
         break;
     }
+    rules.secondStaysOpen = game == LucaGame::KousaiToshi;
     if (game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi) rules.readTextsOn = 0;
     return rules;
 }
@@ -499,6 +500,7 @@ void MessageWin::endMessage() {
         if (picture) screen.endOpening();
         script.setVariable(kVarPagesAlone, 0);
         if (rules_.typingSpeedUnset) script.setVariable(kVarTypingSpeed, -1);
+        if (rules_.secondStaysOpen) script.setVariable(kVarWindowStaysOpenToo, 0);  // in 0x140210e10
         engine_.tasks->forEach([](Task& task) { task.onNewLine(); });
         pageRestored = false;  // not in Kanon.exe: CARTAGRA.exe +0x666f4, LUNARiA.exe +0x3c988, AIR.exe +0x46b70
     }

@@ -110,14 +110,32 @@ VariableCounts VariableCounts::parseLittleBusters(ByteSpan file) {
 }
 
 VariableCounts VariableCounts::parseFor(LucaGame game, ByteSpan file) {
-    return game == LucaGame::LittleBusters ? parseLittleBusters(file) : parse(file);
+    if (game == LucaGame::LittleBusters) return parseLittleBusters(file);
+    VariableCounts c = parse(file);
+    if (game == LucaGame::KousaiToshi) c.rules = VariableRules::kousaiToshi();
+    return c;
 }
 
 VariableRules::Renamed VariableRules::engine(EngineVar variable) const {
     if (engineVariables == nullptr) return {variable.number, variable.number};
     for (size_t i = 0; i < engineVariableCount; ++i)
         if (engineVariables[i].variable == variable.number) return engineVariables[i];
-    return {variable.number, 0, 0};
+    return {variable.number, restKeepsNumbers ? variable.number : 0, 0};
+}
+
+// KOUSAI_TOSHI.exe has one more in the middle, 26037 (kVarWindowStaysOpenToo, 0x140204d90); what CARTAGRA.exe has from there on is
+// one further: each is read where the other exe reads its own.
+VariableRules VariableRules::kousaiToshi() {
+    static constexpr Renamed kNumbers[] = {
+        {26037, 26038}, {26038, 26039}, {26039, 26040}, {26040, 26041}, {26041, 26042}, {26042, 26043},
+        {26043, 26044}, {26044, 26045}, {26045, 26046}, {26046, 26047}, {26047, 26048},
+        {kVarWindowStaysOpenToo.number, 26037},
+    };
+    VariableRules r;
+    r.engineVariables = kNumbers;
+    r.engineVariableCount = std::size(kNumbers);
+    r.restKeepsNumbers = true;
+    return r;
 }
 
 VariableRules VariableRules::littleBusters() {

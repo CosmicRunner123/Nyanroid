@@ -208,6 +208,8 @@ struct ScriptRules {
     int customMoveGroup = 1;
     // CUSTOMMOVE goes by LUNARiA.exe's list (0x1402e4bd0) and its data has 8 bytes.
     bool customMoveList = false;
+    // It goes by KOUSAI_TOSHI.exe's (0x140337aa0), its data has 16 bytes, and a picture has two slots for it.
+    bool customMoveTwice = false;
 
     // ---- run_marks.cpp
     // What LITBUS_WIN32.exe does otherwise (0x42eac0, 0x42ec10, 0x42ee90, 0x42ef60, 0x42f070). Skipping goes on over the options
@@ -482,7 +484,7 @@ public:
     void mask(Context& c, int group, int index, int maskGroup, int kind);  // 88; 0x14019d980 / 0x1401fddc0
     void sepia(Context& c, int group, int index, int level);  // 90; 0x14019da40 / 0x1401fde80
     // 92; 0x1402f8890 / 0x14035bd60 (U 0x1402e4bd0, A 0x1402f78c0). rebuilding: Script::showRecords() asks, not the script.
-    void customMove(Context& c, int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot);
+    void customMove(Context& c, int group, int index, int id, int64_t data, bool reset, bool rebuilding, int slot, std::array<int32_t, 3> more = {});
     void swapPictures(Context& c, int group1, int index1, int group2, int index2);  // 93; in the switch
     void saturation(Context& c, int group, int index, float level);  // 96; 0x14019e510 / 0x1401fe9a0
     void contrast(Context& c, int group, int index, float level);  // 97; 0x14019e5e0 / 0x1401fea70
@@ -724,6 +726,7 @@ public:
     void decidePictureStays(int group, int index);
     bool alphaGoesToRecord(int group, int index);
     void showPictureRest(int group, int index);
+    void showLayerCustom(int index, const LayerRecord& record);
     void showMotions(bool everything);
     void showLayerMotions();
     // A picture's position of a slot from its record, asked of the picture: 0x140201650 (U 0x1401fe960, A 0x1402073e0).
