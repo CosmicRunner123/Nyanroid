@@ -38,6 +38,7 @@
 #include "nyan/diesel/backlog_text.hpp"
 #include "nyan/diesel/movie_clock.hpp"
 #include "nyan/diesel/shake.hpp"
+#include "diesel/natives_table.hpp"
 #include "nyan/diesel/movie_frames.hpp"
 #include "nyan/diesel/n1_script.hpp"
 #include "nyan/diesel/scene_order.hpp"
@@ -424,6 +425,62 @@ Bytes makeExe(const NpkKey& key) {
     std::memcpy(&exe[0x300], imp.data(), imp.size());
     exe.insert(exe.end(), code.begin(), code.end());
     return exe;
+}
+
+// An exe whose image holds the names one column of the natives table lists, and `more`.
+ExeInfo exeWithNames(const std::string& fileName, NativeExe column, const std::vector<std::string>& more) {
+    ExeInfo exe;
+    exe.fileName = fileName;
+    auto put = [&](const std::string& name) {
+        exe.image.insert(exe.image.end(), name.begin(), name.end());
+        exe.image.push_back(0);
+    };
+    auto list = [&](const NativeName* n) {
+        for (; n->name[0]; ++n) {
+            if (nativeAddress(*n, column) != 0) put(n->name);
+        }
+    };
+    list(kGlobals);
+    for (const NativeClass* c = kNativeClasses; c->name[0]; ++c) {
+        if (c->registered) list(c->methods);
+    }
+    for (const auto& name : more) put(name);
+    return exe;
+}
+
+const NativeName* findMethod(const std::string& className, const std::string& name) {
+    for (const NativeClass* c = kNativeClasses; c->name[0]; ++c) {
+        if (className != c->name) continue;
+        for (const NativeName* m = c->methods; m->name[0]; ++m) {
+            if (name == m->name) return m;
+        }
+    }
+    return nullptr;
+}
+
+void testNativeColumn() {
+    const NativeName* emitterMove = findMethod("SQParticle", "getEmitterMove");
+    CHECK(emitterMove != nullptr);
+    if (!emitterMove) return;
+    // The exe the table was read from: the column of its file name, and nothing beyond it.
+    NativeColumn retail = nativeColumn(exeWithNames("mojika_en.exe", NativeExe::Mojika, {"getEmitterMove"}));
+    CHECK(retail.exe == NativeExe::Mojika && retail.exact);
+    CHECK(!retail.registers(*emitterMove));
+    // A trial with the same name from another state of the engine: the nearest column, and the names
+    // it holds.
+    NativeColumn trial = nativeColumn(exeWithNames("mojika_Trial.exe", NativeExe::SweetPool, {"IsEcoMode", "setLayerParameter"}));
+    CHECK(trial.exe == NativeExe::SweetPool);
+    CHECK(trial.registers(*emitterMove));
+    // A file name the table does not know.
+    NativeColumn renamed = nativeColumn(exeWithNames("slowdamage_trial.exe", NativeExe::SlowDamage, {}));
+    CHECK(renamed.exe == NativeExe::SlowDamage);
+    CHECK(!renamed.registers(*emitterMove));
+    // An exe with none of the names: every native, as before.
+    ExeInfo other;
+    other.fileName = "game_en.exe";
+    other.image = Bytes(64, 0);
+    CHECK(nativeColumn(other).exe == NativeExe::Unknown);
+    CHECK(nativeColumn(other).registers(*emitterMove));
 }
 
 void testExeKey() {
@@ -2409,6 +2466,7 @@ int main() {
     testArchivesOrder();
     testSettingIni();
     testExeKey();
+    testNativeColumn();
     testDetectionSynthetic();
     testEasingAndAction();
     testSaveStore();

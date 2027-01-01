@@ -318,6 +318,7 @@ struct ScriptHost::Impl {
     bool olderText = false;
     // Which exe of the natives table this is (its column), for natives that differ between them.
     NativeExe exe = NativeExe::Unknown;
+    NativeColumn column;  // the natives this exe registers
     // The highest curve index the exe's tween setters take (limitCurve), and whether its natives
     // first zero a curve above it read as unsigned (sweetpool.exe: limitCurveUnsigned).
     int32_t curveLimit = kCurveLimit;

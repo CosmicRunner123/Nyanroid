@@ -38,6 +38,7 @@ if(BUILD_TESTING)
   add_test(NAME nyan_wa2_tests COMMAND nyan_wa2_tests)
 
   add_executable(nyan_diesel_tests tests/diesel_tests.cpp)
+  target_include_directories(nyan_diesel_tests PRIVATE core/src)
   target_link_libraries(nyan_diesel_tests PRIVATE nyan_core)
   add_test(NAME nyan_diesel_tests COMMAND nyan_diesel_tests)
 

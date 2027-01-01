@@ -518,7 +518,8 @@ ScriptHost::ScriptHost(const GameData& game, Log log, SaveStore* saves)
         h.lineBreakDefaults = lineBreakTables(game.exe);
         h.lineBreaks = h.lineBreakDefaults;
         h.olderText = !game.exe.containsString("/SMALL");
-        h.exe = nativeExe(game.exe.fileName, game.exe.is64);
+        h.column = nativeColumn(game.exe);
+        h.exe = h.column.exe;
         if (h.exe == NativeExe::SweetPool || h.exe == NativeExe::TokyoNecro) {
             // 61 curves (sweetpool.exe 0x448e97; TokyoNecro_en.exe's setter 0x423940 is the same code)
             h.curveLimit = 0x3c;
@@ -612,9 +613,9 @@ ScriptHost::ScriptHost(const GameData& game, Log log, SaveStore* saves)
 
     // Classes: the methods this exe registers (the table's column for it; an exe the table does not
     // know gets every name).
-    const NativeExe column = nativeExe(game.exe.fileName, game.exe.is64);
+    const NativeExe column = h.exe;
     auto addressIn = [&](const NativeName& n) -> uint64_t { return nativeAddress(n, column); };
-    auto inExe = [&](const NativeName& n) { return column == NativeExe::Unknown || addressIn(n) != 0; };
+    auto inExe = [&](const NativeName& n) { return h.column.registers(n); };
     // Whether SQScene hands the renderer's settings on (runtime.hpp: sceneForwards).
     if (column != NativeExe::Unknown) {
         for (const NativeClass* c = kNativeClasses; c->name[0]; ++c) {
