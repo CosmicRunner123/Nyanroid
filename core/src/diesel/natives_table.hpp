@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 #include <string>
+
+#include "nyan/diesel/exe_info.hpp"
 
 namespace nyan::diesel {
 
@@ -36,5 +39,22 @@ enum class NativeExe { Muramasa, Totono, Phantom, Mojika, Saya, SlowDamage, Swee
 NativeExe nativeExe(const std::string& fileName, bool is64);
 // The native's address in that exe (0: not registered by it; Unknown: none).
 uint64_t nativeAddress(const NativeName& n, NativeExe exe);
+
+// The column that describes a running exe. A trial or another edition can have a table exe's name and
+// be built from another state of the engine (mojika_Trial.exe, 2018-04-09, registers sweetpool.exe's
+// emitter natives and lacks 55 names of mojika_en.exe), or have a name the table does not know
+// (slowdamage_trial.exe). An exe holds every name it registers as a string, so the file name's column
+// counts only if the exe holds all its names; otherwise it is the column with the fewest names the
+// exe lacks, then the fewest it holds beyond the column
+// (Unknown if it lacks too many of every column).
+struct NativeColumn {
+    NativeExe exe = NativeExe::Unknown;
+    bool exact = false;          // the column is the exe's own
+    std::set<std::string> held;  // the table's names the exe holds
+    // Whether the exe registers this native: the column has it, or, where the column is only the
+    // nearest one, the exe holds the name. Every native of an Unknown exe.
+    bool registers(const NativeName& n) const;
+};
+NativeColumn nativeColumn(const ExeInfo& exe);
 
 }  // namespace nyan::diesel

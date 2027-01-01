@@ -1,11 +1,14 @@
 #include "nyan/cs2/hg_image.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
+#include <optional>
 #include <system_error>
 #include <thread>
 
@@ -377,6 +380,103 @@ void HgImage::parseHg2(HgImage& img, Reader& r, uint32_t type) {
     }
 }
 
+namespace {
+std::atomic<bool> jpegRedFirst{false};
+}
+
+void setJpegRedFirst(bool redFirst) { jpegRedFirst = redFirst; }
+
+namespace {
+
+// An x86 instruction's memory operand of the kinds the exchange uses: [register] or [base + index],
+// with no displacement or a byte of it.
+struct MemoryOperand {
+    int reg = 0;            // the other operand
+    int base = 0, index = -1;  // the two registers in either order (no scale), or one
+    int displacement = 0;
+    size_t length = 0;      // of ModRM, SIB and displacement; 0: another kind
+
+    bool sameAddress(const MemoryOperand& o) const { return base == o.base && index == o.index; }
+};
+
+MemoryOperand memoryOperand(ByteSpan code, size_t at) {
+    MemoryOperand m;
+    if (at + 3 > code.size()) return m;
+    const int mod = code[at] >> 6, rm = code[at] & 7;
+    if (mod > 1) return m;
+    size_t n = 1;
+    m.reg = code[at] >> 3 & 7;
+    m.base = rm;
+    if (rm == 4) {
+        const int sib = code[at + n++];
+        if (sib >> 6 != 0 || (sib >> 3 & 7) == 4) return m;
+        m.base = std::min(sib & 7, sib >> 3 & 7);
+        m.index = std::max(sib & 7, sib >> 3 & 7);
+    }
+    if (mod == 1) m.displacement = static_cast<int8_t>(code[at + n++]);
+    m.length = n;
+    return m;
+}
+
+// Steps through instructions that must follow one another, all on the same pixel.
+struct PixelCode {
+    ByteSpan code;
+    size_t at;
+    std::optional<MemoryOperand> pixel;  // where the first access went
+
+    // The next instruction is `opcode` with the pixel's byte `offset`; its register, or -1.
+    int access(std::initializer_list<uint8_t> opcode, int offset) {
+        if (!opcodeIs(opcode)) return -1;
+        const MemoryOperand m = memoryOperand(code, at);
+        if (m.length == 0 || m.displacement != offset || (pixel && !pixel->sameAddress(m))) return -1;
+        if (!pixel) pixel = m;
+        at += m.length;
+        return m.reg;
+    }
+    // The next instruction is `opcode` between two registers.
+    bool registers(std::initializer_list<uint8_t> opcode) {
+        if (!opcodeIs(opcode) || at >= code.size() || code[at] >> 6 != 3) return false;
+        ++at;
+        return true;
+    }
+    bool opcodeIs(std::initializer_list<uint8_t> opcode) {
+        if (at + opcode.size() > code.size() || !std::equal(opcode.begin(), opcode.end(), code.begin() + static_cast<std::ptrdiff_t>(at))) return false;
+        at += opcode.size();
+        return true;
+    }
+};
+
+// p[0] ^= p[2]; p[2] ^= p[0]; p[0] ^= p[2], each through a byte register.
+bool exchangeByBytes(ByteSpan code, size_t at) {
+    PixelCode c{code, at, {}};
+    for (const int from : {2, 0, 2}) {
+        const int loaded = c.access({0x8a}, from);                       // mov r8, [p + from]
+        if (loaded < 0 || c.access({0x30}, 2 - from) != loaded) return false;  // xor [p + 2 - from], r8
+    }
+    return true;
+}
+
+// The same with both bytes widened into registers first.
+bool exchangeWidened(ByteSpan code, size_t at) {
+    PixelCode c{code, at, {}};
+    return c.access({0x0f, 0xb6}, 2) >= 0 && c.access({0x0f, 0xb6}, 0) >= 0 &&  // movzx r32, [p + 2]; movzx r32, [p]
+           c.registers({0x33}) && c.access({0x88}, 0) >= 0 &&                  // xor; mov [p], r8
+           c.registers({0x0f, 0xb6}) && c.registers({0x33}) &&                 // movzx; xor
+           c.access({0x30}, 0) >= 0 && c.access({0x88}, 2) >= 0;               // xor [p], r8; mov [p + 2], r8
+}
+
+}  // namespace
+
+bool exchangesJpegColours(ByteSpan exe) {
+    // for (i = 0; i < bytes; i += 3): row[i] and row[i + 2] exchanged with three xor. Two compilers
+    // made different code of it (REBELLIONS.exe 0x54e50b, in its JPEG decoder; sengokux.exe); which
+    // registers they chose does not matter.
+    for (size_t i = 0; i < exe.size(); ++i) {
+        if (exe[i] == 0x8a ? exchangeByBytes(exe, i) : exe[i] == 0x0f && exchangeWidened(exe, i)) return true;
+    }
+    return false;
+}
+
 RgbaImage HgImage::decode(size_t frameIndex) const {
     if (frameIndex >= frames_.size()) fail("HG frame index out of range");
     const HgFrame& f = frames_[frameIndex];
@@ -433,8 +533,10 @@ RgbaImage HgImage::decode(size_t frameIndex) const {
         // The engine copies its JPEG decoder's bytes straight into its BGRA image (cs2.exe
         // 0x6a1330), so the files hold blue first: as plain RGB the channels come out swapped
         // (one of Nekopara's animated event pictures against its still, the same picture in its
-        // ordinary frame: red and blue swapped).
-        if (ok) {
+        // ordinary frame: red and blue swapped). Older engines: see exchangesJpegColours.
+        if (ok && jpegRedFirst) {
+            std::memcpy(out.pixels.data(), px, out.pixels.size());
+        } else if (ok) {
             for (size_t i = 0; i < out.pixels.size(); i += 4) {
                 out.pixels[i] = px[i + 2];
                 out.pixels[i + 1] = px[i + 1];

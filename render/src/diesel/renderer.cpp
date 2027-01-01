@@ -1101,11 +1101,14 @@ void Renderer::releaseIdle() {
         dropSurface(r.out);
         return true;
     });
-    std::erase_if(filterBuffers_, [&](auto& kept) {
-        if (draws_ - kept.second.lastUsed <= static_cast<uint64_t>(kFilterIdleDraws)) return false;
-        dropBuffers(kept.second);
-        return true;
-    });
+    for (auto it = filterBuffers_.begin(); it != filterBuffers_.end();) {
+        if (draws_ - it->second.lastUsed <= static_cast<uint64_t>(kFilterIdleDraws)) {
+            ++it;
+            continue;
+        }
+        dropBuffers(it->second);
+        it = filterBuffers_.erase(it);
+    }
     lastTexture_ = nullptr;
     for (auto it = textures_.begin(); it != textures_.end();) {
         if (draws_ - it->second.lastUsed > static_cast<uint64_t>(kTextureIdleDraws)) {

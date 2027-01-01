@@ -22,6 +22,7 @@ struct VCodes {
     // Yukikoi; not Hatsumira's, Fruit's or the Amakano 1 engines'). See Game::feTextIds_.
     bool languageTables = false;
     uint64_t fileVersion = 0;  // that executable's (peFileVersion)
+    bool jpegRedFirst = false;  // that executable exchanges red and blue of JPEG pictures (exchangesJpegColours)
 
     // Seed used to unobfuscate KIF entry file names.
     uint32_t tocSeed() const;

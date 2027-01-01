@@ -373,11 +373,15 @@ void Game::loadEngineVersion() {
     // the one the archive codes came from (Happiness 2 ships a far larger updater), else the largest
     // top-level program with a version resource. Launchers, boot menus and uninstallers are far
     // smaller.
+    // Only that one says how the JPEG pictures are stored: installers beside it can have the
+    // exchange where the engine has none (Amakano+'s setup.exe).
+    setJpegRedFirst(assets_.vcodes() && assets_.vcodes()->jpegRedFirst);
     if (const auto& codes = assets_.vcodes()) {
         engineVersion_ = codes->fileVersion;
         if (engineVersion_) return;
     }
     uint64_t best = 0;
+    std::string engine;
     for (const auto& n : folder_->list()) {
         std::string l = toLowerAscii(n);
         if (!l.ends_with(".exe") && !l.ends_with(".bin")) continue;
@@ -386,8 +390,11 @@ void Game::loadEngineVersion() {
         if (uint64_t v = peFileVersion(*f)) {
             best = f->size();
             engineVersion_ = v;
+            engine = n;
         }
     }
+    if (assets_.vcodes() || engine.empty()) return;
+    if (auto f = folder_->open(engine)) setJpegRedFirst(exchangesJpegColours(f->readAll()));
 }
 
 void Game::syncTheme() {

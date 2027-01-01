@@ -161,6 +161,7 @@ int cmdExtract(const std::string& dir, const std::string& outDir, const std::str
                const std::string& regex, bool pngOnly) {
     DirectoryGameFolder folder(dir);
     AssetIndex index = AssetIndex::load(folder);
+    setJpegRedFirst(index.vcodes() && index.vcodes()->jpegRedFirst);
     std::optional<std::regex> re;
     if (!regex.empty()) re.emplace(regex, std::regex::ECMAScript | std::regex::icase);
     size_t count = 0, images = 0;
@@ -377,7 +378,9 @@ int cmdHg(const std::string& source, const std::string& name, const std::string&
     Bytes data;
     if (fs::is_directory(source)) {
         DirectoryGameFolder folder(source);
-        data = AssetIndex::load(folder).read(name);
+        const AssetIndex index = AssetIndex::load(folder);
+        setJpegRedFirst(index.vcodes() && index.vcodes()->jpegRedFirst);
+        data = index.read(name);
     } else {
         auto file = FdFile::open(source);
         if (!file) fail("Cannot open " + source);
