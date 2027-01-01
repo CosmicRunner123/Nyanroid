@@ -53,7 +53,7 @@ void Fragment::startFromScript(ScriptVm& script) {
 void Fragment::main() {
     for (Image*& picture : pictures_) picture = &addPicture(list_);
     groups_.clear();
-    groups_.resize(kFallingGroups.size(), SiglusWeather(engine_));
+    while (groups_.size() < kFallingGroups.size()) groups_.emplace_back(engine_);
 
     const int mode = mode_->in(engine_.script().context());
     if (mode != kFalling && mode != kRising) return;
