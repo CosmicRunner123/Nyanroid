@@ -1759,6 +1759,12 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         globals_.set(num(t[2]), v.value_or(0));
         return true;
     }
+    if (k == "psversion" && t.size() >= 2) {
+        // `psversion <variable>` (cs2.exe 0x605ff0 of 2015): the low word of D3DCAPS9.PixelShaderVersion.
+        // Menu scripts refuse to start below 2.0 (0x200). The renderer draws all of ps_3_0.
+        globals_.set(num(t[1]), 0x300);
+        return true;
+    }
     if (k == "gettime") {
         // `gettime <year> <month> <day> <weekday> <hour> <minute> <second>` (cs2.exe 0x782870:
         // GetLocalTime): each variable given gets its field. Any script, one without a host too
