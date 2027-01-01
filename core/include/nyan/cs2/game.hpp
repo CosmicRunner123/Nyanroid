@@ -575,6 +575,7 @@ private:
     // LSG's and Hatsumira's (2.6.1.80) and the Grisaia games' only set the flag.
     static constexpr uint64_t kEngineMesdrawClears = 0x000200060001005A;  // 2.6.1.90
     void loadEngineVersion();
+    void loadJpegOrder();
     void loadUserFont();
     std::vector<Language> languages_;
     int32_t defaultLanguage_ = 0;  // <language><default>

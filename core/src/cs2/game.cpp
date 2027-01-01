@@ -55,6 +55,7 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
     loadSoundConf();
     loadNameTable();
     loadEngineVersion();
+    loadJpegOrder();
     // The window face banks start at `mpl 8` in Nekopara's sscript (2.6.1.76; objects 75 on) and at
     // `mpl 10` in Amakano's (2.6.1.90; 77 on): the sscript constant, gated on the engine's version.
     player_.setMplFaceFrom(engineVersion_ != 0 && engineVersion_ < 0x000200060001005Aull ? 8 : 10);
@@ -366,6 +367,18 @@ Game::Game(std::unique_ptr<GameFolder> folder, audio::Mixer* mixer)
         }
     }
     loadDictionary();
+}
+
+void Game::loadJpegOrder() {
+    bool redFirst = false;
+    for (const auto& n : folder_->list()) {
+        const std::string l = toLowerAscii(n);
+        if (redFirst || (!l.ends_with(".exe") && !l.ends_with(".bin"))) continue;
+        auto f = folder_->open(n);
+        if (!f || f->size() < 1u << 20 || f->size() > 64u << 20) continue;  // launchers; installers
+        redFirst = exchangesJpegColours(f->readAll());
+    }
+    setJpegRedFirst(redFirst);
 }
 
 void Game::loadEngineVersion() {
