@@ -152,6 +152,9 @@ void fixRandomSeed(uint32_t seed);
 // share the handler, 0x722440): lo + genrand % (hi - lo + 1), in unsigned arithmetic.
 int32_t randomBetween(int32_t lo, int32_t hi);
 
+// The day of the week of a date, 0 for Sunday (cs2.exe 0x6a7440).
+int32_t weekday(int32_t year, int32_t month, int32_t day);
+
 // Evaluated transform contributions of a set of motions at a given frame.
 struct MotionState {
     float dx = 0, dy = 0;          // added offset

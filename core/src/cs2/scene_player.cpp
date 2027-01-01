@@ -3294,6 +3294,11 @@ void ScenePlayer::command(const std::string& text) {
         vars_.setStr(argNum(args, 1, 0), std::to_string(args.size() > 2 ? argNum(args, 2, 0) : 0));
         return;
     }
+    if (cmd == "week" && args.size() >= 5) {
+        // `week <variable> <year> <month> <day>` (Witch's Garden's sscript 0x06e02c, keyword 93; native 786).
+        vars_.set(argNum(args, 1, 0), weekday(argNum(args, 2, 0), argNum(args, 3, 0), argNum(args, 4, 0)));
+        return;
+    }
     if (cmd == "bs_clear") {
         // `bs_clear` (Amakano 1's sscript 0x07da1c, keyword 116): closes the point a choice (or `fex
         // sel`) made for Previous Option (m[0x27bc4], made by 0x0a7446) and resets its record; Amakano 1

@@ -2494,6 +2494,19 @@ void testFesEngineRules() {
         CHECK_EQ(vars.get(16), 0);  // a `next` to a missing label leaves the script idle there
     }
     {
+        // A position of one number is the x; the y stays. `getweek` as the scenes' `week`.
+        nyan::cs2::VarStore vars;
+        auto script = nyan::cs2::FesScript::parse(
+            "#DEFINE\nBUTTON b\n#OBJECT SIZE POS\nb 10,10 20\n#START\ngetweek 3 2012 4 21\nnext WAIT\n#WAIT\n#b.FOCUS\n$1 += 1\n#END\n");
+        auto fes = nyan::cs2::FesInstance::create(assets, vars, "t", std::move(script), 0, nullptr, &host);
+        fes->tick(1);
+        fes->pointerMove(5, 5);
+        CHECK_EQ(vars.get(1), 0);
+        fes->pointerMove(25, 5);
+        CHECK_EQ(vars.get(1), 1);
+        CHECK_EQ(vars.get(3), 6);
+    }
+    {
         // A focused button that is disabled loses the focus without UNFOCUS, and the pointer
         // leaving it does nothing; re-enabled under the resting pointer it gets FOCUS at the next
         // update; `enable 0` then `enable 1` in one run changes nothing.
@@ -9877,7 +9890,7 @@ void testEmoteCommands() {
         lines.push_back({T::Message, "."});
         lines.push_back({T::Input, ""});
     };
-    page({"mpl 0 who,a,0,0,0", "mpl 0 pos 100 300"});
+    page({"mpl 0 who,a,0,0,0", "mpl 0 pos 100 300", "#101 = 4", "week 103 2012 #101 3", "week 104 2024 2 29", "week 105 2000 1 2"});
     page({"mpl 0 who,a,0,1,0", "mpl 0 m2draw 40"});   // 1: no fade of its own (the arm comes at once)
     page({"mpl 0 who,b,0,1,0", "mpl 0 m2draw 50"});   // 2: a model change's 14, made 50
     page({"mpl 0 who,a,0,1,0"});                      // 3: 14
@@ -9928,6 +9941,9 @@ void testEmoteCommands() {
             return fading;
         };
         for (int k = 0; k < 100; ++k) scene.tick();
+        CHECK_EQ(vars.get(103), 2);  // `week`: a Tuesday, a Thursday and a Sunday
+        CHECK_EQ(vars.get(104), 4);
+        CHECK_EQ(vars.get(105), 0);
         for (int expected : {40, 50, 14, 30, 0, 0, 0}) CHECK_EQ(next(), expected);
         // The course on the spring's variable, times its scale (30); what the springs do besides is small.
         const auto sway = [&] { return bank().emotePlayer->values()["sway"]; };
