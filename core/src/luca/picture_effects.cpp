@@ -903,8 +903,7 @@ void PictureEffects::frames(const EffectPicture& p, float time, int length, bool
     Canvas& canvas = *services_.canvas;
     const int half = truncated(p.height) / 2;
     int s = p.steps != 0 ? p.steps : 80;
-    if (!(whole(s) <= p.height)) s = half;
-    if (s == 0) return;
+    if (!(whole(s) <= p.height)) s = half;  // (0 for a picture of one row: then `reach` is 0, too)
     const int reach = rules_.early ? (half + s) * truncated(time) / length : truncated(whole(half + s) * time / whole(length));
     // The place without shakes, to which the lines add the whole place once more: a slip that shows nothing for a picture at
     // 0, 0.
