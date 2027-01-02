@@ -9585,6 +9585,7 @@ void testEmoteAhead() {
     lines.push_back({T::Input, ""});
     files.push_back({"ch.cst", cstFile(lines)});
     std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    std::ofstream(dir / "emotedriver.dll", std::ios::binary) << testdata::emoteLibrary();
     {
         nyan::DirectoryGameFolder folder(dir.string());
         const AssetIndex assets = AssetIndex::load(folder);
@@ -9868,6 +9869,57 @@ void testOldEmoteModel() {
     }
 }
 
+// A spec with the motion between the body and the first argument, and a mouth without #lip_variable: the engine before
+// emotedriver.dll. With the DLL there the same files read the newer way.
+void testOldEmoteSpec() {
+    using namespace nyan::cs2;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-emote-spec-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string inc =
+        "#defval\nlean 3\n#dif\n1 mouth\n2 lens\n#pattern\n%1 0\nlips 5\nchin 1\n%1 1\nlips 7\n%1 2\nlips 9\n%2 0\nglass 0\n%2 1\nglass 1\n"
+        "#chain\n1 fade 12\n2 fade 30\n"
+        "#lip_table\n1 0 fix 50 700 20 21 22\n1 1 linear 40 700 30 31 32\n#lip_flow\n1 0 1,8,1 2,8,0\n1 1 2,4,1\n";
+    const std::vector<std::pair<std::string, std::string>> files{
+        {"m2view.cnf", "#profile\nwho who.pfl\n"},
+        {"who.pfl", "#charaname\na one m\n#motname\na 0 rest who.dif\na 1 walk other.dif\n"},
+        {"who.dif", "#include\nwho.inc\n#position\n10 20\n"},
+        {"other.dif", "#include\nwho.inc\n#position\n30 40\n"},
+        {"who.inc", inc}};
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    for (const bool dll : {false, true}) {
+        if (dll) std::ofstream(dir / "emotedriver.dll", std::ios::binary) << testdata::emoteLibrary();
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        const EmoteProfiles profiles = EmoteProfiles::load(assets);
+        const auto r = profiles.resolve("who,a,0,1,1");
+        CHECK_EQ(r.has_value(), true);
+        if (!r) continue;
+        CHECK_EQ(r->motionInSpec, !dll);
+        CHECK_EQ(r->vars.at("lean"), 3.0f);
+        CHECK_EQ(r->vars.at("lips"), dll ? 5.0f : 7.0f);
+        CHECK_EQ(r->vars.at("glass"), 1.0f);
+        // The mouth: the variable the value's own pattern sets, or none.
+        CHECK_EQ(r->lipVariable, std::string(dll ? "" : "lips"));
+        CHECK_EQ(r->lipRest, dll ? 20.0f : 30.0f);
+        CHECK_EQ(r->lipLevelMin, dll ? 50.0f : 40.0f);
+        CHECK_EQ(r->lipFlow.size(), size_t{dll ? 2u : 1u});
+        if (!dll) {
+            CHECK_EQ(profiles.resolve("who,a,0,0,0")->lipVariable, std::string("lips"));  // the first of its two
+            CHECK_EQ(profiles.resolve("who,a,0,2,0")->lipVariable, std::string());       // no row of the table
+            // The motion names the set and the display profile.
+            const auto walk = profiles.resolve("who,a,1,1,1");
+            CHECK_EQ((walk && walk->idle == "walk" && walk->posX == 30 && r->idle == "rest" && r->posX == 10), true);
+            CHECK_EQ((profiles.resolve("who,a") && profiles.resolve("who,a")->idle == "rest"), true);
+        }
+        // Which argument changed, and so whose #chain row.
+        CHECK_EQ(EmoteProfiles::chainFade(*r, "who,a,0,0,1", "who,a,0,1,1"), dll ? 30 : 12);
+        CHECK_EQ(EmoteProfiles::chainFade(*r, "who,a,0,1,0", "who,a,0,1,1"), dll ? 0 : 30);
+    }
+    fs::remove_all(dir);
+}
+
 // `mpl <n> m2draw`, `m2eff` and `m2splay`, and a model that can't be read.
 void testEmoteCommands() {
     using namespace nyan::cs2;
@@ -9903,6 +9955,7 @@ void testEmoteCommands() {
     page({"mpl 3 m2draw 9", "mpl 3 m2splay up", "mpl 2 bad,a,0,0,0"});
     files.push_back({"ch.cst", cstFile(lines)});
     std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    std::ofstream(dir / "emotedriver.dll", std::ios::binary) << testdata::emoteLibrary();
     {
         nyan::DirectoryGameFolder folder(dir.string());
         const AssetIndex assets = AssetIndex::load(folder);
@@ -10042,6 +10095,7 @@ int main() {
     testEmoteAhead();
     testEmoteJumps();
     testOldEmoteModel();
+    testOldEmoteSpec();
     testEmoteCommands();
     testLoadAhead();
     testFesFileFont();

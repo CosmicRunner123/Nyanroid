@@ -2147,6 +2147,7 @@ void testCharacterSmooth(const nyan::Bytes& font) {
     lines.push_back({T::Input, ""});
     files.push_back({"start.cst", cstFile(lines)});
     std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    std::ofstream(dir / "emotedriver.dll", std::ios::binary) << testdata::emoteLibrary();
     constexpr int kW = 1024, kH = 576;
     GLuint tex = 0, fbo = 0;
     glGenTextures(1, &tex);

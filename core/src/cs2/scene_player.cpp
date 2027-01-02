@@ -6336,6 +6336,20 @@ const std::vector<float>& ScenePlayer::voiceLevels(const std::string& voice) {
     if (it != voiceLevels_.end()) return it->second;
     if (voiceLevels_.size() > 32) voiceLevels_.clear();
     std::vector<float> out;
+    if (assets_.find(voice + ".plv")) {
+        // Levels made beforehand take their place (0x5ead20 reads them beside the sound; 0x5ea890 and
+        // 0x5ea8f0 give them out, by the time since the voice started, 0 after the last):
+        // "PVL\0", samples a level, levels, milliseconds a level (always 50 here), then 16 bits each.
+        const Bytes b = assets_.read(voice + ".plv");
+        if (b.size() >= 16 && std::memcmp(b.data(), "PVL", 4) == 0 && readLE32(b.data() + 12) > 0) {
+            const size_t count = std::min<size_t>(readLE32(b.data() + 8), (b.size() - 16) / 2), ms = readLE32(b.data() + 12);
+            out.resize(static_cast<size_t>((voiceLength(voice) + 2) / 3));
+            for (size_t k = 0; k < out.size(); ++k) {
+                if (const size_t at = k * 50 / ms; at < count) out[k] = static_cast<float>(readLE16(b.data() + 16 + at * 2));
+            }
+            return voiceLevels_.emplace(voice, std::move(out)).first->second;
+        }
+    }
     if (auto ref = assets_.find(voice + ".ogg")) {
         Bytes b = ref->archive->read(*ref->entry);
         int channels = 0, rate = 0;

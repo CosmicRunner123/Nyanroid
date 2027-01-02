@@ -23,6 +23,10 @@ class AssetIndex;
 //   <x>.dif      #include (.inc); #position, #scale, #scaleoffset: the placement
 //   <x>.inc      #defval; #dif: digit n -> part name; #pattern: "%n <value>" -> variable values
 //
+// Before the E-mote library became a DLL (Witch's Garden) the motion is the spec's third entry,
+// `<profile>,<body>,<motion>,<digit 1>...`: Nekopara's cs2.exe still keeps that place and fills it with
+// "0" (0x57e7a0), and Witch's Garden's specs and #pattern values fit only this way.
+//
 // Argument numbering: 0 is the body, so `#dif 9 <part>` is the tenth argument.
 class EmoteProfiles {
 public:
@@ -52,7 +56,8 @@ public:
         std::string idle;  // the set's timeline (.pfl #motname's set)
         std::string bodyDif;  // .pfl #motname's fifth column (the body profile), the `m2body` digits
         // Lip sync for the spec's expression (.inc #lip_variable, #lip_table, #clipper): the
-        // variable the mouth drives, its value at rest (the table row's first pattern), the
+        // variable the mouth drives (Witch's Garden, which has no #lip_variable: the expression's own),
+        // its value at rest (the table row's first pattern), the
         // vowel weights (silence, a, i, u, e, o), latency and smoothing (frames).
         std::string lipVariable;
         float lipRest = 0;
@@ -86,6 +91,7 @@ public:
         // The spec's arguments (as resolve splits them) and, for each variable an argument's
         // #pattern block sets, that argument's #dif number (its #chain row).
         std::vector<std::string> args;
+        bool motionInSpec = false;  // the spec has the motion between the body and digit 1 (not in args)
         std::map<std::string, int32_t> varArg;
         // .inc #blink rows for the spec's own arguments ("<argument> <value> <start> <end> <speed>
         // <min> <max>", cs2.exe 0x4f21b0 / 0x4d7610): the variable is the first one the argument's

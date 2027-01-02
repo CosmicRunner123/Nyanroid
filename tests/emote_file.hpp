@@ -281,6 +281,10 @@ inline std::string oldEmoteModel(bool bare) {
                    {skin, grey, std::string(16 * 16, '\x70'), std::string(64 * 64, '\x7F')}, bare);
 }
 
+// Stands for the emotedriver.dll beside them (a key, as it holds one): without it a spec has the motion
+// between the body and the first argument.
+inline std::string emoteLibrary() { return std::string("\0" "1234567\0", 9); }
+
 // The files a game keeps it in: `mpl <bank> who,<a or b>,<eye>,<arm>,<face>`, a and b two models. Eye 0 blinks
 // slowly from where it rests, eye 1 in two frames and from elsewhere; another arm comes at once, another face over
 // 12 frames; `m2body <n>` nothing. A bank's moves and the face push `sway`.
