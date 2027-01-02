@@ -239,11 +239,11 @@ void ItemSelect::frame(Running& run) {
     if (hover(run, on)) return;
     if (scrollWithPointer(run, on, Axis::of(*this, run, on, true))) return;
     if (scrollWithPointer(run, on, Axis::of(*this, run, on, false))) return;
-    if (rules_.carriesItems) letPageGoForItem(on);
+    if (rules_.letsPageGoForItem) letPageGoForItem(on);
     if (rules_.pressGoesByStart) pressByStart(run, on);
     else press(run, on);
     if (rules_.carriesItems) carryItems(run, on);
-    if (rules_.wheelIsKept ? scrollWithWheelKept(on) : scrollWithWheel(run, on)) return;
+    if (rules_.wheelAlsoSideways ? scrollWithWheelKept(on) : scrollWithWheel(run, on)) return;
     if (moveWithKeys(run, on)) return;
     on.place(false);
     if (turnWithInput(on)) return;
@@ -318,6 +318,7 @@ void ItemSelect::touchTurnButtons() {
         if (!canBeChosen(button) || !isIn(services_, {mouse.x, mouse.y}, button)) continue;
         button.touched = true;
         if (button.page != nullptr) light(button.page->cursor);
+        if (rules_.turnButtonsLight) light(buttonCursor);
     }
 }
 
@@ -361,7 +362,7 @@ void ItemSelect::hoverPutOn(Running& run, Page& on, int item, bool withSound, bo
         if (run.overItem) {
             // CARTAGRA.exe, after 0x14028f6ce: not for the item it was on already, and not while an item is carried.
             if (onlyIfMoved && (from == item || carries(on))) withSound = false;
-            if (withSound) on.sound(3, -1, !onlyIfMoved);  // CARTAGRA.exe 0x14028f82b
+            if (withSound) on.sound(3, -1, !(onlyIfMoved && rules_.hoverSoundNeverQuiet));  // CARTAGRA.exe 0x14028f82b
             on.cursor.moved = services_.clock->counter();
         }
     }
@@ -412,7 +413,7 @@ bool ItemSelect::hover(Running& run, Page& on) {
 
     if ((allFlags() & kNoPointer) == 0 && !tab && (input.device == Device::Mouse || put)) {
         // CARTAGRA.exe, after 0x14028f48d: not while a page is in the hand.
-        const bool inHand = rules_.hoverOnlyMoves && (edgeX != 0 || edgeY != 0);
+        const bool inHand = rules_.hoverByInner && (edgeX != 0 || edgeY != 0);
         if ((cut.w == 0 || cut.h == 0 || mouseIn(services_, mouse, cut)) && !inHand) {
             if (!run.startedByMouse && hoverOnly == 0 && !mouseCame && !mouseCounts && !put) {
                 // The mouse rests: what it is on only lights up.
@@ -424,14 +425,14 @@ bool ItemSelect::hover(Running& run, Page& on) {
             } else {
                 run.hit = on.itemAt(mouseAt);
                 bool taken = false;
-                if (run.hit > -1 && rules_.hoverOnlyMoves && !pointerInInner(on, run.hit)) {
+                if (run.hit > -1 && rules_.hoverByInner && !pointerInInner(on, run.hit)) {
                     run.hit = -1;
                 } else if (run.hit > -1) {
                     if (run.hit < on.count) {
                         const Item& item = on.items[static_cast<size_t>(run.hit)];
                         taken = !item.hidden && (input.device != Device::Mouse || hoverOnly == 0 || canBeChosen(item));
                     }
-                    if (taken) hoverPutOn(run, on, run.hit, run.startedByMouse || hoverOnly != 0 || mouseCame, rules_.hoverOnlyMoves);
+                    if (taken) hoverPutOn(run, on, run.hit, run.startedByMouse || hoverOnly != 0 || mouseCame, rules_.hoverSoundsIfMoved);
                     else run.hit = -1;
                 }
                 if (!taken) run.overItem = false;
@@ -447,7 +448,7 @@ bool ItemSelect::hover(Running& run, Page& on) {
         if (!any && on.cursor.item > -1) on.cursor.item = rules_.forgetsItem ? -1 : ~on.cursor.item;
     }
     run.startedByMouse = false;
-    if (rules_.hoverOnlyMoves) {
+    if (rules_.tellsOfMouse) {
         // CARTAGRA.exe 0x14028fa5c: the frame in which the pointer comes on an item and the one in which it leaves it (`wasTouched`
         // is this frame's `touched`, kept by 0x14028d600), and what the item wants to know about the mouse.
         for (Item& item : on.items) {
@@ -636,7 +637,8 @@ void ItemSelect::press(Running& run, Page& on) {
     Pointers& pointers = services_.input->pointers;
     Pointer& pointer = pointers[0];
     const bool here = on.width == 0 || on.height == 0 || beganIn(services_, pointer.start, boxOf(on)) ||
-                      (on.areaW != 0 && beganIn(services_, pointer.start, {on.areaX, on.areaY, on.areaW, on.areaH}));
+                      (on.areaW != 0 && beganIn(services_, pointer.start, {on.areaX, on.areaY, on.areaW, on.areaH})) ||
+                      (rules_.handEndsOrder && on.layout.arrangement != kFree && !on.inOrder);
     if (!here) return;
     if (!pointers.tapped() && !pointers.anyPress() && !pointers.steady()) return;
     if (pointers.earlyFlickX() != 0.0f || pointers.earlyFlickY() != 0.0f) return;
@@ -665,6 +667,10 @@ void ItemSelect::press(Running& run, Page& on) {
         }
     }
     light(on.cursor);
+    // planetarian_SnowGlobe.exe 0x140234500, before 0x1402377fd: a finger that rests on an item that can be carried picks it up.
+    if (!rules_.carriesItems || carries(on) || !pointers.steady() || run.hit != on.itemAt(pointer.start)) return;
+    Item& picked = on.items[static_cast<size_t>(run.hit)];
+    if (picked.carried.state == Item::Carried::kCan) picked.carried.state = Item::Carried::kNow;
 }
 
 // CARTAGRA.exe 0x140290b1a to 0x140290cd3: a page in the hand is let go for an item that can be carried, when the finger that
@@ -816,11 +822,12 @@ bool ItemSelect::scrollWithWheel(Running& run, Page& on) {
 }
 
 // CARTAGRA.exe 0x1402913d9 to 0x1402917e4: its wheel. Where the page has an area for it, the mouse has to be in it. While
-// the page can be scrolled the wheel does nothing else (no action of the keys' list), it scrolls sideways too if the page
+// the page can be scrolled the wheel does nothing else (no action of the keys' list; planetarian_SnowGlobe.exe 0x140234500 has
+// neither the area nor this), it scrolls sideways too if the page
 // says so, and every notch that scrolls makes the sound. True: the wheel was turned.
 bool ItemSelect::scrollWithWheelKept(Page& on) {
     Input& input = *services_.input;
-    if (on.wheelArea.w != 0) {
+    if (rules_.wheelIsKept && on.wheelArea.w != 0) {
         const Box area{on.wheelArea.x + x + slideX.now(services_) + on.layout.x, on.wheelArea.y + y + slideY.now(services_) + on.layout.y,
                        on.wheelArea.w, on.wheelArea.h};
         if (!beganIn(services_, {input.mouse.x, input.mouse.y}, area)) return false;
@@ -828,8 +835,10 @@ bool ItemSelect::scrollWithWheelKept(Page& on) {
         input.keys.withhold(Key::WheelUp);
     }
     const auto turned = [&](AskedFader<float>& scroll, float reach, int size) {
-        input.keys.withhold(Key::WheelDown);
-        input.keys.withhold(Key::WheelUp);
+        if (rules_.wheelIsKept) {
+            input.keys.withhold(Key::WheelDown);
+            input.keys.withhold(Key::WheelUp);
+        }
         const int wheel = input.mouse.wheel;
         const float row = static_cast<float>(size);
         for (int notch = 0; notch < std::abs(wheel); ++notch) {
@@ -849,7 +858,8 @@ bool ItemSelect::scrollWithWheelKept(Page& on) {
         }
         return wheel != 0;
     };
-    const bool may = (allFlags() & kNoPointerScroll) == 0 && on.options == nullptr && on.barTouch.w != 0 && on.barTouch.h != 0;
+    const bool may = (allFlags() & kNoPointerScroll) == 0 && on.options == nullptr &&
+                     (!rules_.scrollsByDrawnBar || (on.barTouch.w != 0 && on.barTouch.h != 0));
     if (on.wheelSideways && on.barX.reach != 0.0f && may && turned(on.scrollX, on.barX.reach, on.layout.itemWidth)) return true;
     return on.barY.reach != 0.0f && may && turned(on.scrollY, on.barY.reach, on.layout.itemHeight);
 }
@@ -891,6 +901,19 @@ bool ItemSelect::moveWithKeys(Running& run, Page& on) {
     const bool up = (allFlags() & kStickNotUpDown) != 0 ? keys.isRepeated(bit(Key::Up)) : keys.upRepeated();
     const bool down = (allFlags() & kStickNotUpDown) != 0 ? keys.isRepeated(bit(Key::Down)) : keys.downRepeated();
     const int direction = down ? kDown : up ? kUp : right ? kRight : left ? kLeft : -1;
+    // KOUSAI_TOSHI.exe 0x140264460, after 0x140262310: also without a key.
+    if (on.itemByStick) {
+        const int to = on.itemByStick(on);
+        if (to != on.cursor.item) {
+            noteInput();
+            stopRunning();
+            if (to < 0 || to >= on.count) return false;
+            input.hideCursor();
+            on.cursor.item = to;
+            movedByKey(run, on, direction, false);
+            return false;
+        }
+    }
     if (direction == -1) return false;
 
     if (on.nextItem) {

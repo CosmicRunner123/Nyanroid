@@ -137,6 +137,31 @@ void unreadGamesTests() {
         CHECK_EQ(menu.toPageOver.y - menu.toPage.y, over);
     }
 
+    // The ring of KOUSAI_TOSHI.exe's menu: its icons stand clockwise from the top, and keys, stick and pointer agree about that.
+    {
+        const uint64_t up = bit(Key::Up), down = bit(Key::Down), left = bit(Key::Left), right = bit(Key::Right);
+        CHECK_EQ(ring::byKeys(8, up, up), 0);
+        CHECK_EQ(ring::byKeys(8, right, right), 2);
+        CHECK_EQ(ring::byKeys(8, down, down), 4);
+        CHECK_EQ(ring::byKeys(8, left, left), 6);
+        CHECK_EQ(ring::byKeys(0, right, right), 1);
+        CHECK_EQ(ring::byKeys(6, up, up), 7);
+        CHECK_EQ(ring::byKeys(3, 0, up | left), 7);
+        CHECK_EQ(ring::byKeys(3, 0, down | left), 5);
+        CHECK_EQ(ring::byKeys(-1, 0, 0), 0);
+        CHECK_EQ(ring::byKeys(5, 0, 0), 5);
+        CHECK_EQ(ring::byStick(5, 0.3f, 0.3f), 5);
+        const float slant = 0.7071f;
+        const Point around[ring::kIcons] = {{0, -1}, {slant, -slant}, {1, 0}, {slant, slant}, {0, 1}, {-slant, slant}, {-1, 0}, {-slant, -slant}};
+        for (int i = 0; i < ring::kIcons; ++i) {
+            const Point at = around[i];
+            CHECK_EQ(ring::byStick(8, at.x, at.y), i);
+            for (int other = 0; other < ring::kIcons; ++other)
+                CHECK_EQ(ring::touches(other, {960.0f + 330.0f * at.x, 540.0f + 330.0f * at.y}), other == i);
+            CHECK(!ring::touches(i, {960.0f, 540.0f}));
+        }
+    }
+
     // Only these two have anything of a panel; both have pictures for every kind of row they use.
     const MusicRules loopers = musicRulesFor(LucaGame::Loopers), summer = musicRulesFor(LucaGame::SummerPocketsRB);
     CHECK(loopers.rows == MusicRules::Rows::Bars && loopers.cells != musicRulesFor(LucaGame::Lunaria).cells);

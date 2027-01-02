@@ -399,11 +399,17 @@ bool ItemSelect::Page::scrollToCursor(int frames) {
     // CARTAGRA.exe 0x140297ae0. (It asks whether the item lies between the end of `inner` and its beginning, which no item
     // does that is in it.)
     const bool innerOnly = list.rules_.onlyInnerScrolls;
-    const bool done = innerOnly && inner.w != 0 && inner.h != 0 && static_cast<float>(inner.x + inner.w) <= item.x &&
+    const bool done = innerOnly && !list.rules_.seenInPart && inner.w != 0 && inner.h != 0 && static_cast<float>(inner.x + inner.w) <= item.x &&
                       item.x + item.width < static_cast<float>(x + inner.x) && static_cast<float>(inner.y + inner.h) <= item.y &&
                       item.y + item.height < static_cast<float>(y + inner.y);
+    // planetarian_SnowGlobe.exe 0x14023e0b0: nor to one that lies outside it on any side; sideways only if the item scrolls.
+    const auto outside = [&] {
+        if (!list.rules_.seenInPart || inner.w == 0 || inner.h == 0) return false;
+        return static_cast<float>(inner.x + inner.w) <= item.x || item.x + item.width < static_cast<float>(inner.x) ||
+               static_cast<float>(inner.y + inner.h) <= item.y || item.y + item.height < static_cast<float>(inner.y);
+    };
     if (barY.reach != 0.0f) {
-        if (done) return false;
+        if (done || outside()) return false;
         const int off = static_cast<int>((item.y + item.height) - static_cast<float>(layout.y + list.slideY.now(services) + list.y));
         if ((!innerOnly || item.inInner) && height < off) {
             scrollY.glide(static_cast<float>(off - height) + scrollY.now(services), frames);
@@ -415,7 +421,7 @@ bool ItemSelect::Page::scrollToCursor(int frames) {
         }
     }
     if (barX.reach != 0.0f) {
-        if (done && item.inInner) return false;
+        if (item.inInner && (done || outside())) return false;
         const int off = static_cast<int>((item.width + item.x) - static_cast<float>(layout.x + list.slideX.now(services) + list.x));
         if ((!innerOnly || item.inInner) && width < off) {
             scrollX.glide(static_cast<float>(off - width) + scrollX.now(services), frames);
@@ -435,7 +441,7 @@ bool ItemSelect::Page::cursorSeen(bool part) {
     place();
     const Item& item = items[static_cast<size_t>(cursor.item)];
     const Services& services = list.services_;
-    if (list.rules_.onlyInnerScrolls) {
+    if (list.rules_.onlyInnerScrolls && !list.rules_.seenInPart) {
         // CARTAGRA.exe 0x140297f30. (The far edge of an area of the page's own is its size, wherever it begins.)
         const auto inView = [part](float from, float size, int corner, int near, int far) {
             const float at = static_cast<float>(corner);
@@ -453,17 +459,19 @@ bool ItemSelect::Page::cursorSeen(bool part) {
         if (!own || scrolls) return inView(item.x, item.width, 0, 0, services.width);
         return inView(item.x, item.width, 0, areaX, areaX + areaW);
     }
-    if (barY.reach != 0.0f) {
+    // planetarian_SnowGlobe.exe 0x14023e4f0: an item that doesn't scroll is looked for on the whole screen.
+    const bool scrolls = !list.rules_.seenInPart || item.inInner;
+    if (barY.reach != 0.0f && scrolls) {
         const float top = static_cast<float>(layout.y + list.slideY.now(services) + list.y);
         if ((item.y + item.height) - top <= 0.0f) return false;
         return item.y - top < static_cast<float>(height);
     }
-    if (barX.reach != 0.0f) {
+    if (barX.reach != 0.0f && scrolls) {
         const float left = static_cast<float>(layout.x + list.slideX.now(services) + list.x);
         if ((item.x + item.width) - left <= 0.0f) return false;
         return item.x - left < static_cast<float>(width);
     }
-    if (areaW == 0) {
+    if (areaW == 0 || (!scrolls && (barY.reach != 0.0f || barX.reach != 0.0f))) {
         if (item.x + item.width <= 0.0f) return false;
         return item.x < static_cast<float>(services.width);
     }
@@ -549,14 +557,16 @@ void ItemSelect::Page::place(bool settled) {
     if (innerOnly) {
         // CARTAGRA.exe: the page scrolls as far as the items go that scroll and are there now.
         const auto measure = [&](Bar& bar, int lines, AskedFader<float> Item::* at, float Item::* size, int seen) {
-            if (lines == 0 || bar.reach == 0.0f) return;
+            const bool always = list.rules_.measuresAlways;
+            if (lines == 0 || (bar.reach == 0.0f && !always)) return;
             int end = 0;
             for (Item& item : items) {
-                if (!item.inInner || item.hidden) continue;
+                if (!item.inInner || (item.hidden && !always)) continue;
                 const float itsEnd = (item.*at).now(services) + item.*size;
                 if (static_cast<float>(end) < itsEnd) end = static_cast<int>(itsEnd);
             }
             if (end - seen > 0) bar.reach = static_cast<float>(end - seen);
+            else if (always) bar.reach = 0.0f;
         };
         measure(barX, layout.columns, &Item::placeX, &Item::width, width);
         measure(barY, layout.rows, &Item::placeY, &Item::height, height);
@@ -654,6 +664,7 @@ void ItemSelect::Page::addTouchAreas() {
                 const Point place = placeOfTask();
                 return TouchAreas::Box{item->touchFrom.x + place.x, item->touchFrom.y + place.y, item->touchSize.x, item->touchSize.y};
             };
+            if (item->touches) area.inside = [item](Point point, const TouchAreas::Box&) { return item->touches(point); };
         } else {
             // Its middle, from the item's corner; set when the area is made.
             const float middleX = static_cast<float>(item->circle[1]);
@@ -839,6 +850,7 @@ void ItemSelect::fillItem(Item& item, ImageList& images, const ItemSource& sourc
     item.alpha.put(next.alpha);
     item.greyAlpha.put(next.greyAlpha);
     item.circle = {};
+    item.touches = nullptr;
     item.onFrame = nullptr;
     item.onPrepareDraw = nullptr;
     item.draw = nullptr;

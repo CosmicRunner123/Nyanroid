@@ -1074,8 +1074,10 @@ int TouchAreas::at(Point point, Point offset) const {
         if (area.radius == 0.0f) {
             const float left = box.x - area.left + offset.x;
             const float top = box.y - area.top + offset.y;
-            hit = left <= point.x && point.x < box.width + area.left + area.right + left && top <= point.y &&
-                  point.y < box.height + area.top + area.bottom + top;
+            const float wide = box.width + area.left + area.right, high = box.height + area.top + area.bottom;
+            // KOUSAI_TOSHI.exe 0x1402e3880: such an area ends the search whatever its number is.
+            if (area.inside && area.inside(point, {left, top, wide, high})) return area.id;
+            hit = !area.inside && left <= point.x && point.x < wide + left && top <= point.y && point.y < high + top;
         } else {
             hit = distance(point, {box.x, box.y}) <= area.radius;
         }

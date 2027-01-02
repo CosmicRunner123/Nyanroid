@@ -674,7 +674,7 @@ ItemSelect::PlacedCaption ItemSelect::placeCaption(Item& item, const Caption& ca
     int plainText = from, plainFont = from;
     if (rules_.captionPicksLanguage) {
         if (caption.drawnAs[static_cast<size_t>(as)] >= 0) as = caption.drawnAs[static_cast<size_t>(as)];
-        if (as == 2 && hasKana(bytes)) as = 0;
+        if (as == rules_.chineseWithKana && hasKana(bytes)) as = 0;
         // (So a Chinese text with kana is laid out as it is, but as a plain string it is the Japanese one, if there is one.)
         plainText = languageWithText(caption.text, as);
         plainFont = gameLanguage;

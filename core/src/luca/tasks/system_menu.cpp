@@ -1,16 +1,22 @@
 #include "nyan/luca/tasks/system_menu.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
+#include "nyan/luca/draw.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
+#include "nyan/luca/font_store.hpp"
 #include "nyan/luca/frame_clock.hpp"
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
+#include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/back_to_title.hpp"
 #include "nyan/luca/tasks/chapter_select.hpp"
 #include "nyan/luca/tasks/clear_save.hpp"
+#include "nyan/luca/tasks/dialog.hpp"
 #include "nyan/luca/tasks/exit.hpp"
 #include "nyan/luca/tasks/manual.hpp"
 #include "nyan/luca/tasks/options_menu.hpp"
@@ -42,16 +48,74 @@ Services& checked(Engine& engine) {
 SystemMenuRules systemMenuRulesFor(LucaGame game) {
     SystemMenuRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x1402fc450
+            rules.background = 65001;
+            rules.icons = 0;
+            rules.iconsName = ExeImage::kHere | 0x140484ec0;
+            rules.backgroundFills = true;
+            rules.backgroundColour = {0xa0, 255, 255, 255};
+            rules.backgroundAlpha = 0xff;  // 0x140301f70
+            rules.chapterSelect = true;
+            rules.cellWidth = rules.cellHeight = 264;  // 0x1402fb890
+            rules.firstRow = 5;
+            rules.rowX = {200, 357};
+            rules.stepX = 314;
+            rules.stepY = 302;
+            rules.top = 255;
+            rules.columns = {0, 1, 2, 3, 4, 6, 7, 8, 9};
+            rules.pressedBelow = 264;
+            rules.toPage = {4 * 264, 2 * 264, 264, 264};
+            rules.toPagePressed = {4 * 264, 3 * 264, 264, 264};
+            rules.look = SystemMenuRules::Look::Over;
+            rules.greyHints = rules.hintWidest = true;
+            rules.hintGround = {0xffaa8205, 0xffaa8205};
+            rules.keepsAtOnce = true;
+            rules.waitAfterTouch = kUnset;
+            return rules;
         case LucaGame::Kanon:  // 0x140315270
             rules.closeText = {0x140488098, 0x1404880a4, 0x1404896c0};
             return rules;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x140325990
+            rules.background = 64398;
+            rules.icons = 64399;
+            rules.backgroundFills = rules.backgroundAdds = rules.backgroundShades = true;
+            rules.backgroundColour = {0x82, 255, 255, 255};
+            rules.backgroundAlpha = 0xff;
+            rules.chapterSelect = true;
+            rules.cellWidth = rules.cellHeight = 180;
+            rules.firstRow = 5;
+            rules.rowWidth = {1036, 822};
+            rules.stepX = rules.stepY = 214;
+            rules.top = 165;
+            rules.columns = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+            rules.hasOver = false;
+            rules.pressedBelow = 180;
+            rules.toPage = {720, 360, 180, 180};
+            rules.toPagePressed = {720, 540, 180, 180};
+            rules.greyAlpha = 0x50;
+            rules.look = SystemMenuRules::Look::PlainGlow;
+            rules.greyHints = true;
+            rules.hintGround = {0xffb9b9b9, 0xffa0a0a0};
+            rules.hintText = 0xff000000;
+            rules.hintGreyText = 0xff555555;
+            rules.keepsAfterScene = true;
+            return rules;
         case LucaGame::Air:  // 0x140315b80
             rules.closeText = {0x140480228, 0x140480234, 0x140481850};
             rules.keepsAfterScene = true;
             return rules;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x140368880
+            rules.ring = rules.chapterSelect = true;
+            rules.background = 63540;
+            rules.secondBackground = 63541;
+            rules.backgroundAlpha = 0xff;  // 0x14036f580
+            rules.icons = 63504;  // four of the middle, then four of each icon
+            rules.greyAlpha = 0x50;
+            rules.look = SystemMenuRules::Look::PlainGlow;
+            rules.greyHints = true;
+            rules.keepsAfterScene = true;
+            rules.stopsRunningAtStart = true;
+            return rules;
         case LucaGame::Cartagra:  // 0x14037d320
             rules.background = rules.icons = 0;
             rules.backgroundName = 0x14050dec0;
@@ -151,7 +215,7 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
             rules.toPageOver = rules.toPagePressed = {1320, 0, 264, 264};
             rules.greyAlpha = 0x50;
             rules.greyHints = true;
-            rules.hintGround = 0xff9600e6;  // alpha, blue, green, red
+            rules.hintGround = {0xff9600e6, 0xff9600e6};  // alpha, blue, green, red
             rules.closeText = {0x140410830, 0x140410df4, 0x140410dfc};
             // Data: its table has no slot 17 of its own, so not Kanon.exe's way; nor a slot 20, but a longer slot 18 (240 bytes, LUNARiA.exe's
             // 139 and 141 for the two). guess: the end of the scene, as LUNARiA.exe.
@@ -162,6 +226,64 @@ SystemMenuRules systemMenuRulesFor(LucaGame game) {
     }
     fail("Luca System: the system menu of this game is not known");
 }
+
+namespace ring {
+
+bool touches(int icon, Point at) {
+    struct Corner {
+        int x, y;
+    };
+    static constexpr int kEnd = -1;
+    static constexpr Corner kCorners[kIcons][6] = {
+        {{1106, 162}, {1051, 294}, {868, 294}, {813, 162}, {940, 135}, {1020, 139}},
+        {{1334, 376}, {1199, 431}, {1070, 303}, {1126, 168}, {1237, 240}, {1293, 303}},
+        {{1342, 689}, {1207, 633}, {1207, 451}, {1342, 395}, {1369, 517}, {1365, 605}},
+        {{1333, 708}, {1250, 832}, {1126, 916}, {1070, 781}, {1199, 653}, {kEnd, kEnd}},
+        {{1107, 925}, {1024, 947}, {933, 951}, {814, 923}, {868, 790}, {1051, 790}},
+        {{795, 915}, {680, 841}, {626, 779}, {587, 709}, {720, 653}, {849, 781}},
+        {{581, 689}, {552, 568}, {555, 487}, {578, 397}, {712, 451}, {712, 633}},
+        {{794, 170}, {849, 303}, {720, 431}, {588, 378}, {663, 262}, {727, 207}},
+    };
+    if (icon < 0 || icon >= kIcons) return false;
+    const Corner* const all = kCorners[icon];
+    int count = 0;
+    while (count < 6 && all[count].x != kEnd) ++count;
+    // Whole pixels, and whole numbers in the division, too.
+    const int x = static_cast<int>(at.x), y = static_cast<int>(at.y);
+    bool in = false;
+    for (int i = 0; i < count; ++i) {
+        const Corner &a = all[i], &b = all[(i + 1) % count];
+        if ((y < a.y) != (y < b.y) && x < ((y - a.y) * (b.x - a.x)) / (b.y - a.y) + a.x) in = !in;
+    }
+    return in;
+}
+
+int byKeys(int now, uint64_t repeated, uint64_t held) {
+    const auto has = [](uint64_t keys, Key key) { return (keys & bit(key)) != 0; };
+    const bool up = has(held, Key::Up), down = has(held, Key::Down), left = has(held, Key::Left), right = has(held, Key::Right);
+    int to = now < -1 || now > kIcons ? -1 : now;
+    if (has(repeated, Key::Up) && !left && !right) to = to == 2 ? 1 : to == 6 ? 7 : 0;
+    if (has(repeated, Key::Down) && !left && !right) to = to == 2 ? 3 : to == 6 ? 5 : 4;
+    if (has(repeated, Key::Left) && !up && !down) to = to == 0 ? 7 : to == 4 ? 5 : 6;
+    if (has(repeated, Key::Right) && !up && !down) return to == 0 ? 1 : to == 4 ? 3 : 2;
+    // Two held together: the icon between them.
+    if (up && left) to = 7;
+    if (up && right) to = 1;
+    if (down && left) to = 5;
+    if (down && right) to = 3;
+    return to == -1 ? 0 : to;
+}
+
+int byStick(int now, float x, float y) {
+    // An icon every 1.5 twelfths of the circle, the first one around the top.
+    const float at = std::fmod(std::atan2(y, x) * 6.0f / 3.1415927f + 3.0f + 12.0f + 0.75f, 12.0f);
+    if (std::min(std::sqrt(y * y + x * x), 1.0f) <= 0.75f) return now;
+    for (int icon = 0; icon < kIcons - 1; ++icon)
+        if (at < 1.5f * static_cast<float>(icon + 1)) return icon;
+    return kIcons - 1;
+}
+
+}  // namespace ring
 
 SystemMenu::SystemMenu(Engine& engine)
     : Task(*checked(engine).tasks),
@@ -214,10 +336,18 @@ void SystemMenu::openPictures() {
             const auto& [a, r, g, b] = rules_.backgroundColour;
             picture->setColor(a, r, g, b);
         }
+        if (rules_.backgroundAdds) picture->params.mode = kModeAdd;
         picture->show(12, 0);
     }
+    if (rules_.secondBackground != 0) {
+        if (Image* over = pictures_.open(rules_.secondBackground)) {
+            second_ = pictures_.track(*over);
+            over->show(12, 0);
+        }
+    }
     strength_.put(255);
-    if (!withoutSaving) takeScreen_ = true;
+    if (rules_.keepsAtOnce) engine_.saveDataMan().keepScreen(false);
+    else if (!withoutSaving) takeScreen_ = true;
     Fiber::yield();
     engine_.saveDataMan().holdJobs();
     engine_.clock->countNextAsOne();
@@ -226,20 +356,80 @@ void SystemMenu::openPictures() {
 // In Kanon.exe 0x140315270. The texts are the exe's own.
 void SystemMenu::addHints() {
     GuideButtons::Texts texts;
-    for (size_t i = 0; i < texts.size(); ++i) texts[i] = utf8ToUtf16(engine_.exe->string(rules_.closeText[i]));
+    if (rules_.closeText[0] == 0) texts = engine_.dialog().fixedText(FixedText::HintClose);
+    else
+        for (size_t i = 0; i < 3; ++i) texts[i] = utf8ToUtf16(engine_.exe->string(rules_.closeText[i]));
     if (rules_.greyHints) {
         // The exes write these behind setUp(). Of the letters' other two colours, for the "/" between two keys and for rings
         // around a key, this one hint has neither, so they are left as the game has them.
-        hints_.style.text = 0xffffffff;
-        hints_.style.greyText = {0x50ffffff, 0x50ffffff, 0};
+        hints_.style.text = rules_.hintText;
+        hints_.style.greyText = {rules_.hintGreyText, rules_.hintGreyText, 0};
     }
     hints_.setUp(GuideButtons::kRight, true);
-    if (rules_.greyHints) hints_.setColours(rules_.hintGround, rules_.hintGround);
+    if (rules_.greyHints) hints_.setColours(rules_.hintGround[0], rules_.hintGround[1]);
     hints_.add(kCloseHint, bit(Key::Cancel), texts, 0, -1);
+    if (!rules_.hintWidest) return;
+    int widest = 0;
+    for (int l = 0; l < languageCount(engine_.game); ++l) {
+        const int size = engine_.style->guide.size[static_cast<size_t>(l)];
+        if (const TextFont* font = engine_.fonts->find(size, l))
+            widest = std::max(widest, size + engine_.fonts->width(*font, static_cast<float>(size), texts[static_cast<size_t>(l)], l));
+    }
+    std::array<int, kMostLanguages> widths{};
+    widths.fill(widest);
+    hints_.setWidths(kCloseHint, widths);
+}
+
+// KOUSAI_TOSHI.exe 0x140368880. No icon has a voice here.
+void SystemMenu::addRing() {
+    Task& saves = engine_.saveLoad();
+    struct Source {
+        Entry entry;
+        Task* task;
+        int mode;
+    };
+    const Source sources[ring::kIcons + 1] = {
+        {Entry::Save, &saves, 0},          {Entry::QuickSave, &saves, 2},
+        {Entry::Title, &engine_.backToTitle(), -1}, {Entry::Manual, &engine_.manual(), -1},
+        {Entry::Options, &engine_.optionsPage(), -1}, {Entry::ChapterSelect, &engine_.chapterSelect(), -1},
+        {Entry::Load, &saves, 1},          {Entry::QuickLoad, &saves, 3},
+        {Entry::Close, &engine_.backToTitle(), -1},  // the middle has that task, too, but closes before it is started
+    };
+    ItemSelect::Page& page = list_.addPage();
+    entries_.clear();
+    for (int i = 0; i <= ring::kIcons; ++i) {
+        const Source& source = sources[i];
+        const bool middle = i == ring::kIcons;
+        const int first = rules_.icons + (middle ? 0 : 4 * (i + 1));  // plain, lit, one that nothing shows, the light
+        const Image* const plain = pictures_.open(first);
+        const Image* const over = pictures_.open(first + 1);
+        const Image* const light = pictures_.open(first + 3);
+        ItemSelect::Item& item = page.add(0, 0, plain, {}, over, {}, light, {}, 0, 0);
+        item.choice.task = source.task;
+        item.choice.value = source.mode;
+        item.choice.value2 = kUnset;
+        item.sound = item.soundAfter = 0;
+        item.alpha.put(0xff);
+        item.greyAlpha.put(rules_.greyAlpha);
+        if (middle) item.circle = {63, 960, 540};
+        else item.touches = [i](Point at) { return ring::touches(i, at); };
+        item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawEntry(one, cursor); };
+        entries_.push_back(source.entry);
+    }
+    page.nextItem = [this](ItemSelect::Page&, int now, ItemSelect::Direction) {
+        const Keys& keys = engine_.input->keys;
+        return ring::byKeys(now, keys.repeatedDirections & ~keys.used, keys.held & ~keys.used);
+    };
+    page.itemByStick = [this](ItemSelect::Page& on) {
+        const Keys& keys = engine_.input->keys;
+        return ring::byStick(on.cursor.item, keys.stickXUsed ? 0.0f : keys.stickXIn(1), keys.stickYUsed ? 0.0f : keys.stickYIn(1));
+    };
+    switchEntriesOff(page);
 }
 
 // Kanon.exe 0x140314780 (cells), 0x1403143c0, 0x1403146c0, 0x140314430 (what an icon stands for).
 void SystemMenu::addEntries() {
+    if (rules_.ring) return addRing();
     struct Source {
         Entry entry;
         Task* task;
@@ -278,9 +468,10 @@ void SystemMenu::addEntries() {
         const Source& source = sources[static_cast<size_t>(i)];
         const int row = i < rules_.firstRow ? 0 : 1;
         const int inRow = row == 0 ? i : i - rules_.firstRow;
-        const int x = (width - rules_.rowWidth[static_cast<size_t>(row)]) / 2 + inRow * rules_.stepX;
+        const int begin = rules_.rowX[0] != 0 ? rules_.rowX[static_cast<size_t>(row)] : (width - rules_.rowWidth[static_cast<size_t>(row)]) / 2;
+        const int x = begin + inRow * rules_.stepX;
         const int y = rules_.top + row * rules_.stepY;
-        const int column = source.entry == Entry::Exit ? rules_.exitColumn : rules_.rowsHaveCells ? inRow : i;
+        const int column = rules_.columns.back() != 0 ? rules_.columns[static_cast<size_t>(i)] : source.entry == Entry::Exit ? rules_.exitColumn : rules_.rowsHaveCells ? inRow : i;
         const int cellX = column * w, cellY = rules_.cellY[static_cast<size_t>(row)];
         ItemSelect::Item& item = page.add(x, y, icons, cell(cellX, cellY), rules_.hasOver ? icons : nullptr,
                                           rules_.hasOver ? cell(cellX, cellY + (rules_.overBelow != 0 ? rules_.overBelow : h)) : ItemCut{}, icons, cell(cellX, cellY + rules_.pressedBelow));
@@ -334,18 +525,26 @@ void SystemMenu::switchEntriesOff(ItemSelect::Page& page) {
     if (withoutSaving) off({Entry::Save, Entry::QuickSave});
     if (engine_.saveDataMan().quickLoad() == 0) off({Entry::QuickLoad});
     // "Save now?" at the end of a scenario has opened the menu.
-    if (engine_.clearSave().startedWithParents()) off({Entry::Save, Entry::Title, Entry::QuickSave});
+    // KOUSAI_TOSHI.exe asks for the thirteenth icon in place of the way to the title, and has only nine.
+    if (engine_.clearSave().startedWithParents()) off({Entry::Save, Entry::QuickSave});
+    if (engine_.clearSave().startedWithParents() && !rules_.ring) off({Entry::Title});
     if (rules_.noTitleVariable && script.variable(rules_.noTitleVariable) != 0) off({Entry::Title});
 }
 
-// Kanon.exe 0x14031b810, AIR.exe 0x14031c060, CARTAGRA.exe 0x140383ca0, LUNARiA.exe 0x140316020.
+// Kanon.exe 0x14031b810, AIR.exe 0x14031c060, CARTAGRA.exe 0x140383ca0, LUNARiA.exe 0x140316020, HarmoniaFHD.exe 0x140302c60,
+// planetarian_SnowGlobe.exe 0x14032dab0, KOUSAI_TOSHI.exe 0x1403700c0.
 void SystemMenu::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     using Look = SystemMenuRules::Look;
     const bool atCursor = item.index == cursor.item;
     const EntryAlphas alphas = entryAlphas(rules_.look, (item.usable ? item.alpha : item.greyAlpha).now(engine_), item.page->drawnAlpha,
                                            strength_.now(engine_), atCursor ? list_.glow(cursor) : 0, atCursor, !item.hidden && item.usable);
-    Image* icon = atCursor && rules_.look != Look::FrameOfLight ? item.over : item.normal;
+    const bool plainUnder = rules_.look == Look::FrameOfLight || rules_.look == Look::Over || rules_.look == Look::PlainGlow;
+    Image* icon = atCursor && !plainUnder ? item.over : item.normal;
     if (icon) icon->draw(alphas.icon);
+    if (rules_.look == Look::Over) {
+        if (atCursor && item.over) item.over->draw(alphas.over);
+        return;
+    }
     if (!atCursor || !item.pressed) return;
     if (rules_.look == Look::Glow) item.pressed->params.mode = kModeAdd;  // +0x10dc = 2, which BMODE 1 sets, too (0x1401671f0)
     item.pressed->draw(alphas.over);
@@ -363,7 +562,8 @@ void SystemMenu::drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
 void SystemMenu::main() {
     openPictures();
     addHints();
-    list_.waitAfter = list_.waitAfterTouch = 20;
+    list_.waitAfter = 20;
+    list_.waitAfterTouch = rules_.waitAfterTouch;
     list_.wraps = true;
     addEntries();
 
@@ -380,7 +580,7 @@ void SystemMenu::main() {
 
 void SystemMenu::retakeScreen() {
     if (!retakeScreen_ || engine_.saveDataMan().screenKept()) return;
-    Fiber::yield();
+    if (!rules_.keepsAtOnce) Fiber::yield();  // HarmoniaFHD.exe 0x1402fc450 doesn't wait
     engine_.saveDataMan().keepScreen(true);
     retakeScreen_ = false;
 }
@@ -408,9 +608,9 @@ bool SystemMenu::frame() {
         if (GuideButtons::anyBusy(engine_)) return true;
         if (list_.decided != ItemSelect::kNothing) {
             openChosen();
-            return true;
+            if (!closes_) return true;
         }
-        if (!closeAsked()) return true;
+        if (!closes_ && !closeAsked()) return true;
         engine_.saveDataMan().releaseJobs();
         engine_.input->keys.use(engine_.input->keys.held & kBack);
         engine_.input->pointers.use();
@@ -447,12 +647,16 @@ void SystemMenu::openChosen() {
     if (const ItemSelect::Item* item = list_.currentPage().at(list_.chosen.item)) {
         engine_.saveLoad().opensFrom = {static_cast<int>(item->width * 0.5f + item->x), static_cast<int>(item->height * 0.5f + item->y)};
     }
+    if (rules_.ring && list_.chosen.item == ring::kIcons) {  // KOUSAI_TOSHI.exe 0x14036ac90 on
+        closes_ = true;
+        return;
+    }
     opened_ = list_.chosen.task;
     if (opened_) {
         if (list_.chosen.value == kUnset) opened_->start();
         else opened_->startWithMode(list_.chosen.value);
         while (opened_->startedWithParents()) {
-            if (opened_ == &engine_.saveLoad()) retakeScreen();
+            if (rules_.keepsAtOnce || opened_ == &engine_.saveLoad()) retakeScreen();
             Fiber::yield();
         }
     }
@@ -490,9 +694,29 @@ void SystemMenu::keepFrame() {
 // Kanon.exe 0x14031ab30, CARTAGRA.exe 0x140382f10, LUNARiA.exe 0x140319350.
 void SystemMenu::draw(DrawStep step) {
     if (step != DrawStep::Menu || !(static_cast<float>(-height) < y()) || !shown_) return;
+    if (rules_.backgroundShades) drawShades();
     if (background_) background_->draw(rules_.backgroundAlpha);
+    if (second_) second_->draw(rules_.backgroundAlpha);
     hints_.draw(0xff);
     list_.draw(0xff);
+}
+
+// planetarian_SnowGlobe.exe 0x14032cad0: black that turns into a dark blue in the middle of the screen, and goes darker again
+// below. It comes with the menu, and with its picture.
+void SystemMenu::drawShades() {
+    if (!background_) return;
+    int strong = std::min(static_cast<int>((static_cast<float>(height) - y()) * 255.0f / static_cast<float>(height)), 0xff);
+    background_->setPlace(0.0f, 0.0f);
+    if (background_->fades()) strong = static_cast<int>(static_cast<float>(strong) * background_->alpha.edgeElapsed / background_->alpha.edgeLength);
+    const auto shade = [strong](int share, uint32_t colour) {
+        return static_cast<uint32_t>(std::min(strong * share / 0xff, 0xff)) << 24 | colour;  // alpha, blue, green, red
+    };
+    const uint32_t black = shade(100, 0), blue = shade(190, 0x3c0000), dark = shade(190, 0x1e0000);
+    const auto top = static_cast<float>(static_cast<int>(background_->top()));
+    const auto wide = static_cast<float>(width);
+    const int half = height / 2;
+    engine_.canvas->fillRectAtTask(0.0f, top, wide, static_cast<float>(half), {black, black, blue, blue}, 1);
+    engine_.canvas->fillRectAtTask(0.0f, static_cast<float>(half + static_cast<int>(top)), wide, static_cast<float>(half), {blue, blue, dark, dark}, 1);
 }
 
 // Kanon.exe 0x14031abc0.
@@ -509,6 +733,7 @@ void SystemMenu::resetFields() {
     retakeScreen_ = false;
     engine_.saveLoad().opensFrom = {kUnset, kUnset};
     withoutSaving = false;
+    closes_ = false;
 }
 
 // Written out in the tasks that close over the menu: Kanon.exe 0x14030352b to 0x14030368f and 0x140303821 to 0x1403038c5
@@ -533,6 +758,8 @@ void SystemMenu::quickSaveGone() {
     ItemSelect::Page* page = list_.pageAt(list_.page);  // 0x140026880 (an empty page if the list has none)
     // The quick load's icon: written out as 5 in Kanon.exe, AIR.exe and CARTAGRA.exe, as 6 in LUNARiA.exe 0x1401c3fa0, which has
     // one icon more before it.
+    // KOUSAI_TOSHI.exe's page (0x1403ac9a0) switches nothing off.
+    if (rules_.ring) return;
     const size_t place = rules_.chapterSelect ? 6 : 5;
     if (page && page->items.size() > place) page->items[place].usable = false;  // the page's +0x38 and +0x20: its items; item +0x2a1
 }

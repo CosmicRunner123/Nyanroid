@@ -24,8 +24,22 @@
 
 namespace nyan::luca {
 
+// KOUSAI_TOSHI.exe 0x140368880: eight icons in a ring, clockwise from the top, and the way out in the middle; each has pictures
+// of its own, drawn for the whole screen.
+namespace ring {
+constexpr int kIcons = 8;  // the ninth item is the middle
+// Does the pointer touch this icon? The corners of each are written in the code. 0x14036bd80.
+bool touches(int icon, Point at);
+// Where a key moves the cursor: `now` is the icon (-1 none, 8 the middle); `repeated` and `held` are Keys::repeated and held
+// without what is used. 0x14036c230.
+int byKeys(int now, uint64_t repeated, uint64_t held);
+// The icon the stick points at, or `now` while it is near the middle; both ways from -1 to 1. 0x14036bfe0.
+int byStick(int now, float x, float y);
+}  // namespace ring
+
 // Where the exes differ. The defaults are Kanon.exe's, and AIR.exe's but for `keepsAfterScene`.
 struct SystemMenuRules {
+    static constexpr size_t kMostIcons = 9;
     // ---- the two pictures: by number, or where the exe has their names (only good for the build that was read)
     int background = 64395;  // Kanon.exe 0x1403152dc, LUNARiA.exe 65000 (plain white)
     int icons = 64396;       // Kanon.exe 0x1403155e4, LUNARiA.exe 64394
@@ -34,10 +48,15 @@ struct SystemMenuRules {
     // The background is made as large as the screen, in this colour: alpha, red, green, blue.
     bool backgroundFills = false;
     std::array<int, 4> backgroundColour{255, 255, 255, 255};
+    bool backgroundAdds = false;    // it is added to the scene (planetarian_SnowGlobe.exe 0x140325990: its mode is 2)
+    bool backgroundShades = false;  // and two shades lie under it (planetarian_SnowGlobe.exe 0x14032cad0)
+    int secondBackground = 0;       // KOUSAI_TOSHI.exe +0x1030: a picture over the first
     int backgroundAlpha = 0xeb;  // what it is drawn with: Kanon.exe 0x14031ab30, AIR.exe 0x14031b330; the others 0xff
 
     // ---- the icons: cells of one picture
     bool chapterSelect = false;  // LUNARiA.exe: a ninth one behind "load"
+    bool ring = false;           // KOUSAI_TOSHI.exe: see above; then only `greyAlpha`, `look` and `icons` of this part count
+    std::array<int, 2> rowX{};   // not 0: where each row begins, instead of in the middle
     // An icon behind "load" for this page (LOOPERS.exe: the chapters, SummerPocketsRB.exe: the records). Not there: it can't be chosen.
     const char* third = nullptr;
     int cellWidth = 230, cellHeight = 200;  // Kanon.exe 0x140314780
@@ -48,6 +67,7 @@ struct SystemMenuRules {
     // Where the icons' own cells begin in the picture, by row; false: the second row goes on in the first one's.
     std::array<int, 2> cellY{0, 0};
     bool rowsHaveCells = false;
+    std::array<int, kMostIcons> columns{};  // or the column of each icon's cell, if the last one isn't 0
     int exitColumn = 7;
     bool hasOver = true;         // a picture of its own under the cursor, one cell below
     int overBelow = 0;           // or so far below, if it isn't 0
@@ -59,15 +79,22 @@ struct SystemMenuRules {
         Light,         // Kanon.exe 0x14031b810, AIR.exe 0x14031c060
         Glow,          // CARTAGRA.exe 0x140383ca0
         FrameOfLight,  // LUNARiA.exe 0x140316020
+        Over,          // HarmoniaFHD.exe 0x140302c60
+        PlainGlow,     // planetarian_SnowGlobe.exe 0x14032dab0, KOUSAI_TOSHI.exe 0x1403700c0
     } look = Look::Light;
 
     // ---- the rest
     bool greyHints = false;  // the hint is dark grey with white letters (CARTAGRA.exe, LUNARiA.exe)
-    uint32_t hintGround = 0xff3c3c3c;  // or this colour in place of the grey
-    // Where the exe has the three texts of the hint that closes the menu; 0 = not known.
+    std::array<uint32_t, 2> hintGround{0xff3c3c3c, 0xff3c3c3c};  // or these colours in place of the grey
+    uint32_t hintText = 0xffffffff, hintGreyText = 0x50ffffff;
+    bool hintWidest = false;  // as wide in every language as in the widest (HarmoniaFHD.exe 0x1402fc450)
+    // Where the exe has the three texts of the hint that closes the menu; 0 = the ones that the exe's pages share.
     std::array<uint64_t, kMostLanguages> closeText{};
     // The frame for a save's picture is kept when the scene is done (slot 20), not after a screen capture (slot 17).
     bool keepsAfterScene = false;
+    // Or at once when the menu begins (HarmoniaFHD.exe 0x1402fc450), and without waiting a frame when it is taken anew.
+    bool keepsAtOnce = false;
+    int waitAfterTouch = 20;  // the list's: kUnset in HarmoniaFHD.exe, 0x140026200
     // Skipping, going back and the swipes end when the menu opens, not when it closes (CARTAGRA.exe 0x1400edda0).
     bool stopsRunningAtStart = false;
     EngineVar noTitleVariable;    // a script variable that switches the way to the title off (26045: CARTAGRA.exe, and by its scripts SummerPocketsRB.exe)
@@ -84,7 +111,7 @@ struct EntryAlphas {
 inline EntryAlphas entryAlphas(SystemMenuRules::Look look, int alpha, int pageAlpha, int strength, int glow, bool atCursor, bool canBeChosen) {
     const int own = (alpha * pageAlpha) / 0xff;
     EntryAlphas out;
-    out.icon = look == SystemMenuRules::Look::Light ? own : (strength * own) / 0xff;
+    out.icon = look == SystemMenuRules::Look::Light || look == SystemMenuRules::Look::Over ? own : (strength * own) / 0xff;
     if (!atCursor) return out;
     switch (look) {
         case SystemMenuRules::Look::Light:  // strongest where the glow is weakest
@@ -97,13 +124,18 @@ inline EntryAlphas entryAlphas(SystemMenuRules::Look look, int alpha, int pageAl
             out.frame = (strength * glow) / 0xff;
             if (!canBeChosen) out.frame = static_cast<int>(static_cast<float>(out.frame) / 3.5f);
             break;
+        case SystemMenuRules::Look::Over: out.over = (glow * 100) / 0xff + (own * 0x9b) / 0xff; break;
+        case SystemMenuRules::Look::PlainGlow:
+            out.over = (strength * glow) / 0xff;
+            if (!canBeChosen) out.over = static_cast<int>(static_cast<float>(out.over) / 3.5f);
+            break;
     }
     return out;
 }
 
 class SystemMenu : public Task {
 public:
-    enum class Entry : uint8_t { Save, Load, ChapterSelect, Options, Title, QuickSave, QuickLoad, Manual, Exit };
+    enum class Entry : uint8_t { Save, Load, ChapterSelect, Options, Title, QuickSave, QuickLoad, Manual, Exit, Close };
 
     explicit SystemMenu(Engine& engine);
 
@@ -152,6 +184,8 @@ private:
     void openPictures();
     void addHints();
     void addEntries();
+    void addRing();
+    void drawShades();
     void switchEntriesOff(ItemSelect::Page& page);
     void drawEntry(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
     void keepFrame();
@@ -175,12 +209,14 @@ private:
     SystemMenuRules rules_;
     std::vector<Entry> entries_;     // in the order of the icons
     PicturePointer<Image> background_;  // +0x1050
+    PicturePointer<Image> second_;      // KOUSAI_TOSHI.exe +0x1000
     PicturePointer<Image> icons_;    // +0x1088
     ItemSelect list_;                // +0x10f8
     std::vector<ItemSelect::Where> places_;  // +0x3498: where the list was when the menu was closed
     Task* opened_ = nullptr;         // +0x4bf8
     bool takeScreen_ = false;        // +0x4c00: the frame on show is kept for a save's picture
     AskedFader<int> strength_;       // +0x4d58
+    bool closes_ = false;            // KOUSAI_TOSHI.exe: the middle of the ring was chosen
     bool retakeScreen_ = false;      // +0x4e00: the same, drawn anew without the menu
 };
 

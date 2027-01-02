@@ -73,7 +73,8 @@ struct ItemCut {
     bool empty() const { return w == 0 || h == 0; }
 };
 
-// Where the exes differ. Filled in by itemSelectRulesFor(); each agent adds what its functions need, with the addresses.
+// Where the exes differ. Filled in by itemSelectRulesFor(), which has the addresses of HarmoniaFHD.exe, planetarian_SnowGlobe.exe
+// and KOUSAI_TOSHI.exe where they aren't said here.
 struct ItemSelectRules {
     // ---- item_select.cpp
     // With `hoverOnly` a cursor that is on no item comes on one when the list is entered: the exe turns item into ~item
@@ -98,11 +99,21 @@ struct ItemSelectRules {
     bool freeMoveHidesMouse = true;
     // With `decided` at kBlocked the list doesn't begin: `begins` stays set, and the frame goes on.
     bool blockedStaysBeginning = false;
-    // The mouse over the items: it is not asked while a page is in the hand (edgeX, edgeY); an item that scrolls counts only
-    // inside the page's `inner`; and the sound of moving is made only if the cursor was on another item.
-    bool hoverOnlyMoves = false;
-    // Items can be picked up and carried onto others (Item::Carried).
+    // The mouse over the items is not asked while a page is in the hand (edgeX, edgeY), and an item that scrolls counts only
+    // inside the page's `inner`.
+    bool hoverByInner = false;
+    // The sound of moving is made for the mouse only if the cursor was on another item, and not while an item is carried
+    // (planetarian_SnowGlobe.exe 0x140234500, too).
+    bool hoverSoundsIfMoved = false;
+    // That sound is made even if it was the item that came to the mouse, not the mouse to the item.
+    bool hoverSoundNeverQuiet = false;
+    // The items are told when the mouse comes on them and leaves them, and where it is (Item::cameUnder, wentFrom, onMouse;
+    // planetarian_SnowGlobe.exe 0x140234010, 0x140234500, too).
+    bool tellsOfMouse = false;
+    // Items can be picked up and carried onto others (Item::Carried; planetarian_SnowGlobe.exe 0x140234500, too).
     bool carriesItems = false;
+    // A page in the hand is let go for an item that can be carried.
+    bool letsPageGoForItem = false;
     // A page is only scrolled along a bar that has been drawn (Page::barTouch): by dragging, wheel and stick.
     bool scrollsByDrawnBar = false;
     // A page that goes on by itself goes by the time that has passed, and gets slower by the width of the screen; else a frame is
@@ -114,9 +125,12 @@ struct ItemSelectRules {
     // What a press is on: an item has to be under the finger where it is and where it came down, moved along with the page since;
     // nothing while the page is in the hand.
     bool pressGoesByStart = false;
-    // The wheel gets no other work while it can scroll the page, it also scrolls sideways (Page::wheelSideways), and each
-    // notch sounds.
+    // The wheel also scrolls sideways (Page::wheelSideways), and each notch sounds (planetarian_SnowGlobe.exe 0x140234500, too).
+    bool wheelAlsoSideways = false;
+    // It gets no other work while it can scroll the page, and where the page has an area for it, the mouse has to be in it.
     bool wheelIsKept = false;
+    // A touch on a turn button lights the turn buttons' own cursor, too, not only the page's (KOUSAI_TOSHI.exe 0x140264460).
+    bool turnButtonsLight = false;
     // A key that moves the cursor from no item starts at the item under the mouse, if that is one that can't be chosen.
     bool keysStartAtMouse = false;
     // While the list waits after a decision somebody may take it back (`decided` = kNothing), which ends the wait.
@@ -134,6 +148,12 @@ struct ItemSelectRules {
     // anew in every frame, `inner` counts for what is in view, and a page is also scrolled sideways to its cursor
     // (CARTAGRA.exe 0x14029cf60, 0x140297ae0, 0x140297f30, 0x1402985a0).
     bool onlyInnerScrolls = false;
+    // With onlyInnerScrolls: that is worked out for hidden items, too, and also for a page that couldn't be scrolled before, and
+    // it can become 0 again (planetarian_SnowGlobe.exe 0x140242f20).
+    bool measuresAlways = false;
+    // With onlyInnerScrolls: an item counts as seen if a part of it is, and a page isn't scrolled to an item that lies wholly outside
+    // `inner` (planetarian_SnowGlobe.exe 0x14023e4f0, 0x14023e0b0).
+    bool seenInPart = false;
     // An item that is put somewhere by hand ends the page's order (Page::inOrder): the layout's size of the items doesn't
     // count any more, and rows and columns grow no longer (CARTAGRA.exe 0x14029c1c0).
     bool handEndsOrder = false;
@@ -152,6 +172,7 @@ struct ItemSelectRules {
     // A caption can be drawn as another language's (Caption::drawnAs), and a Chinese one with kana in it is drawn as a
     // Japanese one (AIR.exe 0x14023dcc0, CARTAGRA.exe 0x1402a1ca0).
     bool captionPicksLanguage = false;
+    int chineseWithKana = 2;  // the one Chinese this is done for (planetarian_SnowGlobe.exe 0x140247cb0: 3, the simplified one)
     // The widest outline (style 4) of a text that is made narrower isn't seen: the call leaves out the language, so that
     // everything behind it means something else (AIR.exe 0x14023ead2, CARTAGRA.exe 0x1402a1ca0).
     bool narrowTextLosesWidest = false;
@@ -274,6 +295,7 @@ public:
         float touchX = 0.0f, touchY = 0.0f, touchW = 0.0f, touchH = 0.0f;  // +0x28: the part of it that reacts; 0 = all of it
         Point touchFrom, touchSize;                // +0x38, +0x40: the same on the screen
         std::array<int, 3> circle{};               // +0x48: not 0: reacts in a circle instead: radius, x, y of its middle
+        std::function<bool(Point)> touches;        // KOUSAI_TOSHI.exe +0x58: asked instead, with the pointer on the screen
         uint32_t glowColour = 0;                   // +0x54: laid over the picture under the cursor; alpha 0 = nothing is
         bool glowInverted = false;                 // +0x58: strongest where the glow is weakest
         AskedFader<int> alpha;                     // +0x60
@@ -424,6 +446,8 @@ public:
         Box inner;                           // CARTAGRA.exe +0x148: from the page's corner: where the items with `inInner` are seen
         std::function<void(Item&, Cursor&)> drawItem;               // +0x578
         std::function<int(Page&, int item, Direction)> nextItem;    // +0x5b8: where the cursor goes; below 0 = nowhere
+        // KOUSAI_TOSHI.exe +0x6f8 only: asked in every frame before the keys. Another item than the cursor's: it goes there.
+        std::function<int(Page&)> itemByStick;
         std::function<void(Page&, int now, int before, int direction)> onMove;  // +0x5f8; direction -1: another page
         std::function<void(Item&, int sound)> playSound;            // +0x638: instead of the list's
         std::function<bool(Page&)> takesOver;                       // +0x678: true = nothing else happens in this frame

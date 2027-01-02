@@ -39,40 +39,77 @@ void forgetTouchedIn(std::deque<ItemSelect::Item>& items) {
 
 }  // namespace
 
-ItemSelectRules itemSelectRulesFor(LucaGame game) {
-    const bool kanon = game == LucaGame::Kanon, air = game == LucaGame::Air;
-    // Not checked in LOOPERS.exe: as LUNARiA.exe, the next one after it.
-    const bool lunaria = game == LucaGame::Lunaria || game == LucaGame::Loopers;
-    // Not checked in SummerPocketsRB.exe: its list has CARTAGRA.exe's extra slot 1, and addPage(), removePage() and run() are as
-    // long as there (its tables, 0x1406ec1f0 and .pdata).
-    const bool cartagra = game == LucaGame::Cartagra || game == LucaGame::SummerPocketsRB;
-    ItemSelectRules r;
+namespace {
+
+// CARTAGRA.exe has the list that can do most; KOUSAI_TOSHI.exe's is this one with little added.
+void asCartagra(ItemSelectRules& r) {
     // ---- item_select.cpp
-    r.enteringFlipsNone = kanon;
-    r.keepsSoundItem = air || cartagra;
-    r.enteringForgetsTurn = cartagra;
-    r.closingClearsFlags = air || cartagra;
-    r.placesBeforeStep = cartagra;
+    r.keepsSoundItem = r.enteringForgetsTurn = r.closingClearsFlags = r.placesBeforeStep = true;
     // ---- item_select_main.cpp
-    r.forgetsItem = lunaria;
-    r.freeMoveHidesMouse = !lunaria;
-    r.blockedStaysBeginning = r.hoverOnlyMoves = r.carriesItems = r.scrollsByDrawnBar = r.runsByTime = r.dragsFromInner = cartagra;
-    r.pressGoesByStart = r.wheelIsKept = r.keysStartAtMouse = r.waitCanBeTakenBack = r.tapDecidesWhatIsHit = cartagra;
-    r.centresSideways = cartagra;
+    r.blockedStaysBeginning = r.carriesItems = r.letsPageGoForItem = r.scrollsByDrawnBar = r.runsByTime = r.dragsFromInner = true;
+    r.hoverByInner = r.hoverSoundsIfMoved = r.hoverSoundNeverQuiet = r.tellsOfMouse = true;
+    r.pressGoesByStart = r.wheelAlsoSideways = r.wheelIsKept = r.keysStartAtMouse = r.waitCanBeTakenBack = true;
+    r.tapDecidesWhatIsHit = r.centresSideways = true;
     // ---- item_select_layout.cpp
-    r.turnHasFrames = lunaria || cartagra;
-    r.turnShowsLastRow = !lunaria;
-    r.onlyInnerScrolls = r.handEndsOrder = r.plainItemsFaint = cartagra;
+    r.turnHasFrames = r.onlyInnerScrolls = r.handEndsOrder = r.plainItemsFaint = true;
     // ---- item_select_draw.cpp
-    r.waitsForSlides = !lunaria;
-    r.captionByItsText = lunaria;
-    r.captionPicksLanguage = r.narrowTextLosesWidest = air || cartagra;
-    r.drawFontByLanguage = cartagra;
-    r.captionFaintTwice = r.pageHasStrength = cartagra;
-    r.goesByFarthestItem = cartagra;
-    r.mouseToPlaceNow = r.whereTakesSelected = lunaria;
-    r.marksAsAsked = lunaria || cartagra;
-    r.marksSoundAtOnce = cartagra;
+    r.captionPicksLanguage = r.narrowTextLosesWidest = r.drawFontByLanguage = r.captionFaintTwice = r.pageHasStrength = true;
+    r.goesByFarthestItem = r.marksAsAsked = r.marksSoundAtOnce = true;
+}
+
+}  // namespace
+
+ItemSelectRules itemSelectRulesFor(LucaGame game) {
+    ItemSelectRules r;
+    switch (game) {
+        case LucaGame::Kanon: r.enteringFlipsNone = true; break;
+        case LucaGame::Air:
+            r.keepsSoundItem = r.closingClearsFlags = true;
+            r.captionPicksLanguage = r.narrowTextLosesWidest = true;
+            break;
+        case LucaGame::Lunaria:
+        case LucaGame::Loopers:  // (not checked in LOOPERS.exe: as LUNARiA.exe, the next one after it)
+            r.forgetsItem = r.turnHasFrames = true;
+            r.freeMoveHidesMouse = r.turnShowsLastRow = r.waitsForSlides = false;
+            r.captionByItsText = r.mouseToPlaceNow = r.whereTakesSelected = r.marksAsAsked = true;
+            break;
+        case LucaGame::Cartagra:
+        // Not checked in SummerPocketsRB.exe: its list has CARTAGRA.exe's extra slot 1, and addPage(), removePage() and run() are as
+        // long as there (its tables, 0x1406ec1f0 and .pdata).
+        case LucaGame::SummerPocketsRB: asCartagra(r); break;
+        case LucaGame::Harmonia:
+            // Between Kanon.exe's list and LUNARiA.exe's: enter() 0x14021f650, main loop 0x1402201b0, turnTo() 0x14022bb00, draw()
+            // 0x14022fa80, captions 0x140231330, where() 0x140232ef0, setMarks() 0x140233b90, putMouseOnCursor()
+            // 0x140235650.
+            r.enteringFlipsNone = r.forgetsItem = r.turnHasFrames = true;
+            r.freeMoveHidesMouse = false;
+            r.turnShowsLastRow = r.waitsForSlides = false;
+            r.mouseToPlaceNow = r.whereTakesSelected = r.marksAsAsked = true;
+            break;
+        case LucaGame::SnowGlobe:
+            // Between AIR.exe's list and CARTAGRA.exe's: enter() 0x140233600, run() 0x140234010, main loop 0x140234500, the steps
+            // 0x140239ef0, 0x14023a610, 0x14023ad80 and 0x14023b340, turnTo() 0x140240970, adding an item 0x140242320, place() 0x140242f20,
+            // sound() 0x1402442e0, draw() 0x140245460, drawPage() 0x140245c20, captions 0x140247cb0, 0x140248ca0, pressMarks() 0x14024b6c0,
+            // unlink() 0x14024ce10.
+            r.keepsSoundItem = r.closingClearsFlags = r.placesBeforeStep = true;
+            r.hoverSoundsIfMoved = r.tellsOfMouse = r.carriesItems = r.wheelAlsoSideways = true;
+            r.keysStartAtMouse = r.waitCanBeTakenBack = r.centresSideways = true;
+            r.onlyInnerScrolls = r.measuresAlways = r.seenInPart = r.handEndsOrder = true;
+            r.captionPicksLanguage = r.narrowTextLosesWidest = r.drawFontByLanguage = r.goesByFarthestItem = true;
+            r.chineseWithKana = 3;
+            r.marksSoundAtOnce = true;
+            break;
+        case LucaGame::KousaiToshi:
+            // enter() 0x1402637f0, run() 0x140263fd0, main loop 0x140264460, turnTo() 0x140271f50, place() 0x140274990, sound() 0x140275fa0,
+            // draw() 0x1402772c0, drawPage() 0x140277e40, captions 0x140279dd0, 0x14027ad30, marks 0x14027c840, 0x14027c9a0, 0x14027d170.
+            // What it has besides (items in items, more than two turn buttons, callbacks for a press that goes on, +0x924) serves only
+            // its debug keypad (cDebugTenKey).
+            asCartagra(r);
+            r.hoverSoundNeverQuiet = false;  // its sound() has no such argument
+            r.turnButtonsLight = true;
+            break;
+        default: break;
+    }
     return r;
 }
 
@@ -335,7 +372,7 @@ bool ItemSelect::run() {
             forgetTouchedIn(now.items);
         }
         forgetTouched();
-        if (rules_.hoverOnlyMoves) {  // CARTAGRA.exe also clears these of the page buttons
+        if (rules_.tellsOfMouse) {  // CARTAGRA.exe also clears these of the page buttons
             for (auto& ofLanguage : pageButtons) {
                 for (Item& item : ofLanguage) item.cameUnder = item.wentFrom = false;
             }
@@ -346,7 +383,7 @@ bool ItemSelect::run() {
     if (lastRun != counter) {  // once a frame, though the page and slot 2 both ask
         lastRun = counter;
         const auto forgetMouse = [](Item& item) { item.cameUnder = item.wentFrom = false; };
-        if (rules_.hoverOnlyMoves) {
+        if (rules_.tellsOfMouse) {
             for (auto& one : pages) {
                 for (Item& item : one->items) forgetMouse(item);
             }
@@ -358,7 +395,7 @@ bool ItemSelect::run() {
         fiber_.run();
         for (auto& one : pages) {
             one->place(false);
-            if (!rules_.hoverOnlyMoves) continue;
+            if (!rules_.tellsOfMouse) continue;
             for (Item& item : one->items) item.wasTouched = item.touched;
         }
         runsThisFrame = 1;

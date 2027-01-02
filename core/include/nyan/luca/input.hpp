@@ -695,6 +695,8 @@ public:
         float top = 0.0f;
         float right = 0.0f;
         float bottom = 0.0f;
+        // Asked with the pointer and the box instead of comparing them: KOUSAI_TOSHI.exe +0x78 of an entry, 0x1402e3880.
+        std::function<bool(Point, const Box&)> inside;
         float radius = 0.0f;       // not 0: a circle around the box's corner instead, which `offset` doesn't move
         bool off = false;          // nothing touches it (CARTAGRA.exe +0x38 of an entry, 0x14030b8f0; the others have no such mark)
     };
