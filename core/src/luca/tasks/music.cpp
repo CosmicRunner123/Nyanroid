@@ -770,7 +770,7 @@ void Music::draw(DrawStep step) {
     if (step != DrawStep::Menu || !shown_) return;
     if (musicRules_.rows == MusicRules::Rows::Whole && plate_) plate_->drawRect();  // KOUSAI_TOSHI.exe 0x1400b97e0
     pictures_.draw();
-    look_.drawWritten();
+    // HarmoniaFHD.exe 0x140080e20 opens its background behind the written name, into the same list: it covers the name.
     if (musicRules_.rows == MusicRules::Rows::Sheet) drawWritten();
     if (musicRules_.rows == MusicRules::Rows::Panel) drawPanel();
     list_.draw(255);

@@ -126,7 +126,8 @@ std::shared_ptr<ScriptLibrary> openScripts(const GameFiles& files) {
     const PakArchive* pak = nullptr;
     int first = 0;
     for (const GameFiles::Archive& archive : files.archives()) {
-        if (archive.kind == FileKind::Scripts && toLowerAscii(archive.path) == "files/script.pak") {
+        if (const std::string path = toLowerAscii(archive.path);
+            archive.kind == FileKind::Scripts && (path == "files/script.pak" || path == "files/script2.pak")) {
             pak = archive.pak.get();
             first = static_cast<int>(archive.firstId);
         }

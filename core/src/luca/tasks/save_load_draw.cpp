@@ -722,10 +722,15 @@ void SaveLoad::drawMarks(int current, int count, int x, int y, int w, int h, flo
                          number(markWidth - 2 * look.nowIn), number(h - 2 * look.nowIn - look.nowLower), 1, nowColour_);
     Image* const numbers = numbers_.get();
     if (!numbers) return;
+    // Data: the sheet has 0 to 10 and Q below each other; the newer builds of SummerPocketsRB.exe have 1 to 15, A and Q. (Their code
+    // can't be read: that they have more pages is not done here.)
+    const bool newer = identifyExe(*engine_.exe).newerPictures;
+    const int sheetRows = newer ? 17 : 12;
     for (int i = 0; i < count; ++i) {
-        const int own = numbers->canvasWidth(), cell = numbers->canvasHeight() / 12;
+        const int own = numbers->canvasWidth(), cell = numbers->canvasHeight() / sheetRows;
+        const int row = !newer ? i + 1 : i < 10 ? i : 16;
         const int numberTop = (h - cell) / 2 + y + (width == 0x500 ? look.numberDown1280 : look.numberDown);
-        numbers->setPart(number((markWidth / 2 - own / 2) + i * w / count + x), number(numberTop), 0.0f, number((i + 1) * cell), own, cell);
+        numbers->setPart(number((markWidth / 2 - own / 2) + i * w / count + x), number(numberTop), 0.0f, number(row * cell), own, cell);
         paint(*numbers, i == current ? nowNumber_ : markNumber_);
         numbers->drawRect();
     }

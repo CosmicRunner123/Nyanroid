@@ -485,7 +485,7 @@ void Screen::scale(int group, int index, int inFrames, float x, float y, int the
 
 // MOVE. Kanon.exe 0x1401f1de0, CARTAGRA.exe 0x1402567a0, LUNARiA.exe 0x1401ef050, AIR.exe 0x1401f7860. The exe's order is slot,
 // kind, frames, x, y, delay. 0 frames: the place for the next DRAW. A layer has one move, whatever the slot.
-void Screen::move(int group, int index, int slot, int kind, int inFrames, int x, int y, int startDelay) {
+void Screen::move(int group, int index, int slot, int kind, int inFrames, int x, int y, int startDelay, bool atOnce) {
     if (rules_.early) return moveEarly(group, index, kind, inFrames, x, y);
     const auto ask = [&](MoveRequest& request) {
         request.kind = static_cast<int16_t>(kind);
@@ -538,6 +538,8 @@ void Screen::move(int group, int index, int slot, int kind, int inFrames, int x,
         // A picture that only shows another one goes on moving on both sides.
         ask(old.askedMove.at(at));
         old.apply();
+        image.apply();
+    } else if (atOnce) {
         image.apply();
     }
 }

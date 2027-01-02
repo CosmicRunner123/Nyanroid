@@ -490,6 +490,7 @@ void CGGallery::draw(DrawStep step) {
     if (pageRules_.fades) return drawFading();
     basePictures_.draw();
     pictures_.draw();
+    look_.drawWritten();  // HarmoniaFHD.exe 0x14006baf0: in that list, and nothing there covers it
     if (Image* const heading = headings_[static_cast<size_t>(engine_.language)].get()) {
         heading->setPlace(galleryRules_.headingX, height + galleryRules_.headingY);
         heading->drawRect();

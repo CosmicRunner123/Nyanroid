@@ -472,7 +472,7 @@ bool ScriptCommands::updatePicture(Context& c, int group, int index, int picture
 // 58 MOVE. Kanon.exe 0x140199590, CARTAGRA.exe 0x1401f9ce0, AIR.exe 0x14019ae60. Kinds 20 to 29 go round for ever, 30 to 39 are kept as a motion with
 // their kind; everything else is only where it ends, so a save made during a move has the end. In CARTAGRA.exe, whose kinds are bits
 // (MotionRules::MoveKinds), 0x80 goes round and 0x40 without it is kept; the rest of the function is the same.
-void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, int frames, float x, float y, int delay) {
+void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, int frames, float x, float y, int delay, bool atOnce) {
     if (engine_.screen().rules().early) return EarlyScene(*this, c).move(group, index, kind, frames, static_cast<int>(x), static_cast<int>(y));
     const uint16_t length = static_cast<uint16_t>(frames);
     const bool bits = engine_.motionRules.moveKinds == MotionRules::MoveKinds::Bits;
@@ -520,7 +520,7 @@ void ScriptCommands::move(Context& c, int group, int index, int slot, int kind, 
         const PictureRecord* r = pictureRecord(c, group, index);
         toScreenPlace(engine_, r ? r->picture : 0, x, y, Places::Move);
     }
-    engine_.screen().move(group, index, slot, kind, frames, static_cast<int>(x), static_cast<int>(y), delay);
+    engine_.screen().move(group, index, slot, kind, frames, static_cast<int>(x), static_cast<int>(y), delay, atOnce);
 }
 
 // 54 STOP. Kanon.exe 0x14019a930, CARTAGRA.exe 0x1401fb010, AIR.exe 0x14019c220.
@@ -2071,7 +2071,8 @@ bool ScriptCommands::sceneCommand(Context& c) {
         }
         const float x = in.f32OrMissing(x0), y = in.f32OrMissing(y0);
         const int delay = in.i16();
-        move(c, group, index, slot, kind, frames, x, y, delay);
+        const bool atOnce = engine_.game == LucaGame::KousaiToshi && in.s8() != 0;
+        move(c, group, index, slot, kind, frames, x, y, delay, atOnce);
         return true;
     }
     case 59: {  // MOVE_SKIP

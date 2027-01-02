@@ -144,6 +144,10 @@ struct LucaExe {
     // A build whose code was read. Any other build of the same game keeps its tables at other addresses, so nothing
     // may be looked up by address there.
     bool knownBuild = false;
+    // SummerPocketsRB.exe 2.4.2.3 plays the game's second edition. Data: its plain sections name SCRIPT2.PAK and PARAM2.PAK where every
+    // other build's have SCRIPT.PAK and PARAM.PAK.
+    bool secondEdition = false;
+    bool newerPictures = false;  // the three newer builds of SummerPocketsRB.exe, whose menus' pictures have other numbers
 };
 
 // Goes by the product name in the version resource, and by the timestamp for the build.

@@ -216,7 +216,8 @@ public:
     void fade(int group, int index, int alpha, int frames, int keep, int turns, int delay, int drop, int easing);  // 0x1401f0bc0 / 0x1402556d0
     void scale(int group, int index, int frames, float x, float y, int thereAndBack, int mode, int centreX, int centreY,
                int delay, int easing, bool live, int centreMode);  // 0x1401f1950 / 0x140256310
-    void move(int group, int index, int slot, int kind, int frames, int x, int y, int delay);  // 0x1401f1de0 / 0x1402567a0
+    // `atOnce`: a picture's move starts without the next DRAW. KOUSAI_TOSHI.exe 0x14022c830, from MOVE's last operand.
+    void move(int group, int index, int slot, int kind, int frames, int x, int y, int delay, bool atOnce = false);  // 0x1401f1de0 / 0x1402567a0
     void arc(int group, int index, int frames, int from, int to, float radiusX, float radiusY, int mode);  // 0x1401f2180 / 0x140256b70
     // last: with a transition under way it starts at once, unless another SHAKE for this picture follows. 0x1401f24b0 / 0x140256ea0
     void shake(int group, int index, int length, int swings, float x, float y, int now, float vibration, int wave, int delay,

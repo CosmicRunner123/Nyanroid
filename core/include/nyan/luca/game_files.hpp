@@ -75,9 +75,18 @@ struct FixedArchive {
     std::string_view missing;  // the error without it; "" = the game starts all the same
 };
 
+// A stretch of pictures that has other numbers in a newer release of a game: what the port's tables call `first` is `first + shift` there.
+struct PictureMove {
+    int first = 0, last = 0;  // last not included
+    int shift = 0;
+};
+
 // What the exes do differently with their files. The defaults are Kanon.exe's.
 struct FileRules {
     int baseWidth = 1280;  // the width the game is made for, which the font folders have in their names
+    // The pictures of the menus whose numbers moved (GameFiles::renumberPictures). Only archives that no script takes pictures from.
+    std::span<const PictureMove> pictureMoves{};
+    bool secondEdition = false;  // LucaExe::secondEdition; set from the exe. Its pictures come later in the folder and take the first ones' place
 
     // CARTAGRA.exe, SummerPocketsRB.exe: files/image/resident, whose archives stay in memory as the PARTS archive does.
     bool residentImages = false;
@@ -329,6 +338,7 @@ private:
     void openFixedArchives();
     void copyNarrowTable(Manager& m, const PakExtension& table, size_t base);
     void openFolder(FileKind kind, const std::string& folder, bool resident);
+    void renumberPictures();
     void openFonts();
     void listMovies();
     std::vector<FontFile> fontTables(std::string_view group, std::string_view prefix) const;

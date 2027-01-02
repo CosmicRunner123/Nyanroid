@@ -294,6 +294,8 @@ SystemMenu::SystemMenu(Engine& engine)
       rules_(systemMenuRulesFor(engine.game)),
       list_(engine) {
     if (!engine.exe || !identifyExe(*engine.exe).knownBuild) fail("Luca System: the system menu can't be read from this build of the exe");
+    // Data: in the newer builds of SummerPocketsRB.exe both sheets are in English, and only the second one has the cells that are known.
+    if (identifyExe(*engine.exe).newerPictures) rules_.icons = rules_.iconsOther;
     // Kanon.exe 0x140314bb0, CARTAGRA.exe 0x14037cbc0, LUNARiA.exe 0x140312ac0, AIR.exe 0x1403154c0.
     // (They also set +0xdba, CARTAGRA.exe +0xd2a, which nothing reads.)
     rule(TaskRule::KeepsAutoMode) = true;

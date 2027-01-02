@@ -467,7 +467,7 @@ public:
     bool updatePicture(Context& c, int group, int index, int picture, int layer, int flip, float x, float y, int order,
                        bool onlyIfShown);
     void arc(Context& c, int group, int index, int frames, int from, int to, float radiusX, float radiusY, int mode);  // 57; 0x140199c80 / 0x1401fa3c0
-    void move(Context& c, int group, int index, int slot, int kind, int frames, float x, float y, int delay);  // 58; 0x140199590 / 0x1401f9ce0
+    void move(Context& c, int group, int index, int slot, int kind, int frames, float x, float y, int delay, bool atOnce = false);  // 58; 0x140199590 / 0x1401f9ce0
     void finishMove(Context& c, int group, int index);  // 59 MOVE_SKIP; in the switch
     void rotate(Context& c, int group, int index, int frames, int x, int y, int z);  // 60; 0x14019aae0 / 0x1401fb190
     void pend(Context& c, int group, int index, int frames, int count, int x, int y, int z, int keep);  // 61; 0x14019ae40 / 0x1401fb4f0

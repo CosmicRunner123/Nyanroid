@@ -68,6 +68,8 @@ void TitleMenu::init() {
     own_.resize(width, height);
     firstTime = true;
     tasks().registerTask(*startEffect_, "StartEffect");
+    // HarmoniaFHD.exe 0x1403047d0: here, and without the "task::" and the number that the other pages get.
+    if (engine_.game == LucaGame::Harmonia) tasks().registerTask(engine_.chapterSelect(), "ChapterSelect");
     addPages();
     tasks().add(*movie_, "TitleMovie");
 }

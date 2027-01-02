@@ -639,6 +639,23 @@ void openingTests() {
     CHECK(!e.has(FileKind::Images, 2001) && !e.inFirstArchive("EVENTCG", 2001));
     CHECK(!e.inFirstArchive("EVENTCG", 1) && !e.inFirstArchive("EVENTCG", 2003) && !e.inFirstArchive("GENCG", 2000));
 
+    // A release whose menu pictures moved up by one: they keep the numbers of the port's tables, and the new one is found by its name.
+    static constexpr PictureMove kMoved[] = {{60003, 60005, 1}};
+    FileRules newer = kanon;
+    newer.pictureMoves = kMoved;
+    MemoryFolder menus = folder;
+    menus.files["files/image/SYSCG.PAK"] = make(numbered(60001, "sys", 6));
+    const GameFiles moved = openGame(menus, newer);
+    CHECK_EQ(text(moved.read(FileKind::Images, 60002)), std::string("sys1"));
+    CHECK_EQ(text(moved.read(FileKind::Images, 60003)), std::string("sys3"));
+    CHECK_EQ(text(moved.read(FileKind::Images, 60004)), std::string("sys4"));
+    CHECK_EQ(moved.name(FileKind::Images, 60003), std::string("sys3"));
+    CHECK_EQ(moved.find(FileKind::Images, "sys4").value_or(-1), 60004);
+    CHECK_EQ(moved.find(FileKind::Images, "sys5").value_or(-1), 60006);
+    const int added = moved.find(FileKind::Images, "sys2").value_or(-1);
+    CHECK(added > 60006 && text(moved.read(FileKind::Images, added)) == "sys2");
+    CHECK_EQ(text(openGame(menus, kanon).read(FileKind::Images, 60003)), std::string("sys2"));
+
     // On a Steam Deck the other manual.
     FileRules deck = kanon;
     deck.steamDeck = true;

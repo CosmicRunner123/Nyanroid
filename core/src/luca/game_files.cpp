@@ -132,6 +132,14 @@ bool isGameFolder(const GameFolder& folder) {
     }
 }
 
+// Summer Pockets REFLECTION BLUE 1.4.2.1, 1.4.2.2 and 2.4.2.3. Data: the archives of the menus' pictures got new ones in between, and
+// these are where the first release's pictures stand now, by their names.
+constexpr int kLastPartsNumber = 64499;  // the manual's pictures begin behind it
+constexpr PictureMove kSummerPocketsMoves[] = {
+    {60067, 60097, 4}, {63105, 63117, 1}, {64000, 64051, 4}, {64051, 64094, 5},
+    {64094, 64103, 8}, {64103, 64247, 9}, {64247, 64426, 10},
+};
+
 FileRules fileRulesFor(LucaGame game) {
     FileRules rules;
     switch (game) {
@@ -253,6 +261,11 @@ FileRules fileRulesFor(LucaGame game) {
 
 GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<const ExeImage> exe, FileRules rules)
     : folder_(std::move(folder)), rules_(std::move(rules)) {
+    if (exe) {
+        const LucaExe build = identifyExe(*exe);
+        if (build.secondEdition) rules_.secondEdition = true;
+        if (build.newerPictures) rules_.pictureMoves = kSummerPocketsMoves;
+    }
     savePictures_.resize(static_cast<size_t>(rules_.savePictures));
     for (int k = 0; k < kFileKinds; ++k) {
         Manager& m = managers_[static_cast<size_t>(k)];
@@ -294,8 +307,9 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
         return;
     }
     // The exe opens SCRIPT.PAK twice, which changes nothing, and doesn't check that PARAM.PAK is there.
-    if (!openArchive(FileKind::Scripts, "files/SCRIPT.PAK", true, 1)) fail("SCRIPT.PAK not found");
-    openArchive(FileKind::Scripts, "files/PARAM.PAK", true, -1);
+    const std::string edition = rules_.secondEdition ? "2" : "";
+    if (!openArchive(FileKind::Scripts, "files/SCRIPT" + edition + ".PAK", true, 1)) fail("SCRIPT" + edition + ".PAK not found");
+    openArchive(FileKind::Scripts, "files/PARAM" + edition + ".PAK", true, -1);
     openFolder(FileKind::Images, "files/image", false);
     if (rules_.residentImages) openFolder(FileKind::Images, "files/image/resident", true);
     openFolder(FileKind::Music, "files/music", false);
@@ -311,6 +325,7 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
         if (!inExe) fail("PARTS.PAK not found");
         addArchive(FileKind::Images, std::string(kPartsInExe), exe->open(*inExe), true, -1);
     }
+    renumberPictures();
     listMovies();
     // Its absence is only a line in the exe's log.
     openArchive(FileKind::SystemSounds, "files/SYSSE.PAK", true, -1);
@@ -321,6 +336,42 @@ GameFiles::GameFiles(std::shared_ptr<const GameFolder> folder, std::shared_ptr<c
     for (const auto& [id, channel] : rules_.systemSoundOnChannel)
         setValue(FileKind::SystemSounds, sound_value::kChannel, id, channel);
     openFonts();
+}
+
+void GameFiles::renumberPictures() {
+    if (rules_.pictureMoves.empty()) return;
+    Manager& m = manager(FileKind::Images);
+    const Manager from = m;
+    const auto take = [&](int id, int other) {
+        const auto to = static_cast<size_t>(id - m.first), at = static_cast<size_t>(other - m.first);
+        m.records[to] = from.records[at];
+        m.names[to] = from.names[at];
+        for (size_t v = 0; v < m.values.size(); ++v) {
+            const size_t bytes = static_cast<size_t>(std::abs(m.values[v].bits)) / 8;
+            if (bytes != 0) std::memcpy(&m.values[v].data[to * bytes], &from.values[v].data[at * bytes], bytes);
+        }
+    };
+    std::unordered_map<int, int> known;  // the number in the archive -> the port's
+    for (const PictureMove& move : rules_.pictureMoves) {
+        for (int id = move.first; id < move.last; ++id) {
+            known[id + move.shift] = id;
+            take(id, id + move.shift);
+        }
+    }
+    // What is new there has no number here, but it is found by its name: it gets one that nothing uses.
+    int unused = kLastPartsNumber;
+    for (auto& [name, id] : m.ids) {
+        if (const auto moved = known.find(id); moved != known.end()) {
+            id = moved->second;
+            continue;
+        }
+        const bool taken = std::any_of(rules_.pictureMoves.begin(), rules_.pictureMoves.end(),
+                                       [&](const PictureMove& move) { return id >= move.first && id < move.last; });
+        if (!taken) continue;
+        while (from.records[static_cast<size_t>(unused - m.first)].archive >= 0) --unused;
+        take(unused, id);
+        id = unused--;
+    }
 }
 
 void GameFiles::openFixedArchives() {
@@ -858,6 +909,12 @@ std::string GameFiles::moviePath(std::string_view given, Language language, bool
         if (in(smallMovieFiles_, plain)) path = "files/movie/low/" + plain;
         if (language == Language::English && in(smallMovieFiles_, english)) path = "files/movie/low/" + english;
         if (wantChinese && in(smallMovieFiles_, chinese)) path = "files/movie/low/" + chinese;
+    }
+    if (rules_.secondEdition && path.find("/low/") == std::string::npos) {
+        // Data: the exe has the three names with "movie2", too. guess: a film that is there comes before the same one of the first
+        // edition (not checked in SummerPocketsRB.exe).
+        const std::string other = "files/movie2/" + path.substr(path.rfind('/') + 1);
+        if (folder_->open(other)) path = other;
     }
     return path;
 }

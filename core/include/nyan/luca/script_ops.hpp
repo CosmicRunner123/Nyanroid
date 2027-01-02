@@ -101,7 +101,7 @@ struct ScriptDialect {
     bool stopOneDelay = true;         // SE has a delay when it stops a single channel; not in HarmoniaFHD.exe, its case 113
     bool stopAllDelay = false;        // SE has a delay when it stops all channels, not only for a single one
     bool stopNamesSound = false;      // SE_STOP has SE's operands of a stop, with the sound's number (KOUSAI_TOSHI.exe, its case 114)
-    bool vibrationMore = false;       // VIB_PLAY has one more operand (nothing uses it)
+    bool vibrationMore = false;       // VIB_PLAY has one more operand, the frames before it starts, and lasts four frames at least
     bool replayEndGroups = false;     // SCENE_REPLAY_END lists sets of read flags
     bool dialogInMainOnly = false;    // DIALOG does nothing in other contexts
     // Two full-width characters, a star and a letter, stand for a string variable in texts with "$(..)" forms. Missing in

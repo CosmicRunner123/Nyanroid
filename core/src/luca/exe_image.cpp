@@ -77,6 +77,7 @@ struct KnownExe {
     uint32_t timestamp;
     bool shadersInside = true;  // the resource isLucaExe() looks for
     std::span<const ExeMove> moves{};  // for a second build: where the first one's places are
+    bool secondEdition = false;
 };
 
 constexpr ExeMove kAirMoves[] = {
@@ -94,10 +95,25 @@ constexpr ExeMove kKousaiMoves[] = {
 #include "exe_moves_kousai.inc"
 };
 
+// The newer builds of Summer Pockets. Their code is encrypted on disk and was not read: these are the texts and tables of their plain
+// sections that are the same as in the first build.
+constexpr ExeMove kSummerPockets2423Moves[] = {
+#include "exe_moves_summer2423.inc"
+};
+constexpr ExeMove kSummerPockets1421Moves[] = {
+#include "exe_moves_summer1421.inc"
+};
+constexpr ExeMove kSummerPockets1422Moves[] = {
+#include "exe_moves_summer1422.inc"
+};
+
 constexpr KnownExe kKnownExes[] = {
     {LucaGame::Kanon, "Kanon", 0x68352FDE},                                   // Kanon.exe 1.5.0.6
     {LucaGame::Cartagra, "CARTAGRA", 0x6A5725B0},                             // CARTAGRA.exe 1.0.0.2
     {LucaGame::SummerPocketsRB, "SummerPockets ReflectionBlue", 0x685D7A52},  // SummerPocketsRB.exe 1.0.0.0
+    {LucaGame::SummerPocketsRB, "SummerPockets REFLECTION BLUE", 0x6937B191, true, kSummerPockets2423Moves, true},  // 2.4.2.3, "RGver v1.4.2.1"
+    {LucaGame::SummerPocketsRB, "SummerPockets REFLECTION BLUE", 0x69A03889, true, kSummerPockets1421Moves},  // 1.4.2.1
+    {LucaGame::SummerPocketsRB, "SummerPockets REFLECTION BLUE", 0x6AE1DE36, true, kSummerPockets1422Moves},   // 1.4.2.2
     {LucaGame::Air, "AIR", 0x6AA91F68},                                       // AIR.exe 1.2.1.4
     {LucaGame::Air, "AIR", 0x6853A287, true, kAirMoves},                      // AIR.exe 1.2.1.3, also as "RGver v25.06.19"
     {LucaGame::Lunaria, "LUNARiA", 0x66CDAF19},                               // LUNARiA.exe 1.0.0.0
@@ -391,7 +407,10 @@ LucaExe identifyExe(const ExeImage& exe) {
     for (const KnownExe& known : kKnownExes) {
         if (product != known.product) continue;
         found = {known.game, exe.timestamp() == known.timestamp};
-        if (found.knownBuild) break;
+        if (!found.knownBuild) continue;
+        found.secondEdition = known.secondEdition;
+        found.newerPictures = known.game == LucaGame::SummerPocketsRB && !known.moves.empty();
+        break;
     }
     return found;
 }
