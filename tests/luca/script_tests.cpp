@@ -384,6 +384,15 @@ void games() {
     CHECK(decoded(Op::UVWH, uvwh, air).number(2) != 1.0f);
     CHECK_EQ(decoded(Op::WIPE, {}, kanon).list.size() + 1, decoded(Op::WIPE, {}, air).list.size());
 
+    // HarmoniaFHD.exe's own two commands.
+    const ScriptDialect harmonia = ScriptDialect::harmonia();
+    CHECK_EQ(decoded(static_cast<Op>(harmonia.command(Op::EF_001010)), Operands().i16(7), harmonia).integer(0), 7);
+    const DecodedOperands shake =
+        decoded(static_cast<Op>(harmonia.command(Op::FULLQUAKE_ZOOM)), Operands().i16(120).i16(30).u8(0).u8(4).i16(960).i16(540).f32(0.5f), harmonia);
+    CHECK_EQ(shake.consumed, 14u);
+    CHECK_EQ(shake.integer(3), 4);
+    CHECK(shake.number(6) == 0.5f);
+
     // CUSTOMMOVE's data: 8 bytes in LUNARiA's kind, taken as soon as four are left (LUNARiA.exe 0x1401aa930).
     const Operands custom = Operands().u8(1).u8(2).i16(5).i32(7).i32(9).u8(1);
     CHECK_EQ(decoded(Op::CUSTOMMOVE, custom, lunaria).consumed, 13u);

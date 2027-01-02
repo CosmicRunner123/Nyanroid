@@ -19,7 +19,8 @@ ContextRules contextRulesFor(LucaGame game, const Style& style) {
     };
     r.sepia = {style.sepia, word(0), word(4)};
     // Summer Pockets like Cartagra: the same generation of the engine (guess; not checked in SummerPocketsRB.exe).
-    if (game == LucaGame::Cartagra || game == LucaGame::SummerPocketsRB) {
+    // KOUSAI_TOSHI.exe 0x1401bf520, 0x1401bfdb0, 0x1401c1c60; planetarian_SnowGlobe.exe 0x1401894a0, 0x140189d50, 0x14018b750.
+    if (game == LucaGame::Cartagra || game == LucaGame::SummerPocketsRB || game == LucaGame::KousaiToshi || game == LucaGame::SnowGlobe) {
         r.typingSpeedUnset = true;
         r.resetsTaskValues = true;
     }

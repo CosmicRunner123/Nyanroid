@@ -102,6 +102,9 @@ ScriptRules cartagraScript() {
 ScriptRules harmoniaScript() {
     ScriptRules r;
     r.skipModeRunsAtOnce = true;  // 0x1401f16d0
+    r.nextWholeEndsVoiceWait = true;  // 0x14018d105
+    r.onlyVoicedEndBlocks = r.blockEndResetsVoiceGap = false;
+    r.waitEndsFinishing = true;
     return r;
 }
 
@@ -119,6 +122,16 @@ ScriptRules snowGlobeScript() {
     r.lineDropsVoiceWhenHurrying = true;
     r.forbiddenSkipStopsCtrl = true;  // 0x14020eda0
     r.skipModeRunsAtOnce = true;      // 0x1402047a0
+    // Its case 36 is CARTAGRA.exe's but for the run mode and the text that is read twice.
+    r.preparesStateAgain = r.preparesOnlyWhenStopped = true;
+    r.preparedIndexFollows = false;
+    r.jumpKeepsTextNumber = true;
+    r.typingSpeedAfterJump = -1;
+    r.voiceWaitRunsToNextWait = true;
+    r.skipStopMarksUnread = true;
+    r.quakeHasSlot = true;
+    r.fastestKeyBeginsRewind = true;
+    r.nextWholeKnowsWaits = true;
     return r;
 }
 
@@ -129,6 +142,8 @@ ScriptRules kousaiScript() {
     r.alwaysSetsSepia = false;                // 0x1401da6a0
     r.skipModeRunsAtOnce = true;              // 0x140232a50
     r.customMoveTwice = true;                 // 0x140337aa0
+    r.skipStopWaitsForScreen = true;
+    r.logLinesAllBegin = true;
     return r;
 }
 

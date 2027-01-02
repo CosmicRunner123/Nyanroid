@@ -88,6 +88,11 @@ ScreenRules screenRulesFor(LucaGame game) {
         case LucaGame::KousaiToshi:  // 0x1403b44f0; its table: 0x14050f390, as Kanon.exe's
             rules.eventPicturesScroll = false;
             rules.figuresY = -484.0f;
+            rules.layerScaleWaits = true;           // 0x14022c3a0 by [0x14182cbc9] = 0, set in 0x140331130
+            rules.filmsGoOnByVariable = true;       // the end of 0x140222570
+            rules.endsSnow = true;                  // 0x140221290, the list 0x1416caf10
+            rules.oldMovesBySecondVariable = true;  // 0x140229620, 0x140228f90
+            rules.layerMoveKeptByBit = true;        // 0x14022c830
             break;
         case LucaGame::Cartagra:
             rules.listed = {1, 2, 3, 4, 5, 6, 7};  // 0x140510180
@@ -116,6 +121,10 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.flickering = 22;
             rules.flickers = ExeImage::kHere | 0x1404f69d0;
             rules.stillEvents = ExeImage::kHere | 0x1404909b8;  // in 0x1403677b0
+            rules.layerScaleWaits = true;      // 0x1401fe140 by [0x141812841] = 0, set in 0x1402faa00
+            rules.filmsGoOnByVariable = true;  // the end of 0x1401f5230
+            rules.endsSnow = true;             // 0x1401f40c0, the list 0x1416b31d0
+            rules.layerMoveKeptByBit = true;   // 0x1401fe5e0
             break;
         case LucaGame::Air:
             rules.listed = {1, 2, 4, 5, 6, 7, 8};  // 0x140498470
@@ -155,7 +164,8 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.customMoveDrops = false;  // screen_requests.cpp
             break;
     }
-    rules.wipeTakesEdge = game != LucaGame::Kanon && game != LucaGame::Unknown && !rules.early;  // screen_requests.cpp
+    // HarmoniaFHD.exe 0x1401eb1e0 writes 0x40 like Kanon.exe; KOUSAI_TOSHI.exe 0x14022c110 and planetarian_SnowGlobe.exe 0x1401fdeb0 take it.
+    rules.wipeTakesEdge = game != LucaGame::Kanon && game != LucaGame::Harmonia && game != LucaGame::Unknown && !rules.early;  // screen_requests.cpp
     return rules;
 }
 

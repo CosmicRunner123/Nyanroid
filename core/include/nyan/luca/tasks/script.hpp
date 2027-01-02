@@ -65,16 +65,16 @@ struct ScriptRules {
     bool colour0RaisesNoCover = false;
 
     // ---- commands
-    // The state to save is prepared again at every message with the mark "wait", even if one is ready. CARTAGRA.exe alone,
-    // [0x1417c18c3] == 0.
+    // The state to save is prepared again at every message with the mark "wait", even if one is ready. CARTAGRA.exe,
+    // [0x1417c18c3] == 0, and planetarian_SnowGlobe.exe, [0x141812833] == 0.
     bool preparesStateAgain = false;
-    // In a jump MESSAGE prepares that state only while Context::running is off. CARTAGRA.exe alone, its case 36.
+    // In a jump MESSAGE prepares that state only while Context::running is off. CARTAGRA.exe and planetarian_SnowGlobe.exe, case 36.
     bool preparesOnlyWhenStopped = false;
     // MESSAGE keeps the prepared state's place in the block (ShownBlock::index of Script::toSave) up to date while an
-    // undo step is kept ready. All but CARTAGRA.exe.
+    // undo step is kept ready. Not CARTAGRA.exe and planetarian_SnowGlobe.exe.
     bool preparedIndexFollows = true;
-    // MESSAGE in a jump looks at the next command and puts its own text number back. CARTAGRA.exe alone; in the others the message
-    // is written down with the number of the next text (exe slip).
+    // MESSAGE in a jump looks at the next command and puts its own text number back. CARTAGRA.exe and planetarian_SnowGlobe.exe;
+    // in the others the message is written down with the number of the next text (exe slip).
     bool jumpKeepsTextNumber = false;
     // MESSAGE with the text a restored state already holds in front of its place empties that place in every language.
     // CARTAGRA.exe alone, up to 0x1401f23ca (0x140038c50); the others leave what is there.
@@ -82,7 +82,7 @@ struct ScriptRules {
     // LOG_BEGIN drops its voice also while RunMarks::hurrying. All but Kanon.exe: 0x1400ed7f0, LUNARiA.exe 0x140095410, AIR.exe
     // 0x140095d40.
     bool lineDropsVoiceWhenHurrying = false;
-    // A MESSAGE passed in a jump leaves this in variable 30020, the typing speed: -1 in CARTAGRA.exe.
+    // A MESSAGE passed in a jump leaves this in variable 30020, the typing speed: -1 in CARTAGRA.exe and planetarian_SnowGlobe.exe.
     int32_t typingSpeedAfterJump = 0;
     // TASK: a task that keeps its operands is started once more when the wait is over (+0xbc5). CARTAGRA.exe alone.
     bool startsWaitedTaskAgain = false;
@@ -155,8 +155,26 @@ struct ScriptRules {
     // While the list of endings runs, SELECT answers with SystemData::chosenBeforeEnd() and shows nothing. CARTAGRA.exe alone,
     // 0x1401f469c.
     bool endingsAnswerChoices = false;
-    // FFSTOP 4 that ends a jump marks the jump as ended at an unread text (Script::jumpEndedAtUnread). CARTAGRA.exe alone.
+    // FFSTOP 4 that ends a jump marks the jump as ended at an unread text (Script::jumpEndedAtUnread). CARTAGRA.exe and
+    // planetarian_SnowGlobe.exe (0x1416abd64).
     bool skipStopMarksUnread = false;
+    // FFSTOP waits until the screen's change is over. KOUSAI_TOSHI.exe alone, its case 52.
+    bool skipStopWaitsForScreen = false;
+    // MESSAGE that waits for the voice before it turns a run mode that is on into RunMarks::kToNextWait. planetarian_SnowGlobe.exe
+    // alone, its case 36.
+    bool voiceWaitRunsToNextWait = false;
+    // The same wait ends with "the next message whole", whatever the text on show does. HarmoniaFHD.exe alone, 0x14018d105 on.
+    bool nextWholeEndsVoiceWait = false;
+    // While only voiced lines are wanted, a message with a voice ends the run mode and is shown as if it ended its block, without
+    // the line breaks it begins with; and a message that ends its block sets the gap between two voices back. All but HarmoniaFHD.exe.
+    bool onlyVoicedEndBlocks = true;
+    bool blockEndResetsVoiceGap = true;
+    // WAIT for so many frames ends RunMarks::kFinish when only the block's end follows the text, as WAIT_COUNT does.
+    // HarmoniaFHD.exe alone, its case 72 (0x1401d7400).
+    bool waitEndsFinishing = false;
+    // LOG_BEGIN takes no notice of the mark "cont": the line begins as any other, and its text goes into the prepared state only
+    // behind the first place. KOUSAI_TOSHI.exe alone, its case 43.
+    bool logLinesAllBegin = false;
     // VOICE without an id and without a time waits while the fastest rewinding runs or its key is held. CARTAGRA.exe alone.
     bool voiceWaitsForFastRewind = false;
     // LOG_END that waits for rewinding to end, with nothing to go back to: the swipe and the keys for the fastest rewinding are
@@ -192,7 +210,8 @@ struct ScriptRules {
     uint32_t levelColour(int amount, int r, int g, int b) const;
     // MOVE_SKIP ends behind its two operands. CARTAGRA.exe; the others run on into ARC's case (Kanon.exe 0x14018f96c).
     bool moveSkipEnds = false;
-    // QUAKE: amount and vibration are f32 in the script's pixels and a slot is its last operand. CARTAGRA.exe (0x1401fe410).
+    // QUAKE: amount and vibration are f32 in the script's pixels and a slot is its last operand. CARTAGRA.exe (0x1401fe410) and
+    // planetarian_SnowGlobe.exe.
     bool quakeHasSlot = false;
     // SHAKE without its `now` waits until the screen's change is over. CARTAGRA.exe 0x1401f0291 only asks whether a jump runs and does
     // nothing with the answer.
@@ -226,10 +245,11 @@ struct ScriptRules {
     // While skipping at a set speed runs, the commands run through behind a task of the game's own, too (maySkipCommands() with
     // MessageWin::maySkipFastest()). CARTAGRA.exe alone, 0x1400ed390.
     bool setSpeedSkipsBehindTasks = false;
-    // The key held for the fastest rewinding begins it as the other rewind keys do (rewindBegins()). CARTAGRA.exe alone, 0x1400ed640.
+    // The key held for the fastest rewinding begins it as the other rewind keys do (rewindBegins()). CARTAGRA.exe 0x1400ed640
+    // and planetarian_SnowGlobe.exe 0x14009b7b0.
     bool fastestKeyBeginsRewind = false;
     // "The next message whole" during a script's wait looks at what follows the text on show: RunMarks::kToNextWait or
-    // kPastOneWait unless the block ends. CARTAGRA.exe alone, 0x1400ed880.
+    // kPastOneWait unless the block ends. CARTAGRA.exe 0x1400ed880 and planetarian_SnowGlobe.exe 0x14009b9f0.
     bool nextWholeKnowsWaits = false;
     // A line that may not be skipped ends the switched-on fastest skipping as it ends skip mode. CARTAGRA.exe alone, 0x1400ed880.
     bool unreadLineEndsFastestSkip = false;

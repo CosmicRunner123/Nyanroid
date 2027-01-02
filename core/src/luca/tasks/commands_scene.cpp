@@ -1847,6 +1847,9 @@ void ScriptCommands::wait(Context& c) {
         if (screen.stillMoves(group, index, flags & 1)) return waitOn();
         s.waiting = 0;
     } else {
+        if (rules_.waitEndsFinishing && s.marks.runMode == RunMarks::kFinish && engine_.messageWin().following().onlyEnd) {
+            s.setRunMode(RunMarks::kNone);
+        }
         drawPending();
         if (!s.mayShorten()) {
             if (c.marks.cont) c.waits.countMode = 2;

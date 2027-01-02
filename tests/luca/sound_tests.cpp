@@ -1546,6 +1546,26 @@ void movieTests() {
     }
 }
 
+// SoundRules::secondMusic: both forms start and end together, and one of them is heard.
+void secondMusicTests() {
+    Table t(SoundRules::snowGlobe());
+    t.fake.add(101001, SoundArchive::Music, 60000);
+    SoundChannel& music = t.player.music();
+    t.player.hearSecondMusic(false);
+    t.run(music, 100001);
+    CHECK_EQ(t.fake.count(100001) + 10 * t.fake.count(101001), 11);
+    CHECK(0 < t.fake.volume(100001));
+    CHECK_EQ(t.fake.volume(101001), 0);
+    t.player.hearSecondMusic(true);
+    t.go(20);
+    CHECK_EQ(t.fake.volume(100001), 0);
+    CHECK(0 < t.fake.volume(101001));
+    music.stop(0);
+    t.go(20);
+    t.go(20);
+    CHECK_EQ(t.fake.count(100001) + 10 * t.fake.count(101001), 0);
+}
+
 }  // namespace
 
 namespace luca_tests {
@@ -1561,6 +1581,7 @@ void soundTests() {
     ruleTests();
     earlyTests();
     movieTests();
+    secondMusicTests();
 }
 
 }  // namespace luca_tests

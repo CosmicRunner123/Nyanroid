@@ -965,7 +965,10 @@ SoundPlayer::SoundPlayer(SoundFiles& files, SoundOutput& output, const SoundRule
     for (int i = 0; i < kVoices + 2; ++i) add({Archive::Voice}, Volume::Voices, 0);
     add({Archive::System}, Volume::System, 4);
     add({Archive::System}, Volume::System, 2);  // CARTAGRA.exe 0x140fe32f0, see system2()
-    if (rules.secondMusic) add({Archive::Music}, Volume::Music, 0);
+    if (rules.secondMusic) {
+        add({Archive::Music}, Volume::Music, 0);
+        channels_[kSecondMusic].share = 0.0f;  // until the first frame says which one is heard
+    }
 }
 
 int SoundPlayer::systemNumber(int id) const {

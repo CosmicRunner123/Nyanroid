@@ -38,12 +38,12 @@ struct ScreenRules {
     // groups and all its scripts); that its extra pictures are 8 is a guess.
     int groups = 8;
     int perGroup = 10;  // as RecordForm::perGroup
-    // SCALE of a layer: the zoom waits for the next DRAW; else it starts at once. CARTAGRA.exe alone ([0x1417c18d1] = 0, in
+    // SCALE of a layer: the zoom waits for the next DRAW; else it starts at once. CARTAGRA.exe and its relatives ([0x1417c18d1] = 0, in
     // 0x140256310).
     bool layerScaleWaits = false;
-    // Films among the pictures go on behind the film player when variable 30025 is set. CARTAGRA.exe alone, the end of 0x14024d440.
+    // Films among the pictures go on behind the film player when variable 30025 is set. CARTAGRA.exe and its relatives, the end of 0x14024d440.
     bool filmsGoOnByVariable = false;
-    // Drifting snow and the like (0x141663b50, class cSnow) ends when a new picture begins. CARTAGRA.exe alone.
+    // Drifting snow and the like (0x141663b50, class cSnow) ends when a new picture begins. CARTAGRA.exe and its relatives.
     bool endsSnow = false;
     // ---- screen.cpp (part one)
     // The groups whose pictures are in the lists beside group 0, in the lists' order: each exe's table of numbers next to its

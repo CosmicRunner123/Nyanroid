@@ -213,15 +213,25 @@ void ScriptCommands::message(Context& c) {
         if (gap == -1) gap = engine_.style->voiceGap;
         const bool unread = engine_.options->skipAll == 0 &&
                             !c.machine().readFlags.isRead(s.mainContext.scriptNumber(), c.textNumber);
-        if (voice != 0 && (channel.busy() || static_cast<float>(channel.sinceEnd()) < static_cast<float>(gap)) &&
-            (unread || !s.maySkipScene() || m.runMode == RunMarks::kFinish) && !s.restoringOrLoaded() && c.marks.cont &&
-            c.shown.index != 0 && m.runMode != RunMarks::kUntilMessage) {
-            if (m.finishText == 0 && linesRun(win)) {
+        bool waits = voice != 0 && (channel.busy() || static_cast<float>(channel.sinceEnd()) < static_cast<float>(gap)) &&
+                     (unread || !s.maySkipScene() || m.runMode == RunMarks::kFinish) && !s.restoringOrLoaded() && c.marks.cont &&
+                     c.shown.index != 0 && m.runMode != RunMarks::kUntilMessage;
+        if (Keys& keys = engine_.input->keys; waits && rules_.nextWholeEndsVoiceWait && keys.isPressed(Action::NextWholeMessage)) {
+            s.setRunMode(RunMarks::kNextWhole);
+            keys.use(keys.of(Action::NextWholeMessage));  // 0x14003d3c0
+            waits = false;
+        }
+        if (waits) {
+            if (rules_.nextWholeEndsVoiceWait) {
+                s.setRunMode(RunMarks::kNone);
+                if (s.mayShorten()) engine_.scriptSounds().stopVoices(8);
+            } else if (m.finishText == 0 && linesRun(win)) {
                 if (m.runMode == RunMarks::kNextWhole) s.setRunMode(RunMarks::kNone);
             } else {
                 if (!engine_.input->keys.isPressed(Action::NextWholeMessage)) s.setRunMode(RunMarks::kNone);
                 if (s.mayShorten() && !win.ranWhenBegun) engine_.scriptSounds().stopVoices(8);
             }
+            if (rules_.voiceWaitRunsToNextWait && m.runMode != RunMarks::kNone) s.setRunMode(RunMarks::kToNextWait);
             s.waiting = 1;
             c.repeat();
             return;
@@ -257,7 +267,7 @@ void ScriptCommands::message(Context& c) {
             c.machine().readFlags.mark(s.mainContext.scriptNumber(), c.olderText);
             s.mainContext.olderText = -1;
         }
-        if (c.marks.finish) c.write(kVarVoiceLeast, -1);
+        if (rules_.blockEndResetsVoiceGap && c.marks.finish) c.write(kVarVoiceLeast, -1);
     }
     c.textNumber = -1;
 }
@@ -398,8 +408,10 @@ void ScriptCommands::messageBegins(Context& c, ShownText& text, const MessageMar
             if (next != op(Op::MESSAGE)) continue;
             walk.copy.operands().u16();
             const ShownText other = walk.copy.readTexts();
-            const int languages = std::min<int>(c.machine().dialect().languages, 3);
+            const int languages = std::min<int>(c.machine().dialect().languages, static_cast<int>(other.text.size()));
             for (int i = 0; i < languages; ++i) {
+                // (The exe has no bound here: text places behind the 16th are not a block's any more.)
+                if (ShownBlock::kTexts <= shown.index + 1 + i) break;
                 ShownText& into = shown.texts[static_cast<size_t>(shown.index + 1 + i)];
                 into.text[static_cast<size_t>(i)] = other.text[static_cast<size_t>(i)];
                 if (i == 0) into.offset = other.offset, into.script = other.script;
@@ -439,7 +451,7 @@ void ScriptCommands::messageBegins(Context& c, ShownText& text, const MessageMar
     }
     // Only CARTAGRA.exe has the field; nothing reads it elsewhere.
     if (!s.restoringOrLoaded()) shown.jumpedTo = -1;
-    if (onlyVoiced && c.voice != 0) {
+    if (rules_.onlyVoicedEndBlocks && onlyVoiced && c.voice != 0) {
         if (c.marks.wait) {
             s.setRunMode(RunMarks::kNone);
             win.marks.finish = true;
@@ -874,14 +886,22 @@ void ScriptCommands::logBegin(Context& c) {
     shown.texts[place()] = c.readTexts();
     shown.numbers[place()] = c.textNumber;
     c.marks = c.operands().messageMarks();
-    if (!c.marks.cont) c.voice = voice;
+    if (rules_.logLinesAllBegin) {
+        if (voice != 0 || (shown.index == 0 && !c.marks.cont)) c.voice = voice;
+        if (0 < shown.index && s.stateReady) {  // 0x1416c0fa5
+            s.toSave.shown.texts[place()] = shown.texts[place()];
+            s.toSave.shown.numbers[place()] = c.textNumber;
+        }
+    } else if (!c.marks.cont) {
+        c.voice = voice;
+    }
     if (voice != 0) c.voiceLine = c.line;
     if (shown.texts[place()].text[0].empty() && c.read(kVarNoHistory) == 0) c.endBlock();
     shown.jumpedTo = shown.index;  // CARTAGRA.exe
     // Not in a jump: there the line's marks stay those of the last one.
     const LogVoice::Marks marks{c.marks.undo, c.marks.wait, c.marks.cont, c.marks.finish, c.marks.log};
 
-    if (c.marks.cont) {
+    if (c.marks.cont && !rules_.logLinesAllBegin) {
         line.marks = marks;
         // The line belongs to the message on show: only its text is kept.
         ShownBlock& saved = s.toSave.shown;
@@ -1142,6 +1162,10 @@ void ScriptCommands::skipStop(Context& c) {
     Script& s = script();
     RunMarks& m = s.marks;
     MessageWin& win = engine_.messageWin();
+    if (rules_.skipStopWaitsForScreen && engine_.screen().busy() && !engine_.screen().takenOver()) {
+        c.repeat();
+        return;
+    }
     const int32_t n = c.operands().s8();
     const auto forget = [&] {
         m.emptyTexts = 0;
