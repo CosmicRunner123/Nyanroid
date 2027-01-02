@@ -37,7 +37,15 @@ void letGo(const FiberTask& task) {
 ExtraRules extraRulesFor(LucaGame game) {
     ExtraRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        // playScene() is written as Kanon.exe's for the three newer games: nothing in them opens a page that plays one (the titles
+        // of HarmoniaFHD.exe, planetarian_SnowGlobe.exe and KOUSAI_TOSHI.exe have no endings, scenes or films among the extras).
+        case LucaGame::Harmonia:  // 0x1400777f0, 0x140023000
+            rules.pictures = {60006, 60009};
+            rules.music = -2;
+            rules.seenLook = ExtraRules::SeenLook::InBar;
+            rules.captionPicture = 60006;
+            rules.digitPicture = 60009;
+            break;
         case LucaGame::Kanon:
             rules.seenLook = ExtraRules::SeenLook::TwoCaptions;
             rules.captionPicture = 60009;
@@ -45,7 +53,13 @@ ExtraRules extraRulesFor(LucaGame game) {
             rules.englishCaption = true;
             rules.digitsMove = true;
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1400b0480, 0x14004bf10
+            rules.pictures = {60249, 60212, 60231, 60233, 60234, 60216, 60230, 60232};
+            rules.music = 100020;
+            rules.seenLook = ExtraRules::SeenLook::WholeCaption;
+            rules.captionPicture = 60234;
+            rules.digitPicture = 60232;
+            break;
         case LucaGame::Cartagra:  // 0x1400d24d0, 0x14002dec0, 0x14002cad0
             rules.pictures = {60003, 60019, 60016, 60017, 60018, 60021, 0};
             rules.music = -1;
@@ -61,7 +75,13 @@ ExtraRules extraRulesFor(LucaGame game) {
             rules.digitPicture = 60011;
             rules.sceneGroups = 9;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x14007fe70, 0x140025810
+            rules.pictures = {60003, 60004, 60018};
+            rules.music = 100011;
+            rules.seenLook = ExtraRules::SeenLook::BesideCaption;
+            rules.captionPicture = 64048;
+            rules.digitPicture = 64047;
+            break;
         case LucaGame::Air:  // 0x140079e10, 0x140023a40, 0x140022420
             rules.pictures = {60027, 60011, 60012, 0, 0, 0, 0};
             rules.music = 0;
@@ -114,6 +134,7 @@ void ExtraBase::playMusic(int number) {
     if (!stage) fail("Luca System: a page without a stage");
     if (number == -1) {
         number = rules_.music;
+        if (number == -2) number = stage->variable(12013) == 0 ? 100006 : 100002;
         if (number == -1) {
             // CARTAGRA.exe 0x14002dec0: the further the player has got, the later the music.
             const bool first = stage->variable(12003) != 0;
@@ -128,8 +149,10 @@ void ExtraBase::playMusic(int number) {
 int ExtraBase::percentSeen(int group) {
     const int left = unseen(group);
     const int all = total(group);
-    // (LUNARiA.exe 0x14007cb70 and CARTAGRA.exe 0x1400d3b00 ask first; the others divide by it.)
-    if (all == 0 && rules_.seenLook != ExtraRules::SeenLook::TwoCaptions) return left != 0 ? 1 : 0;
+    // (LUNARiA.exe 0x14007cb70, CARTAGRA.exe 0x1400d3b00, HarmoniaFHD.exe 0x14007bcb0 and KOUSAI_TOSHI.exe 0x1400b1a90 ask first; the
+    // others divide by it.)
+    const bool divides = rules_.seenLook == ExtraRules::SeenLook::TwoCaptions || rules_.seenLook == ExtraRules::SeenLook::BesideCaption;
+    if (all == 0 && !divides) return left != 0 ? 1 : 0;
     if (all == 0) fail("Luca System: a page's group has nothing in it");  // the exe divides by it
     const int percent = (all - left) * 100 / all;
     return percent == 0 && all != left ? 1 : percent;

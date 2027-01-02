@@ -25,6 +25,8 @@ struct ListLook {
     bool wideTouch = false; // the part that reacts begins 10 and 16 further on and is as much larger
     // An arrow only lights up while the list has the keys (Kanon.exe 0x14007dc70, AIR.exe 0x14007e5c0).
     bool lightNeedsKeys = false;
+    bool tinted = false;   // HarmoniaFHD.exe: the same cell, coloured while it lights up
+    bool plain = false;    // drawn by the list itself: planetarian_SnowGlobe.exe, KOUSAI_TOSHI.exe
 };
 
 // Kanon.exe 0x14007cc20, 0x14007cd70; AIR.exe 0x14007d390, 0x14007d4f0; LUNARiA.exe 0x14007c230, 0x14007c370; CARTAGRA.exe
@@ -32,7 +34,11 @@ struct ListLook {
 ListLook listLookFor(LucaGame game) {
     ListLook look;
     switch (game) {
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x140080bd0, 0x140080d20: both in the middle, 84 apart
+            look.arrow = {{{0x58, 0xa4, 0x28, 0x20}, {0x58, 0xc4, 0x28, 0x20}}};
+            look.arrowOver = {{{2, 2, 0x24, 0x24}, {0x28, 2, 0x24, 0x24}}};
+            look.inParts = look.plain = true;
+            break;
         case LucaGame::Air:
             look.arrow = {{{0x160, 0x54, 0x20, 0x28}, {0x181, 0x54, 0x20, 0x28}}};
             look.arrowOver = {{{0x160, 0x2c, 0x20, 0x28}, {0x181, 0x2c, 0x20, 0x28}}};
@@ -56,7 +62,12 @@ ListLook listLookFor(LucaGame game) {
                 look.arrow = look.arrowOver = {{{0x33e, 0x64, 0x38, 0x4e}, {0x376, 0x64, 0x38, 0x4e}}};
             }
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1400b0ef0, 0x1400b13c0: two pictures, as they are
+            look.markHeight = 0x32;
+            look.markGap = 0x12;
+            look.markWidest = 0xea;
+            look.plain = true;
+            break;
         case LucaGame::Cartagra:
         case LucaGame::SummerPocketsRB:  // guess: two arrows in one picture, too. Not checked in SummerPocketsRB.exe
             look.markHeight = 0x2b;
@@ -64,7 +75,14 @@ ListLook listLookFor(LucaGame game) {
             look.markWidest = 0xea;
             look.centred = look.wideTouch = look.halves = true;
             break;
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x14007ac60, 0x14007adb0
+            look.markHeight = 0x2b;
+            look.markGap = 0x12;
+            look.markWidest = 0xea;
+            look.markColours = {0xffd7d7d7, 0xffd7d7d7, 0xff32506e, 0xff32506e, 0xffdcc8aa, 0xffdcc8aa};
+            look.arrow = look.arrowOver = {{{0x208, 0, 0x37, 0x45}, {0x23f, 0, 0x37, 0x45}}};
+            look.inFrame = look.wideTouch = look.tinted = true;
+            break;
         case LucaGame::Kanon:
         default:  // guess: Kanon.exe's. Not checked in other exes.
             look.arrow = {{{0xcb, 2, 0x1e, 0x1e}, {0xeb, 2, 0x1e, 0x1e}}};
@@ -97,6 +115,12 @@ void drawArrow(const Services& services, const ItemSelect& list, ItemSelect::Ite
         item.normal->drawRect();
         return;
     }
+    if (look.tinted) {  // HarmoniaFHD.exe 0x14007c820
+        if (!item.normal || !item.over) return;
+        item.over->params.color2 = light ? 0x80dcdcdc : 0;
+        item.over->draw(0xff);
+        return;
+    }
     Image* const picture = light ? item.over : item.normal;
     if (!picture) return;
     if (look.lightNeedsKeys) {
@@ -108,17 +132,25 @@ void drawArrow(const Services& services, const ItemSelect& list, ItemSelect::Ite
 
 }  // namespace
 
-// CARTAGRA.exe and LUNARiA.exe have no `below`: their list always stands on the page itself.
+// CARTAGRA.exe, LUNARiA.exe and KOUSAI_TOSHI.exe have no `below`: their list always stands on the page itself.
 void ExtraLook::setMarks(ItemSelect& list, int below) {
     const ListLook look = listLookFor(services_.game);
     const int line = services_.style->guide.lineHeight;
     // (The exe takes the task's height, which is the screen's for all these pages.)
     const int y = (below + 1) * services_.height + (line - look.markHeight) / 2 - line;
+    if (services_.game == LucaGame::KousaiToshi) {  // 0x1400b0ef0: as high as the style's bottom margin leaves it, and two more
+        list.setMarks(&hints[kLeft], &hints[kRight], y - services_.style->guide.bottomMargin - 2, look.markHeight,
+                      [this](int current, int count, int x, int top, int w, int h, float at, int markWidth) {
+                          drawPlatedMarks(current, count, x, top, w, h, at, markWidth);
+                      },
+                      look.markGap, look.markWidest);
+        return;
+    }
     list.setMarks(&hints[kLeft], &hints[kRight], y, look.markHeight, {}, look.markGap, look.markWidest);
     for (size_t i = 0; i < look.markColours.size(); ++i) list.marks.shown[i] = static_cast<int>(look.markColours[i]);
 }
 
-void ExtraLook::addTurnButtons(ItemSelect& list, int left, int y) {
+void ExtraLook::addTurnButtons(ItemSelect& list, int left, int y, int page) {
     const ListLook look = listLookFor(services_.game);
     std::vector<ItemSelect::ItemSource> buttons(2);
     const Image* const picture = look.inParts ? parts.get() : look.inFrame ? frame.get() : sign.get();
@@ -146,7 +178,33 @@ void ExtraLook::addTurnButtons(ItemSelect& list, int left, int y) {
         button.overCut = look.arrowOver[i];
         button.value = button.value2 = kUnset;
     }
+    if (services_.game == LucaGame::SnowGlobe) {
+        buttons[0].x = (services_.width - 0x54) / 2 - 0x44;
+        buttons[1].x = (services_.width + 0x54) / 2 + 0x1c;
+    } else if (services_.game == LucaGame::Harmonia) {
+        // The gallery, the music and, with 5, the choice of a chapter.
+        struct Place {
+            int left, right, y;
+        };
+        const Place place = page == 1 ? Place{0x2a, 0x71f, 0x10e} : page == 5 ? Place{0x26, 0x723, 0x261} : Place{14, 0x73b, 0x208};
+        buttons[0].x = place.left;
+        buttons[1].x = place.right;
+        buttons[0].y = buttons[1].y = place.y;
+    } else if (services_.game == LucaGame::KousaiToshi) {
+        buttons[0].x = 0x18;
+        buttons[1].x = 0x728;
+        const std::array<Image*, 2> arrows{arrowLeft.get(), arrowRight.get()};
+        for (size_t i = 0; i < 2; ++i) {
+            buttons[i].y = 0x1f0;
+            buttons[i].normal = buttons[i].over = arrows[i];
+            if (!arrows[i]) continue;
+            TextureRef& texture = arrows[i]->textures[0];
+            texture.dropMargins(false);
+            buttons[i].normalCut = buttons[i].overCut = {0, 0, static_cast<int16_t>(texture.width()), static_cast<int16_t>(texture.height())};
+        }
+    }
     list.setTurnButtons(buttons);
+    if (look.plain) return;
     for (ItemSelect::Item& button : list.turnButtons) {
         button.draw = [this, &list, look](ItemSelect::Item& one, ItemSelect::Cursor&) { drawArrow(services_, list, one, look); };
         if (!look.wideTouch) continue;

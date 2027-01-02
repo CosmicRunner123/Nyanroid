@@ -12,6 +12,7 @@
 #include "nyan/luca/image_list.hpp"
 #include "nyan/luca/language.hpp"
 #include "nyan/luca/services.hpp"
+#include "nyan/luca/text_object.hpp"
 
 namespace nyan::luca {
 
@@ -55,7 +56,11 @@ public:
     void setMarks(ItemSelect& list, int below = 0);
     // The arrows that turn its pages, cells of `sign`, so high; `left`: how much is free beside the list (LUNARiA.exe and
     // CARTAGRA.exe alone). Kanon.exe 0x14007cd70, AIR.exe 0x14007d4f0, LUNARiA.exe 0x14007c370, CARTAGRA.exe 0x1400d3670.
-    void addTurnButtons(ItemSelect& list, int left, int y);
+    // `page`: the number of the page, by which HarmoniaFHD.exe 0x14007adb0 has their places ready; KOUSAI_TOSHI.exe 0x1400b13c0 has one
+    // place for all pages. planetarian_SnowGlobe.exe 0x140080d20.
+    void addTurnButtons(ItemSelect& list, int left, int y, int page = 0);
+    // What of the look isn't in the list of pictures, to be drawn behind it: the titles of HarmoniaFHD.exe, which are written.
+    void drawWritten();
 
     std::array<GuideButtons, 4> hints;   // +0xdf8, +0x1960, +0x24c8, +0x3030
     PicturePointer<ImageRef> title;      // +0x5fc0: 421 x 120
@@ -75,7 +80,16 @@ public:
     PicturePointer<Image> bigTitleBelow; // +0x5fb8, LUNARiA.exe +0x6148: `titleBelow`, not shown yet
     PicturePointer<Image> list;          // +0x6418
 
+    // KOUSAI_TOSHI.exe's (its offsets): the two arrows, and what its marks are drawn with.
+    PicturePointer<Image> arrowLeft, arrowRight;  // +0x6318, +0x6350
+    PicturePointer<Image> markPlate, markNumbers;  // +0x63c0, +0x6388
+
 private:
+    // extra_look_newer.cpp
+    void openHarmonia(ImageList& front, int number);   // HarmoniaFHD.exe 0x140079ed0
+    void openSnowGlobe(ImageList& front, int number);  // planetarian_SnowGlobe.exe 0x14007fee0
+    void openKousai(ImageList& front, int number);     // KOUSAI_TOSHI.exe 0x1400b0530
+    void drawPlatedMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth);  // KOUSAI_TOSHI.exe 0x1400b0fd0
     void openCartagra(ImageList& front, int number);  // CARTAGRA.exe 0x1400d2560
     // LUNARiA.exe 0x14007b6a0 (extra_look_lunaria.cpp): a number of 0 or below has no title, there the pages begin with 1.
     void openLunaria(ImageList& front, int number);
@@ -83,6 +97,8 @@ private:
 
     Services& services_;
     ExtraLookRules rules_;
+    Text written_, writtenBelow_;        // HarmoniaFHD.exe +0x5e58, +0x5e90: a picture each there, with the text written on it
+    bool hasWritten_ = false, showsBelow_ = false;
 };
 
 }  // namespace nyan::luca

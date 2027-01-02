@@ -7,11 +7,8 @@ namespace nyan::luca {
 ExtraLookRules extraLookRulesFor(LucaGame game) {
     switch (game) {
         // 0x14007be70
-        case LucaGame::Harmonia:  // UNREAD
-        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Kanon: return {true, 60008, 60009, 60004, {0, 88, 0, 0, 1280, 50}, {64120, 64120}};
         // 0x14007c5b0, the strip at 0x14007cbe2
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return {true, 60011, 60012, 0, {445, 76, 0, 720, 390, 60}, {64001, 64007}};
         // guess: LOOPERS.exe as LUNARiA.exe, SummerPocketsRB.exe with a title on its background. Data: the pictures. Not checked in either.
         case LucaGame::Loopers: {
@@ -27,20 +24,25 @@ ExtraLookRules extraLookRulesFor(LucaGame game) {
             rules.titleY = -12;  // guess: above the background's line
             return rules;
         }
-        default: return {};
+        default: return {};  // CARTAGRA.exe, LUNARiA.exe and the three in extra_look_newer.cpp have theirs in their own functions
     }
 }
 
 ExtraLook::ExtraLook(Services& services)
     : hints{GuideButtons(services), GuideButtons(services), GuideButtons(services), GuideButtons(services)},
       services_(services),
-      rules_(extraLookRulesFor(services.game)) {}
+      rules_(extraLookRulesFor(services.game)), written_(services), writtenBelow_(services) {}
 
 void ExtraLook::placeTitle(PicturePointer<ImageRef>& which, int number, int y) {
     if (which) which->setPart(0.0f, static_cast<float>(y), 0.0f, static_cast<float>(number * 120), 421, 120);
 }
 
 void ExtraLook::showTitleBelow(int number) {
+    if (services_.game == LucaGame::Harmonia) {  // 0x14007abe0
+        showsBelow_ = true;
+        return;
+    }
+    if (!rules_.known && services_.game != LucaGame::SummerPocketsRB) return;
     placeTitle(titleBelow, number, services_.height);
     if (titleBelow) titleBelow->show();
     if (services_.game == LucaGame::SummerPocketsRB && bigTitleBelow) bigTitleBelow->show();
@@ -94,6 +96,12 @@ void ExtraLook::open(ImageList& front, int number) {
         sign = opened(64012);
     } else if (services_.game == LucaGame::Lunaria || services_.game == LucaGame::Loopers) {
         openLunaria(front, number);
+    } else if (services_.game == LucaGame::Harmonia) {
+        openHarmonia(front, number);
+    } else if (services_.game == LucaGame::SnowGlobe) {
+        openSnowGlobe(front, number);
+    } else if (services_.game == LucaGame::KousaiToshi) {
+        openKousai(front, number);
     }
     hints[kLeft].setUp(GuideButtons::kLeft);
     hints[kRight].setUp(GuideButtons::kRight);
@@ -102,6 +110,12 @@ void ExtraLook::open(ImageList& front, int number) {
         below.setUp(side);
         // (The exe reads the fader's start value; setUp() has just put it.)
         below.place.y.put(static_cast<float>(services_.height) + below.place.y.value());
+    }
+    if (services_.game == LucaGame::SnowGlobe) {  // 0x14007fee0, its end
+        for (GuideButtons& row : hints) {
+            row.setColours(0xffffd269, 0xffaa7300);
+            row.setTextColours({0xffffffff, 0xffffffff, 0}, std::array<uint32_t, 3>{0x50ffffff, 0x50ffffff, 0});
+        }
     }
 }
 

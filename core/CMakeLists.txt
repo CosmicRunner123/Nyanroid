@@ -347,6 +347,8 @@ add_library(nyan_core STATIC
   src/luca/siglus_particle.cpp
   src/luca/siglus_weather.cpp
   src/luca/tasks/extra_look_lunaria.cpp
+  src/luca/tasks/extra_look_newer.cpp
+  src/luca/tasks/music_newer.cpp
   src/luca/context.cpp
   src/luca/context_save.cpp
   src/luca/context_save_early.cpp

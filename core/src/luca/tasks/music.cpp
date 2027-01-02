@@ -29,7 +29,6 @@ namespace nyan::luca {
 namespace {
 
 constexpr int kFirstMusic = 100000;   // the archive's numbers begin behind it (0x140f5b3c4)
-constexpr int kColumns = 2;
 
 constexpr int kBackHint = 0;
 constexpr uint64_t kBackKeys = 0x4000;       // the hint's picture
@@ -100,7 +99,29 @@ MusicRules musicRulesFor(LucaGame game) {
         rules.drawsPageNumber = true;
     };
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1400b7b60, 0x1400b78a0, 0x140515180
+            rules.rows = MusicRules::Rows::Whole;
+            rules.files = {60255, 60256, 60219, 60217, 60218, 60222, 60220, 60221, 60225, 60223, 60224, 60228, 60226, 60227, 60229};
+            rules.unheardText = ExeImage::kHere | 0x1404f1ec8;
+            rules.stepX = 829;
+            rules.stepY = 101;
+            rules.itemWidth = 808;
+            rules.itemHeight = 83;
+            rules.listX = 136;
+            rules.listY = 144;
+            rules.pageMarks = true;
+            rules.textSize = 48;
+            rules.spaceWidth = 13;
+            rules.alignX = -1;
+            rules.left = 113;
+            rules.top = 7;
+            rules.right = 13;
+            rules.textColour = 0xff000000;
+            rules.unheardColour = 0x50000000;
+            rules.languageKey = true;
+            rules.secondChannel = true;
+            rules.showsCredits = true;
+            break;
         case LucaGame::Cartagra:  // 0x1400d9d40, 0x1400d9c20
             rules.rows = MusicRules::Rows::Frames;
             rules.files = {60029, 60027, 60028, 60030};
@@ -166,7 +187,36 @@ MusicRules musicRulesFor(LucaGame game) {
                 rules.unheardText = 0x1404435d8;
             }
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x140087170, 0x140087050
+            rules.rows = MusicRules::Rows::Lines;
+            rules.page = 2;
+            rules.files = {60005, 60023, 60024, 60002};
+            rules.unheardText = ExeImage::kHere | 0x140492308;
+            rules.noteSign = ExeImage::kHere | 0x140492354;
+            for (size_t i = 0; i < 3; ++i) {
+                constexpr uint64_t kPairs[3][2] = {{0x140492320, 0x140492318}, {0x140492330, 0x140492328}, {0x140492348, 0x140492338}};
+                rules.replaced[i] = {ExeImage::kHere | kPairs[i][0], ExeImage::kHere | kPairs[i][1]};
+            }
+            rules.rowCount = 9;
+            rules.stepX = 0x265;
+            rules.stepY = 0x40;
+            rules.itemWidth = 0x23c;
+            rules.itemHeight = 0x34;
+            rules.listX = 0x5a;
+            rules.listY = 100;
+            rules.turnY = 0x17e;
+            rules.pageMarks = true;
+            rules.textSizes = {30, 28, 28, 30, 30};
+            rules.unheardSize = 30;
+            rules.alignX = -1;
+            rules.left = 35;
+            rules.right = 9;
+            rules.textColour = 0xff000000;
+            rules.unheardColour = 0x50000000;
+            rules.trophy = 11;
+            rules.languageKey = true;
+            rules.seenShown = false;
+            break;
         case LucaGame::Air:  // 0x140082ca0, 0x140082b50
             painted();
             rules.files = {60039, 60040, 60038};
@@ -177,7 +227,29 @@ MusicRules musicRulesFor(LucaGame game) {
             rules.opensWithNone = true;
             rules.languageKey = true;
             break;
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x140080e20, 0x140080cf0
+            rules.rows = MusicRules::Rows::Sheet;
+            rules.files = {60032, 60033, 60009};
+            rules.unheardText = ExeImage::kHere | 0x14046fdd8;
+            rules.inRows = true;
+            rules.columns = rules.rowCount = 3;
+            rules.stepX = 558;
+            rules.stepY = 96;
+            rules.itemWidth = 558;
+            rules.itemHeight = 80;
+            rules.listWidth = 1674;
+            rules.listY = 169;
+            rules.turnY = 270;
+            rules.pageMarks = true;
+            rules.textSize = 40;
+            rules.spaceWidth = 13;
+            rules.alignX = -1;
+            rules.left = 88;
+            rules.right = 26;
+            rules.textColour = 0xff32506e;
+            rules.unheardColour = 0x5032506e;
+            rules.trophy = 12;
+            break;
         case LucaGame::Kanon:  // 0x1400822d0, 0x1400821f0
         case LucaGame::SummerPocketsRB:  // guess, as Kanon.exe but for the look: not checked in SummerPocketsRB.exe
         case LucaGame::LittleBusters:  // not used: it has its own page, early_music.hpp
@@ -213,7 +285,6 @@ MusicRules musicRulesFor(LucaGame game) {
             }
             break;
     }
-    rules.unread = game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi;
     return rules;
 }
 
@@ -229,7 +300,7 @@ float Music::gainOf(int tenths) { return std::pow(10.0f, static_cast<float>(tent
 void Music::init() {
     const LucaExe exe = engine_.exe ? identifyExe(*engine_.exe) : LucaExe{};
     // Without the exe's table the page stays empty; MAIN says so if somebody opens it.
-    if (!exe.knownBuild || musicRules_.unread) return;
+    if (!exe.knownBuild) return;
     pieces_ = listedMusicTracks(engine_);
     if (musicRules_.unheardText != 0) unheardTitle_[0] = utf8ToUtf16(engine_.exe->string(musicRules_.unheardText));
     count_ = static_cast<int>(pieces_.size());
@@ -255,7 +326,8 @@ void Music::onStart() {
     }
     playing_ = music.busy() ? music.id() : 0;
     if (!musicRules_.showsCredits) return;
-    if (engine_.script().variable(kRollsHeard) != 0) {
+    const bool kousai = musicRules_.rows == MusicRules::Rows::Whole;
+    if (!kousai && engine_.script().variable(kRollsHeard) != 0) {
         for (const int piece : kRollPieces) engine_.systemData().hearMusic(piece - kFirstMusic);
     }
     shownPiece_ = 0;
@@ -266,11 +338,11 @@ void Music::onStart() {
             break;
         }
     }
-    const auto line = [this](Text& text, int size, int spacing) {
+    const auto line = [kousai](Text& text, int size, int spacing) {
         text.create(1920, 2, 200, 0);
         text.baseSize = size;
         text.lineSpacing = spacing;
-        text.baseColour = 0xffffffff;
+        text.baseColour = kousai ? 0xff000000 : 0xffffffff;
     };
     line(title_, 48, 0);
     title_.spaceWidth = 13;
@@ -377,6 +449,9 @@ void Music::openPictures() {
             mark_ = open(itemPictures_, musicRules_.mark);
             plate_ = open(pictures_, musicRules_.plate);
             break;
+        case MusicRules::Rows::Sheet: openSheet(); break;
+        case MusicRules::Rows::Lines: openTitleBox(); break;
+        case MusicRules::Rows::Whole: openBars(); break;
         case MusicRules::Rows::Panel: {
             plate_ = cut(pictures_, cells, 0.0f, 1768.0f, 770.0f);
             row_ = cut(pictures_, cells, 770.0f, 884.0f, 72.0f);
@@ -392,6 +467,7 @@ void Music::openPictures() {
         }
     }
     look_.hints[ExtraLook::kRight].add(kBackHint, kBackKeys, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
+    addNewerHint();
     if (musicRules_.rows == MusicRules::Rows::Bars) look_.hints[ExtraLook::kRight].setColours(musicRules_.hintColour, musicRules_.hintColour);
 }
 
@@ -408,7 +484,8 @@ void Music::addPiece(int index) {
     ItemSelect::Item& item = page->add(kUnset, kUnset, nullptr);  // 0x1400691a0, 0x1400622b0
 
     const auto fill = [this](ItemSelect::Caption& caption, uint32_t colour) {
-        caption.size.fill(musicRules_.textSize);
+        caption.size = musicRules_.textSizes;
+        for (int& size : caption.size) size = size == 0 ? musicRules_.textSize : size;
         caption.spacing.fill(0);
         caption.lineSpacing.fill(0);
         caption.spaceWidth.fill(musicRules_.spaceWidth);
@@ -419,12 +496,16 @@ void Music::addPiece(int index) {
         caption.alignY = 0;
         caption.left = musicRules_.left;
         caption.right = musicRules_.right;
-        caption.top = caption.bottom = 0;
+        caption.top = musicRules_.top;
+        caption.bottom = 0;
     };
     item.caption.text = shownTitles(piece, static_cast<int>(TitleUse::Marked));
     fill(item.caption, musicRules_.textColour);
     item.caption2.text = unheardTitle_;
     fill(item.caption2, musicRules_.unheardColour);
+    if (musicRules_.unheardSize != 0) item.caption2.size.fill(musicRules_.unheardSize);
+    // planetarian_SnowGlobe.exe 0x140087170: the last ones in the left column and all behind it are narrower than their places.
+    if (musicRules_.rows == MusicRules::Rows::Lines && index >= 6) item.width = index >= 9 ? 522.0f : 519.0f;
     item.choice.value = index;
     item.choice.value2 = piece.number;
     // 0x140085860.
@@ -434,6 +515,9 @@ void Music::addPiece(int index) {
             case MusicRules::Rows::Painted: return drawItem(one, cursor);
             case MusicRules::Rows::Frames: return drawFramed(one, cursor);
             case MusicRules::Rows::Bars: return drawBar(one, cursor);
+            case MusicRules::Rows::Sheet: return drawOfSheet(one, cursor);
+            case MusicRules::Rows::Lines: return drawOnLine(one, cursor);
+            case MusicRules::Rows::Whole: return drawWhole(one, cursor);
             case MusicRules::Rows::Panel: return drawOnPanel(one, cursor);
         }
     };
@@ -443,20 +527,20 @@ void Music::addItems() {
     const MusicRules& rules = musicRules_;
     // (The exe never empties the list here: its slot 4 has, when the page was closed.)
     list_.clearPages();
-    list_.next.arrangement = ItemSelect::kColumns;
+    list_.next.arrangement = rules.inRows ? ItemSelect::kRows : ItemSelect::kColumns;
     list_.next.skipsGaps = 0;
-    list_.next.columns = kColumns;
+    list_.next.columns = rules.columns;
     list_.next.rows = rules.rowCount;
     list_.next.itemWidth = rules.itemWidth;
     list_.next.itemHeight = rules.itemHeight;
     list_.next.stepX = rules.stepX;
     list_.next.stepY = rules.stepY;
-    const int x = (width - rules.listWidth) / 2;
+    const int x = rules.listX >= 0 ? rules.listX : (width - rules.listWidth) / 2;
     list_.next.x = x;
     list_.next.y = rules.listY;
     for (int i = 0; i < count_; ++i) addPiece(i);
     if (rules.pageMarks) look_.setMarks(list_);
-    look_.addTurnButtons(list_, x, rules.turnY);
+    look_.addTurnButtons(list_, x, rules.turnY, rules.page);
     list_.wraps = true;
     list_.waitAfter = list_.waitAfterTouch = 0;
     // 0x1400857b0.
@@ -523,7 +607,6 @@ bool Music::closeAsked() {
 // 0x1400822d0, CARTAGRA.exe 0x1400d9d40, LUNARiA.exe 0x140082160, AIR.exe 0x140082ca0.
 void Music::main() {
     if (!stage) fail("Luca System: a page without a stage");
-    if (musicRules_.unread) fail("not written yet: task::Music of this game");
     if (pieces_.empty()) fail("Luca System: the titles of the music can't be read from this build of the exe");
     openPictures();
     addItems();
@@ -667,9 +750,6 @@ void Music::drawShown() {
     for (Text& text : credits_) text.clear();
     if (shownPiece_ <= 0 || shownPiece_ > count_) return;
     const MusicTrack& piece = pieces_[static_cast<size_t>(shownPiece_ - 1)];
-    const auto inLanguage = [this](const std::array<std::u16string, kMostLanguages>& texts) -> const std::u16string& {
-        return texts[static_cast<size_t>(languageWithText(texts, static_cast<int>(engine_.language)))];
-    };
     const bool sung = !inLanguage(piece.credits[1]).empty();
     const auto drawLine = [this](Text& text, const std::u16string& line, int y) {
         text.setRawText(line, -1);
@@ -677,7 +757,9 @@ void Music::drawShown() {
         text.y = y;
         text.draw(255);
     };
-    drawLine(title_, inLanguage(piece.title), sung ? 791 : 817);
+    std::u16string title = inLanguage(piece.title);
+    if (musicRules_.rows == MusicRules::Rows::Whole) title = withoutTags(std::move(title));
+    drawLine(title_, title, sung ? 791 : 817);
     for (Text& text : credits_) text.spaceWidth = engine_.language == Language::Japanese ? 8 : 0;
     drawLine(credits_[0], inLanguage(piece.credits[0]), sung ? 857 : 883);
     drawLine(credits_[1], inLanguage(piece.credits[1]), sung ? 914 : 933);
@@ -686,14 +768,18 @@ void Music::drawShown() {
 // 0x140083d50, CARTAGRA.exe 0x1400db500, LUNARiA.exe 0x140083d30, AIR.exe 0x140084430.
 void Music::draw(DrawStep step) {
     if (step != DrawStep::Menu || !shown_) return;
+    if (musicRules_.rows == MusicRules::Rows::Whole && plate_) plate_->drawRect();  // KOUSAI_TOSHI.exe 0x1400b97e0
     pictures_.draw();
+    look_.drawWritten();
+    if (musicRules_.rows == MusicRules::Rows::Sheet) drawWritten();
     if (musicRules_.rows == MusicRules::Rows::Panel) drawPanel();
     list_.draw(255);
     if (musicRules_.showsCredits) {
-        drawAt(plate_, musicRules_.plateX, 766);
+        if (musicRules_.rows != MusicRules::Rows::Whole) drawAt(plate_, musicRules_.plateX, 766);
         drawShown();
     }
-    drawSeen(-30, 0, -2);  // of everything; the exe says -2
+    if (musicRules_.rows == MusicRules::Rows::Lines) drawTitleBox();
+    if (musicRules_.seenShown) drawSeen(-30, 0, -2);  // of everything; the exe says -2
     if (musicRules_.drawsPageNumber) drawPageNumber(0, list_.page, list_.pageCount());
     look_.hints[ExtraLook::kLeft].draw(255);
     look_.hints[ExtraLook::kRight].draw(255);

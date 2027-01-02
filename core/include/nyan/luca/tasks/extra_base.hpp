@@ -22,8 +22,9 @@ namespace nyan::luca {
 // Where the exes differ.
 struct ExtraRules {
     // The pictures all pages need while the system menu isn't open (slot 31).
-    std::array<int, 7> pictures{60024, 60008, 60009, 0, 0, 0, 0};
-    // Music of the pages. -1: one of three by the variables 12003 to 12005 (CARTAGRA.exe 0x14002dec0).
+    std::array<int, 8> pictures{60024, 60008, 60009};
+    // Music of the pages. -1: one of three by the variables 12003 to 12005 (CARTAGRA.exe 0x14002dec0). -2: 100002 or, as long as
+    // variable 12013 is 0, 100006 (HarmoniaFHD.exe 0x140023000).
     int music = 100012;
     int sceneGroups = 8;  // of pictures that INIT clears
     // The screen goes black, or white if the scenario would begin with white, in as many frames as the page asks for
@@ -38,6 +39,9 @@ struct ExtraRules {
         LanguageCaption,  // LUNARiA.exe: a caption for everything, one per language for a group
         TopRight,         // CARTAGRA.exe: everything alone, caption and digits in the corner
         LanguageRows,     // SummerPocketsRB.exe, Data: a picture per language with two rows, everything and one group
+        InBar,            // HarmoniaFHD.exe: in the bar at the top
+        BesideCaption,    // planetarian_SnowGlobe.exe: the digits stand where the caption of one group leaves room for them
+        WholeCaption,     // KOUSAI_TOSHI.exe: a caption as wide as it needs to be to lie at the page's corner
     } seenLook = SeenLook::Unknown;
     int captionPicture = 0, digitPicture = 0;
     // LanguageCaption: how far the caption and its digits stand below the page's edge, and the last digit's x; -1: LUNARiA.exe's.

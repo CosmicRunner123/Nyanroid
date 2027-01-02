@@ -35,6 +35,9 @@ struct MusicRules {
         Painted,  // Kanon.exe 0x140083de0, AIR.exe 0x1400844c0: strips of one sheet
         Frames,   // CARTAGRA.exe 0x1400db570: strips of one sheet, frames of another one
         Bars,     // LUNARiA.exe 0x140084090: bars of three cells, as long as the title needs
+        Sheet,    // HarmoniaFHD.exe 0x140082d50: strips of one sheet, and a panel beside the list
+        Lines,    // planetarian_SnowGlobe.exe 0x140089430: the titles alone, with a line under the one that is chosen
+        Whole,    // KOUSAI_TOSHI.exe 0x1400b9bc0: pictures of bars in three lengths
         Panel,    // guess, from the pictures alone: SummerPocketsRB.exe's lists of painted titles on one panel
     } rows = Rows::Painted;
     bool titlesPainted = false;            // Painted: a strip of the sheet with the title lies under the text (Kanon.exe)
@@ -52,13 +55,17 @@ struct MusicRules {
     int plate = 0;                         // Bars: behind the title at the bottom
     uint64_t unheardText = 0;              // where the exe has what stands for the title of a piece not heard yet
     // ---- the list
-    bool unread = false;                   // the page of this exe isn't written yet: only its MAIN says so
-    int rowCount = 6;
+    bool inRows = false;                   // the pieces go from the left to the right, then to the next row (HarmoniaFHD.exe)
+    int columns = 2, rowCount = 6;
     int stepX = 0, stepY = 0, itemWidth = 0, itemHeight = 0;
     int listWidth = 0, listY = 0;          // the list stands in the middle
+    int listX = -1;                        // or here
     int turnY = 0;                         // of the buttons that turn the pages
     bool pageMarks = false;                // the marks between the hints say which page it is
     // ---- the titles
+    std::array<int, kMostLanguages> textSizes{};  // 0 = textSize
+    int top = 0;
+    int unheardSize = 0;                   // 0 = as the others
     int textSize = 30, spaceWidth = 9, alignX = 0, left = 40, right = 40;
     int shiftX = kUnset, shiftY = kUnset;
     uint32_t textColour = 0xffffffff, unheardColour = 0x50ffffff;
@@ -74,7 +81,12 @@ struct MusicRules {
     // The title and the credits of the piece that plays stand at the bottom; and variable 12013 opens the pieces 100029 and
     // 100030 (LUNARiA.exe 0x140083d30, 0x140081f20).
     bool showsCredits = false;
-};
+    bool seenShown = true;                 // drawSeen(); planetarian_SnowGlobe.exe has none here
+    // What the titles are cleaned of, and what stands in its place, from the player's exe: two addresses each
+    // (planetarian_SnowGlobe.exe 0x140088b70).
+    std::array<std::array<uint64_t, 2>, 3> replaced{};
+    uint64_t noteSign = 0;                 // Lines: beside the piece that plays
+    };
 MusicRules musicRulesFor(LucaGame game);
 
 class Music : public ExtraBase {
@@ -118,6 +130,18 @@ private:
     void drawOnPanel(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
     void drawPanel();
     void drawShown();                          // in LUNARiA.exe 0x140083d30
+    // ---- music_newer.cpp: HarmoniaFHD.exe, planetarian_SnowGlobe.exe and KOUSAI_TOSHI.exe
+    void openSheet();                          // in HarmoniaFHD.exe 0x140080e20
+    void openTitleBox();                       // in planetarian_SnowGlobe.exe 0x140087170
+    void openBars();                           // in KOUSAI_TOSHI.exe 0x1400b7b60
+    void addNewerHint();                       // the hint that closes the page, in the page's colours
+    void drawOfSheet(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
+    void drawOnLine(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
+    void drawWhole(ItemSelect::Item& item, ItemSelect::Cursor& cursor);
+    void drawWritten();                        // HarmoniaFHD.exe 0x140082fe0
+    void drawTitleBox();                       // in planetarian_SnowGlobe.exe 0x140088b70
+    static std::u16string withoutTags(std::u16string title);  // in KOUSAI_TOSHI.exe 0x1400b97e0
+    const std::u16string& inLanguage(const std::array<std::u16string, kMostLanguages>& texts) const;
 
     Engine& engine_;
     MusicRules musicRules_;
@@ -137,6 +161,9 @@ private:
     PicturePointer<Image> row_, playingRow_, light_, sign_, titles_;
     PicturePointer<Image> unheardRow_;         // CARTAGRA.exe +0xbbb0
     PicturePointer<Image> frame_;              // CARTAGRA.exe +0xbc20
+    PicturePointer<Image> panel_, panelPlaying_, rule_;  // HarmoniaFHD.exe +0xb458, +0xb490, +0xb4c8
+    // KOUSAI_TOSHI.exe +0x9940, +0x99e8, +0x9a90, +0x9b38: a bar, the one that plays, the lights of both; short, long, long in English.
+    std::array<std::array<PicturePointer<Image>, 3>, 4> bars_;
     PicturePointer<Image> cells_;              // LUNARiA.exe +0xb588 to +0xb668: the same picture five times
     PicturePointer<Image> mark_;               // LUNARiA.exe +0xb6d8
     PicturePointer<Image> plate_;              // LUNARiA.exe +0xb710

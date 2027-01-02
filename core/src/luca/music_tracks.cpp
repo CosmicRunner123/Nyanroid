@@ -186,6 +186,28 @@ constexpr uint32_t kKousaiCredits[][2][kMostLanguages] = {
 };
 static_assert(std::size(kKousaiCredits) == std::size(kKousaiToshi));
 
+// HarmoniaFHD.exe 0x140082fe0 and planetarian_SnowGlobe.exe 0x1400161d0: who wrote each piece, in the order of the tables above without
+// their first record. (Both have some more, for pieces that aren't in the table.)
+constexpr uint32_t kHarmoniaCredits[][kMostLanguages] = {
+    {0x470898, 0x4708b0, 0x4708d0}, {0x4708e8, 0x470900, 0x470920}, {0x4708e8, 0x470900, 0x470920},
+    {0x470898, 0x4708b0, 0x4708d0}, {0x470898, 0x4708b0, 0x4708d0}, {0x470898, 0x4708b0, 0x4708d0},
+    {0x4708e8, 0x470900, 0x470920}, {0x4708e8, 0x470900, 0x470920}, {0x470898, 0x4708b0, 0x4708d0},
+    {0x470898, 0x4708b0, 0x4708d0}, {0x470898, 0x4708b0, 0x4708d0}, {0x470898, 0x4708b0, 0x4708d0},
+    {0x470898, 0x4708b0, 0x4708d0}, {0x4708e8, 0x470900, 0x470920}, {0x470938, 0x470950, 0x470970},
+    {0x470990, 0x4709e0, 0x470a40}, {0x470aa0, 0x470b10, 0x470b80},
+};
+constexpr uint32_t kSnowGlobeCredits[][kMostLanguages] = {
+    {0x491780, 0x4917b8, 0x491800, 0x491850, 0x4918a0}, {0x4918f0, 0x491910, 0x491938, 0x491960, 0x491988},
+    {0x4919b0, 0x4919d0, 0x4919f8, 0x491a28, 0x491a50}, {0x491780, 0x4917b8, 0x491800, 0x491850, 0x4918a0},
+    {0x4918f0, 0x491910, 0x491938, 0x491960, 0x491988}, {0x4919b0, 0x4919d0, 0x4919f8, 0x491a28, 0x491a50},
+    {0x4918f0, 0x491910, 0x491938, 0x491960, 0x491988}, {0x4918f0, 0x491910, 0x491938, 0x491960, 0x491988},
+    {0x4918f0, 0x491910, 0x491938, 0x491960, 0x491988}, {0x4919b0, 0x4919d0, 0x4919f8, 0x491a28, 0x491a50},
+    {0x491a78, 0x491a98, 0x491ac8, 0x491af8, 0x491b28}, {0x491b58, 0x491b90, 0x491be0, 0x491c30, 0x491c80},
+    {0x491cd0, 0x491cf0, 0x491d18, 0x491d48, 0x491d68}, {0x491d88, 0x491dc0, 0x491e10, 0x491e58, 0x491e90},
+    {0x491ed0, 0x491f40, 0x491fc0, 0x492040, 0x4920f0},
+};
+static_assert(std::size(kHarmoniaCredits) + 1 >= std::size(kHarmonia) && std::size(kSnowGlobeCredits) + 1 >= std::size(kSnowGlobe));
+
 // The two exes whose code can't be read. Data: the titles, and which files there are. fitted: which title belongs to which file, from
 // the order of both, from which scripts play them and, in SummerPocketsRB.exe, from the painted lists, whose order this is. guess:
 // the loudness. Not checked in SummerPocketsRB.exe and LOOPERS.exe.
@@ -297,6 +319,11 @@ std::vector<MusicTrack> readMusicTracks(const Services& services) {
         track.number = record.number;
         track.volume = record.volume;
         for (size_t i = 0; i < track.title.size(); ++i) track.title[i] = text(record.titles[i]);
+        const size_t listed = tracks.size() - 2;  // (for the first record: none)
+        if (tracks.size() > 1 && (exe.game == LucaGame::Harmonia || exe.game == LucaGame::SnowGlobe)) {
+            const auto& credits = exe.game == LucaGame::Harmonia ? kHarmoniaCredits[listed] : kSnowGlobeCredits[listed];
+            for (size_t i = 0; i < track.title.size(); ++i) track.credits[0][i] = text(credits[i]);
+        }
         const bool kousai = exe.game == LucaGame::KousaiToshi;
         if (exe.game != LucaGame::Lunaria && !kousai) continue;
         const auto& credits = kousai ? kKousaiCredits[tracks.size() - 1] : kLunariaCredits[tracks.size() - 1];
