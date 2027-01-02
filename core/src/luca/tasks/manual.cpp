@@ -43,13 +43,69 @@ char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 0x20) :
 
 // In front of the names, by language.
 constexpr std::array<std::string_view, 3> kPrefixes = {"JP_", "EN_", "ZC_"};
+constexpr std::array<std::string_view, kMostLanguages> kPrefixesOfFive = {"JP_", "EN_", "FR_", "ZC_", "ZT_"};  // planetarian_SnowGlobe.exe 0x14048cf9f
 
 }  // namespace
 
 ManualRules manualRulesFor(LucaGame game) {
     ManualRules rules;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia:
+            rules.arrows = 0xfa6e;  // 0x140026880, 0x1402e80c0
+            rules.arrowLeft = 5;
+            rules.arrowRight = 0x37;
+            rules.arrowUp = 0x19;
+            rules.arrowPlain = {{{0, 0, 50, 50}, {50, 0, 50, 50}}};
+            rules.arrowOver = {{{0, 50, 50, 50}, {50, 50, 50, 50}}};
+            rules.markHeight = 0x25;
+            rules.markGap = 0x12;
+            rules.markWidest = 0xea;
+            rules.hintLook = ManualRules::HintLook::Harmonia;
+            rules.languageKeyAlways = true;
+            rules.wrapHidesMouse = false;  // 0x14002c740
+            rules.bandBehindHints = true;  // 0x1401bfd00
+            rules.band = 0x961e0000;
+            rules.marksDown = 0;  // 0x1402e7cd0
+            rules.marksTrack = 0xff3c1e0f;
+            rules.marksThumb = 0xffdcdcdc;
+            rules.markShown = 0xff1e1e1e;
+            rules.mark = 0xffdcdcdc;
+            break;
+        case LucaGame::SnowGlobe:
+            rules.arrows = 0;
+            rules.arrowName = ExeImage::kHere | 0x1404a6ed0;
+            rules.arrowLeft = 10;
+            rules.arrowRight = 40;
+            rules.arrowUp = 21;
+            rules.arrowPlain = rules.arrowOver = {{{204, 4, 30, 42}, {234, 4, 30, 42}}};  // 0x14048c908
+            rules.hintLook = ManualRules::HintLook::SnowGlobe;
+            rules.downFromNoneIsFirst = true;  // 0x1401d0dc0
+            rules.markLook = ManualRules::MarkLook::Ring;
+            rules.marksDown = 0;
+            rules.marksTrack = 0x3cc85000;
+            rules.marksThumb = 0xffff7800;
+            rules.markShown = 0xffffffff;
+            rules.mark = 0xffff8c3c;
+            break;
+        case LucaGame::KousaiToshi:
+            rules.arrows = 0xf8a2;
+            rules.arrowSecond = 0xf8a3;
+            rules.arrowLeft = 8;
+            rules.arrowRight = 0x48;
+            rules.arrowUp = 44;
+            rules.downFromNoneIsFirst = true;  // 0x1400572e0
+            rules.stopsSkipping = true;        // 0x1400500c0
+            rules.markHeight = 0x25;
+            rules.markGap = 0x12;
+            rules.markWidest = 0xea;
+            rules.hintLook = ManualRules::HintLook::Kousai;
+            rules.markLook = ManualRules::MarkLook::Shadow;
+            rules.marksDown = 0;
+            rules.marksTrack = 0xffe6e6e6;
+            rules.marksThumb = 0xffc49a00;
+            rules.markShown = 0xffffffff;
+            rules.mark = 0xff000000;
+            break;
         case LucaGame::Cartagra:
             rules.arrows = 0;
             rules.downFromNoneIsFirst = true;
@@ -64,7 +120,6 @@ ManualRules manualRulesFor(LucaGame game) {
             rules.arrowOver = {{{0, 50, 50, 50}, {50, 50, 50, 50}}};
             rules.wrapHidesMouse = false;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.arrows = 0xfa79;
             break;
@@ -107,6 +162,26 @@ ManualRules manualRulesFor(LucaGame game) {
     return rules;
 }
 
+int manualArrowSheet(const Engine& engine, int picture, uint64_t name, int width) {
+    if (name == 0) return picture;
+    std::string text = engine.exe->string(name);
+    if (const size_t at = text.find("%d"); at != std::string::npos) text.replace(at, 2, std::to_string(width));
+    return engine.files->find(FileKind::Images, text).value_or(0);
+}
+
+void drawFaintTurnButton(const Engine& engine, ItemSelect::Item& button) {
+    if (!button.normal) return;
+    bool lit = button.touched;
+    if (const Pointers& pointers = engine.input->pointers; !lit && pointers.down()) {
+        const Point at = pointers[0].position;
+        const float left = button.touchFrom.x + (button.task ? button.task->x() : 0.0f);
+        const float top = button.touchFrom.y + (button.task ? button.task->y() : 0.0f);
+        lit = !(at.x < left) && at.x < button.touchSize.x + left && !(at.y < top) && at.y < button.touchSize.y + top;
+    }
+    button.normal->color.fill(lit ? 0xffffffff : 0x80ffffff);
+    button.normal->draw(0xff);
+}
+
 // ---- the names of the pictures ---------------------------------------------------------------------------------------
 
 // Kanon.exe 0x1400c2610. Without a digit nothing is read, not even the sign; too large a number wraps.
@@ -130,24 +205,30 @@ bool ManualName::take(std::string_view name, size_t& at, std::string_view text) 
 }
 
 // In Kanon.exe 0x1401c0a80, at 0x1401c0d70.
-bool ManualName::page(std::string_view name, int& language, int& number) {
+std::string_view ManualName::prefix(int languages, int language) {
+    const auto l = static_cast<size_t>(language);
+    if (languages > 3) return l < kPrefixesOfFive.size() ? kPrefixesOfFive[l] : std::string_view{};
+    return l < kPrefixes.size() ? kPrefixes[l] : std::string_view{};
+}
+
+bool ManualName::page(std::string_view name, int languages, int& language, int& number) {
     size_t at = 0;
     take(name, at, "deck_");
-    take(name, at, kPrefixes[0]);
+    take(name, at, prefix(languages, 0));
     language = 0;
-    if (take(name, at, kPrefixes[1])) language = 1;
-    if (take(name, at, kPrefixes[2])) language = 2;
-    if (take(name, at, "ZT_")) return false;  // the traditional characters, which no exe has as a language
+    for (int l = 1; l < languages; ++l)
+        if (take(name, at, prefix(languages, l))) language = l;
+    if (take(name, at, "ZT_")) return false;  // the traditional characters, in an exe that hasn't them as a language
     if (!take(name, at, "MANUAL")) return false;
     number = ManualName::number(name, at);
     return at >= name.size();
 }
 
 // In Kanon.exe 0x1401c0a80, at 0x1401c1b2a (the first page), and 0x1401c40f0 (any).
-bool ManualName::link(std::string_view name, int language, bool ofFirstPage, int& place, int& target) {
+bool ManualName::link(std::string_view name, int languages, int language, bool ofFirstPage, int& place, int& target) {
     size_t at = 0;
     take(name, at, "deck_");
-    const bool prefixed = take(name, at, kPrefixes[static_cast<size_t>(language)]);
+    const bool prefixed = take(name, at, prefix(languages, language));
     if (!prefixed && language > 0 && !ofFirstPage) return false;
     if (!take(name, at, ofFirstPage ? "MANUAL01" : "MANUAL")) return false;
     number(name, at);
@@ -204,7 +285,7 @@ void Manual::beforeFibers() {
     if (slide_.state > SlideScreen::Resting && slide_.mover && slide_.mover->y[static_cast<size_t>(slide_.pair)].value() == 0.0f) moving = false;
     if (!hasFocus() || moving) return;
     const ItemSelect& list = listNow();
-    if (!listBusy(list) && list.decided == ItemSelect::kNothing) engine_.languageIndicator().nextLanguage();
+    if (rules_.languageKeyAlways || (!listBusy(list) && list.decided == ItemSelect::kNothing)) engine_.languageIndicator().nextLanguage();
 }
 
 // Slot 14, Kanon.exe 0x140027040, CARTAGRA.exe 0x140222690, LUNARiA.exe 0x140028fb0, AIR.exe 0x140027830.
@@ -217,8 +298,11 @@ void Manual::onStart() {
     tasks().findActive();
     shown_ = false;
     arrows_.reset();
-    if (rules_.arrows != 0)
-        if (Image* picture = images_.open(rules_.arrows)) arrows_ = images_.track(*picture);
+    arrowSecond_.reset();
+    if (const int sheet = manualArrowSheet(engine_, rules_.arrows, rules_.arrowName, width); sheet != 0)
+        if (Image* picture = images_.open(sheet)) arrows_ = images_.track(*picture);
+    if (rules_.arrowSecond != 0)
+        if (Image* picture = images_.open(rules_.arrowSecond)) arrowSecond_ = images_.track(*picture);
 }
 
 // Slot 31, Kanon.exe 0x140027160 with 0x1400e8870: all pictures of the manual.
@@ -264,6 +348,7 @@ void Manual::setUpHints() {
         link[1] = small ? 0xb0 : 0x10a;
         close[1] = small ? 0x73 : 0xa8;
     }
+    if (rules_.hintLook == ManualRules::HintLook::Harmonia) back.fill(0x8c), link.fill(0x10c), close.fill(0x9a);
     rightHints_.setUp(GuideButtons::kRight, true);
     rightHints_.add(kHintClose, bit(Key::Cancel), texts.fixedText(FixedText::HintClose), 0, -1, close);
     leftHints_.setUp(GuideButtons::kLeft, true);
@@ -283,13 +368,27 @@ void Manual::setUpHints() {
         rightHints_.setTextColours(white, {0, 0}, faint);
         leftHints_.copyColours(rightHints_);
     }
+    if (rules_.hintLook == ManualRules::HintLook::Harmonia) {  // HarmoniaFHD.exe 0x1402e7290
+        rightHints_.setColours(0xffa05050, 0xffa05050);
+        rightHints_.setTextColours(white, {0, 0}, faint);
+        leftHints_.copyColours(rightHints_);
+    }
+    if (rules_.hintLook == ManualRules::HintLook::SnowGlobe) {  // planetarian_SnowGlobe.exe 0x14030d7a0
+        leftHints_.setColours(0xffffd269, 0xffaa7300);
+        leftHints_.setTextColours(white, faint);
+        rightHints_.copyColours(leftHints_);
+    }
+    if (rules_.hintLook == ManualRules::HintLook::Kousai) {  // KOUSAI_TOSHI.exe 0x1403517b0: the boxes keep the game's colours
+        rightHints_.setTextColours({0xff000000, 0xff000000, 0}, {0, 0}, {0x50000000, 0x50000000, 0});
+        leftHints_.copyColours(rightHints_);
+    }
 }
 
 // Which picture each page is. In Kanon.exe 0x1401c0a80, at 0x1401c0d20.
 void Manual::findPages() {
     for (int id : engine_.files->filesOfGroup(FileKind::Images, "manual")) {
         int language = 0, number = 0;
-        if (!ManualName::page(engine_.files->name(FileKind::Images, id), language, number)) continue;
+        if (!ManualName::page(engine_.files->name(FileKind::Images, id), languageCount(engine_.game), language, number)) continue;
         if (number <= 0) continue;  // the exe writes in front of its list
         std::vector<int>& ids = pageIds_[static_cast<size_t>(language)];
         if (ids.size() < static_cast<size_t>(number)) ids.resize(static_cast<size_t>(number), 0);
@@ -313,7 +412,7 @@ void Manual::findChapters() {
         for (int id = ids[0] + 1;; ++id) {
             const std::string name = engine_.files->name(FileKind::Images, id);
             int chapter = 0, target = 0;
-            if (name.empty() || !ManualName::link(name, l, true, chapter, target)) break;
+            if (name.empty() || !ManualName::link(name, languageCount(engine_.game), l, true, chapter, target)) break;
             if (chapter < 0 || chapter >= ManualChapters::kChapters) fail("The manual has too many chapters.");
             last = std::max(last, chapter);
             chapters.starts[static_cast<size_t>(chapter)] = target - 1;
@@ -324,20 +423,29 @@ void Manual::findChapters() {
 
 // The two buttons at the sides. Kanon.exe 0x1403013f0, LUNARiA.exe 0x1402fe450, AIR.exe 0x140300420; CARTAGRA.exe has none.
 void Manual::addTurnButtons(ItemSelect& list) {
-    if (rules_.arrows == 0) return;
+    if (rules_.arrows == 0 && rules_.arrowName == 0) return;
     std::vector<ItemSelect::ItemSource> buttons(2);
     for (size_t i = 0; i < 2; ++i) {
         ItemSelect::ItemSource& button = buttons[i];
         button.used = true;
         button.x = i == 0 ? rules_.arrowLeft : width - rules_.arrowRight;
         button.y = height / 2 - rules_.arrowUp;
-        button.normal = button.over = arrows_.get();
+        button.normal = button.over = i == 1 && rules_.arrowSecond != 0 ? arrowSecond_.get() : arrows_.get();
         button.normalCut = rules_.arrowPlain[i];
         button.overCut = rules_.arrowOver[i];
+        if (rules_.arrowSecond != 0 && button.normal) {
+            button.normalCut = {0, 0, static_cast<int16_t>(button.normal->width), static_cast<int16_t>(button.normal->height)};
+            button.overCut = button.normalCut;
+        }
         button.value = button.value2 = kUnset;
     }
     list.setTurnButtons(buttons);
+    if (rules_.arrowSecond != 0) return;  // drawn as any item
     for (ItemSelect::Item& item : list.turnButtons) {
+        if (rules_.arrowName != 0) {
+            item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor&) { drawFaintTurnButton(engine_, one); };
+            continue;
+        }
         item.draw = [](ItemSelect::Item& one, ItemSelect::Cursor&) {  // 0x140300fc0
             if (one.normal && one.over) (one.touched ? one.over : one.normal)->draw(0xff);
         };
@@ -347,7 +455,7 @@ void Manual::addTurnButtons(ItemSelect& list) {
 // In Kanon.exe 0x1401c0a80, from 0x1401c2270 on.
 void Manual::setUpLists() {
     pagePictures_.clear();
-    const int most = std::max({0, pageCounts_[0], pageCounts_[1], pageCounts_[2]});
+    const int most = *std::max_element(pageCounts_.begin(), pageCounts_.end());
     for (int i = 0; i < most; ++i) pagePictures_.push_back(images_.track(images_.add()));
 
     const GuideStyle& guide = engine_.style->guide;
@@ -399,7 +507,7 @@ bool Manual::openPage(int language, int page) {
     for (int id = pageIds_[l][p] + 1;; ++id) {
         const std::string name = engine_.files->name(FileKind::Images, id);
         int place = 0, target = 0;
-        if (name.empty() || !ManualName::link(name, language, false, place, target)) break;
+        if (name.empty() || !ManualName::link(name, languageCount(engine_.game), language, false, place, target)) break;
         if (target > pageCounts_[l]) continue;
         const Image* picture = on->pictures->open(id);
         if (!picture) continue;  // the name has no file; the exe ends here
@@ -637,13 +745,28 @@ void Manual::drawMarks(int current, int count, int x, int y, int boxWidth, int b
     const bool small = width == 0x500;
     const int radius = small ? 8 : 12;
     y += rules_.marksDown;
-    parts.frame(radius, orNaN(x), orNaN(y), orNaN(boxWidth), orNaN(boxHeight), 1, rules_.marksTrack);
     const int smaller = width * 4 / 0x500, in = width * 2 / 0x500;
-    parts.frame(radius, static_cast<float>(in) + at, orNaN(in + y), orNaN(markWidth - smaller), orNaN(boxHeight - smaller), 1, rules_.marksThumb);
+    const bool shadow = rules_.markLook == ManualRules::MarkLook::Shadow;
+    if (shadow) {
+        const auto line = [&](int right, int down, int wider, int higher) {
+            parts.outline(orNaN(x + right), orNaN(y + down), orNaN(boxWidth + wider), orNaN(boxHeight + higher), 0xff999999);
+        };
+        line(-3, -8, 6, 13);
+        line(1, -3, -2, 3);
+        line(2, -2, -4, 1);
+        engine_.canvas->fillRectAtTask(orNaN(x + 3), orNaN(y - 1), orNaN(boxWidth - 6), orNaN(boxHeight - 1), rules_.marksTrack, kModeNormal);
+        engine_.canvas->fillRectAtTask(static_cast<float>(in) + at, orNaN(y - 4 + in), orNaN(markWidth - smaller), orNaN(boxHeight - smaller + 5),
+                                       rules_.marksThumb, kModeNormal);
+    } else {
+        parts.frame(radius, orNaN(x), orNaN(y), orNaN(boxWidth), orNaN(boxHeight), 1, rules_.marksTrack);
+        if (rules_.markLook == ManualRules::MarkLook::Ring)
+            parts.frameWithMode(kModeAdd, radius, orNaN(x), orNaN(y), orNaN(boxWidth), orNaN(boxHeight), 9, 0x20ffffff);
+        parts.frame(radius, static_cast<float>(in) + at, orNaN(in + y), orNaN(markWidth - smaller), orNaN(boxHeight - smaller), 1, rules_.marksThumb);
+    }
     for (int i = 0, across = 0; i < count; ++i, across += boxWidth) {
         const uint32_t colour = i == current ? rules_.markShown : rules_.mark;
         const int left = across / count + x;
-        if ((i + 1) % 10 == 0) {
+        if (shadow ? (i + 1) % 5 == 0 || i == 0 || i + 1 == count : (i + 1) % 10 == 0) {
             const int size = small ? 14 : 20;
             parts.number(size, left, (boxHeight - size) / 2 + y, markWidth, static_cast<unsigned>(i + 1), colour);
             continue;

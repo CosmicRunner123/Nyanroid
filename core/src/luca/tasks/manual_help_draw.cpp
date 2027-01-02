@@ -34,7 +34,24 @@ float orNaN(int value) { return value != kUnset ? static_cast<float>(value) : kN
 ManualHelpDrawRules manualHelpDrawRulesFor(LucaGame game) {
     ManualHelpDrawRules rules;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia:  // 0x1402e7580
+            rules.wrapHidesMouse = false;  // 0x14002c740
+            rules.marksDown = 0;
+            rules.marksTrack = 0xff3c1e0f;
+            rules.marksThumb = 0xffdcdcdc;
+            rules.marksNumberShown = 0xff1e1e1e;
+            rules.marksNumber = 0xffdcdcdc;
+            rules.marksThumbTwice = true;
+            break;
+        case LucaGame::SnowGlobe:
+            rules.marksDown = 0;
+            rules.marksTrack = 0x3cc85000;
+            rules.marksThumb = 0xffff7800;
+            rules.marksNumberShown = 0xffffffff;
+            rules.marksNumber = 0xffff8c3c;
+            rules.marksRing = true;
+            break;
+        case LucaGame::KousaiToshi:  // 0x140351540, 0x14005c120
         case LucaGame::Cartagra:
             rules.bandBehindHints = true;
             rules.marksDown = 0;
@@ -130,6 +147,8 @@ void ManualHelp::drawMarks(int current, int count, int x, int y, int boxWidth, i
     const int radius = width == 1280 ? 8 : 12;
     y += drawRules_.marksDown;
     parts.frame(radius, orNaN(x), orNaN(y), orNaN(boxWidth), orNaN(boxHeight), 1, drawRules_.marksTrack);
+    if (drawRules_.marksRing)
+        parts.frameWithMode(kModeAdd, radius, orNaN(x), orNaN(y), orNaN(boxWidth), orNaN(boxHeight), 9, 0x20ffffff);
     const int smaller = width * 4 / 1280, in = width * 2 / 1280;
     const auto thumb = [&](int less) {
         parts.frame(radius, static_cast<float>(in) + at, orNaN(in + y), orNaN(markWidth - less), orNaN(boxHeight - less), 1,
@@ -139,7 +158,8 @@ void ManualHelp::drawMarks(int current, int count, int x, int y, int boxWidth, i
     for (int i = 0, across = 0; i < count; ++i, across += boxWidth) {
         // LUNARiA.exe divides by -1280 here and adds: the same box again.
         if (drawRules_.marksThumbTwice && i == current) thumb(-(width * 4 / -1280));
-        const int size = width == 1280 ? 14 : 20;
+        int size = width == 1280 ? 14 : 20;
+        if (drawRules_.marksRing && (i + 1) % 10 != 0) size = width == 1280 ? 15 : 24;
         parts.number(size, x + across / count, (boxHeight - size) / 2 + y, markWidth, static_cast<unsigned>(i + 1),
                      i == current ? drawRules_.marksNumberShown : drawRules_.marksNumber);
     }

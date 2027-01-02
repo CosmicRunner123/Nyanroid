@@ -36,7 +36,27 @@ constexpr int kSoundClose = 2, kSoundLink = 4, kSoundBack = 6;
 ManualHelpRules manualHelpRulesFor(LucaGame game) {
     ManualHelpRules rules;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia:
+        case LucaGame::SnowGlobe: {
+            // The arrows are the manual's: HarmoniaFHD.exe 0x1402e78d0, planetarian_SnowGlobe.exe 0x14030d070.
+            const ManualRules manual = manualRulesFor(game);
+            rules.turnPicture = manual.arrows;
+            rules.turnName = manual.arrowName;
+            rules.turnX = manual.arrowLeft;
+            rules.turnFromRight = manual.arrowRight;
+            rules.turnUp = manual.arrowUp;
+            rules.turnNormal = manual.arrowPlain;
+            rules.turnOver = manual.arrowOver;
+            rules.hintLook = manual.hintLook;
+            if (game == LucaGame::Harmonia) {
+                rules.marksHeight = 0x2b;
+                rules.marksGap = 0;
+                rules.marksWidest = 0xd6;
+                rules.closeWidth = 0x9a;
+            }
+            break;
+        }
+        case LucaGame::KousaiToshi:  // 0x140057e40, 0x140351340
         case LucaGame::Cartagra:
             rules.turnPicture = 0;
             rules.marksHeight = 0x2b;
@@ -61,7 +81,6 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
             rules.hintBox = game == LucaGame::Loopers ? 0xff9600e6 : 0xffd7462d;  // guess: the pink of its system menu
             rules.closeWidth = 0x9a;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: rules.turnPicture = 0xfa79; break;  // 0x1402ffb20 has Kanon.exe's numbers
         // guess: SummerPocketsRB.exe as Kanon.exe, its neighbour in date; not checked in SummerPocketsRB.exe.
         case LucaGame::SummerPocketsRB: {
@@ -83,16 +102,16 @@ ManualHelpRules manualHelpRulesFor(LucaGame game) {
     return rules;
 }
 
-void ManualHelpPages::find(const std::vector<int>& files, const Names& nameOf) {
+void ManualHelpPages::find(const std::vector<int>& files, int languages, const Names& nameOf) {
     // The pages: "[deck_][language]HELP<number>", from 1 on. MAIN empties the ids only at its end.
     for (const int id : files) {
         const std::string name = nameOf(id);
         size_t at = 0;
         ManualName::take(name, at, "deck_");
-        ManualName::take(name, at, "JP_");
+        ManualName::take(name, at, ManualName::prefix(languages, 0));
         size_t language = 0;
-        if (ManualName::take(name, at, "EN_")) language = 1;
-        if (ManualName::take(name, at, "ZC_")) language = 2;
+        for (int l = 1; l < languages; ++l)
+            if (ManualName::take(name, at, ManualName::prefix(languages, l))) language = static_cast<size_t>(l);
         if (ManualName::take(name, at, "ZT_") || !ManualName::take(name, at, "HELP")) continue;
         int number = ManualName::number(name, at);
         if (number == 0) number = 1;
@@ -115,7 +134,7 @@ void ManualHelpPages::find(const std::vector<int>& files, const Names& nameOf) {
         for (int id = ids[l][0] + 1;; ++id) {
             const std::string name = nameOf(id);
             int chapter = 0, target = 0;
-            if (name.empty() || !ManualName::link(name, static_cast<int>(l), true, chapter, target)) break;
+            if (name.empty() || !ManualName::link(name, languages, static_cast<int>(l), true, chapter, target)) break;
             // One place behind the last chapter is needed for the end.
             if (chapter < 0 || chapter >= ManualChapters::kChapters - 1) fail("Luca System: the manual has a chapter " + std::to_string(chapter));
             last = std::max(last, chapter);
@@ -125,7 +144,7 @@ void ManualHelpPages::find(const std::vector<int>& files, const Names& nameOf) {
     }
 }
 
-std::vector<ManualHelpPages::Link> ManualHelpPages::links(size_t language, size_t page, int count, const Names& nameOf) const {
+std::vector<ManualHelpPages::Link> ManualHelpPages::links(size_t language, size_t page, int count, int languages, const Names& nameOf) const {
     std::vector<Link> found;
     for (int id = ids[language][page] + 1;; ++id) {
         const std::string name = nameOf(id);
@@ -135,7 +154,7 @@ std::vector<ManualHelpPages::Link> ManualHelpPages::links(size_t language, size_
         size_t at = 0;
         if (ManualName::take(name, at, "deck_")) break;
         int chapter = 0, target = 0;
-        if (!ManualName::link(name, static_cast<int>(language), false, chapter, target)) break;
+        if (!ManualName::link(name, languages, static_cast<int>(language), false, chapter, target)) break;
         if (target <= count) found.push_back({id, target});
     }
     return found;
@@ -165,8 +184,9 @@ void ManualHelp::onStart() {
     takesInput = true;
     tasks().findActive();
     shown_ = false;
-    if (rules_.turnPicture == 0) return;
-    if (Image* picture = pictures_.open(rules_.turnPicture)) turnPicture_ = pictures_.track(*picture);
+    const int sheet = manualArrowSheet(engine_, rules_.turnPicture, rules_.turnName, width);
+    if (sheet == 0) return;
+    if (Image* picture = pictures_.open(sheet)) turnPicture_ = pictures_.track(*picture);
     else turnPicture_.reset();
 }
 
@@ -238,7 +258,7 @@ bool ManualHelp::makeLinks(int language, int page) {
     ItemSelect::Page* on = list.pageAt(page);
     if (!on || p >= linksMade_[l].size() || p >= pagePictureIds_[l].size() || linksMade_[l][p]) return false;
     linkCounts_[l][p] = 0;
-    for (const auto& [id, target] : found_.links(l, p, pageCounts_[l], names())) {
+    for (const auto& [id, target] : found_.links(l, p, pageCounts_[l], languageCount(engine_.game), names())) {
         // Slot 31 had it loaded, so that nothing waits here (this is no fiber).
         Image* picture = on->pictures->open(id);
         if (!picture) fail("Luca System: the picture " + std::to_string(id) + " of a help page's link is missing");
@@ -276,7 +296,9 @@ void ManualHelp::draw(DrawStep step) {
 void ManualHelp::setUpHints() {
     rightHints_.setUp(GuideButtons::kRight, true);
     const int w = rules_.closeWidth;
-    rightHints_.add(kCloseHint, kCloseKeys, engine_.dialog().fixedText(FixedText::HintClose), 0, -1, {w, w, w});
+    const bool snow = rules_.hintLook == ManualRules::HintLook::SnowGlobe;
+    rightHints_.add(kCloseHint, kCloseKeys, engine_.dialog().fixedText(FixedText::HintClose), 0, -1,
+                    snow ? std::array<int, kMostLanguages>{0, width == 0x500 ? 0x73 : 0xa8} : std::array<int, kMostLanguages>{w, w, w});
     leftHints_.setUp(GuideButtons::kLeft, true);
     // LUNARiA.exe 0x1402fd5a0. (It and CARTAGRA.exe 0x140362a20 also have widths for the hints 1 and 2, which are not there.)
     if (rules_.hintBox != 0) {
@@ -286,15 +308,26 @@ void ManualHelp::setUpHints() {
         rightHints_.setTextColours({0xffffffff, 0xffffffff, 0}, {grey, grey}, {0x50ffffff, 0x50ffffff, 0});
         leftHints_.copyColours(rightHints_);
     }
+    const std::array<uint32_t, 3> white{0xffffffff, 0xffffffff, 0}, faint{0x50ffffff, 0x50ffffff, 0};
+    if (rules_.hintLook == ManualRules::HintLook::Harmonia) {
+        rightHints_.setColours(0xffa05050, 0xffa05050);
+        rightHints_.setTextColours(white, {0, 0}, faint);
+        leftHints_.copyColours(rightHints_);
+    }
+    if (snow) {
+        rightHints_.setColours(0xffffd269, 0xffaa7300);
+        rightHints_.setTextColours(white, faint);
+        leftHints_.copyColours(rightHints_);
+    }
 }
 
 void ManualHelp::findPages() {
-    found_.find(engine_.files->filesOfGroup(FileKind::Images, "manual"), names());
+    found_.find(engine_.files->filesOfGroup(FileKind::Images, "manual"), languageCount(engine_.game), names());
     for (size_t l = 0; l < kLanguages; ++l) pageCounts_[l] = static_cast<int>(pagePictureIds_[l].size());
 }
 
 void ManualHelp::makeLists() {
-    const int most = std::max({pageCounts_[0], pageCounts_[1], pageCounts_[2], 0});
+    const int most = *std::max_element(pageCounts_.begin(), pageCounts_.end());
     pagePictures_.clear();
     for (int i = 0; i < most; ++i) pagePictures_.push_back(pictures_.track(pictures_.add()));
 
@@ -319,7 +352,7 @@ void ManualHelp::makeLists() {
                 drawMarks(current, count, x, top, boxWidth, boxHeight, at, markWidth);
             },
             rules_.marksGap, rules_.marksWidest);
-        if (rules_.turnPicture != 0) addTurnButtons(list);
+        if (rules_.turnPicture != 0 || rules_.turnName != 0) addTurnButtons(list);
         list.afterDraw = [this](ItemSelect& one) { afterList(one); };
     }
 }
@@ -341,6 +374,10 @@ void ManualHelp::addTurnButtons(ItemSelect& list) {
     list.setTurnButtons(buttons);
     // Kanon.exe 0x140300fc0: lit while the pointer is on it.
     for (ItemSelect::Item& button : list.turnButtons) {
+        if (rules_.turnName != 0) {
+            button.draw = [this](ItemSelect::Item& item, ItemSelect::Cursor&) { drawFaintTurnButton(engine_, item); };
+            continue;
+        }
         button.draw = [](ItemSelect::Item& item, ItemSelect::Cursor&) {
             if (item.normal && item.over) (item.touched ? item.over : item.normal)->draw(0xff);
         };

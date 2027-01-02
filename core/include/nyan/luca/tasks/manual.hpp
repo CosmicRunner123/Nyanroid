@@ -35,17 +35,25 @@ struct ManualRules {
     int markHeight = 0x19;
     int markGap = 0x0c, markWidest = 0x9c;  // Kanon.exe and AIR.exe give none: the list takes these anyway
     // The hints have colours and widths of their own (LUNARiA.exe 0x1402fdef0, CARTAGRA.exe 0x140362e90).
-    enum class HintLook { Usual, Lunaria, Cartagra } hintLook = HintLook::Usual;
+    // HarmoniaFHD.exe 0x1402e7290, planetarian_SnowGlobe.exe 0x14030d7a0, KOUSAI_TOSHI.exe 0x1403517b0.
+    enum class HintLook { Usual, Lunaria, Cartagra, Harmonia, SnowGlobe, Kousai } hintLook = HintLook::Usual;
 
     // The two buttons that turn the pages, only with `arrows` (Kanon.exe 0x1403013f0, LUNARiA.exe 0x1402fe450): how far they
     // stand from the sides of the screen, how far above its middle, and their pictures: plain, under the pointer.
     int arrowLeft = 8, arrowRight = 0x26, arrowUp = 0xf;
     std::array<ItemCut, 2> arrowPlain{{{203, 2, 30, 30}, {235, 2, 30, 30}}};
     std::array<ItemCut, 2> arrowOver{{{203, 32, 30, 30}, {235, 32, 30, 30}}};
+    // The second button has a picture of its own, both are shown whole. KOUSAI_TOSHI.exe 0x140351f30.
+    int arrowSecond = 0;
+    // The two are parts of the settings' sheet, which has a name by the screen's width (this address in the exe), and half
+    // transparent while no pointer is on them. planetarian_SnowGlobe.exe 0x14030dd60, 0x14030d6c0.
+    uint64_t arrowName = 0;
 
     // ---- opening and closing
     // Skipping ends when it opens, unless the system menu is its parent (CARTAGRA.exe 0x140222690).
     bool stopsSkipping = false;
+    // The key for the next language also works while a list moves. HarmoniaFHD.exe 0x1401bb9f0.
+    bool languageKeyAlways = false;
 
     // ---- drawing
     // Going past the first or the last item with a key hides the mouse cursor (not in LUNARiA.exe 0x14002f200).
@@ -56,6 +64,11 @@ struct ManualRules {
     bool bandBehindHints = false;
     uint32_t band = 0x80000000;
     // The row of marks (Kanon.exe 0x140301010, CARTAGRA.exe 0x140363170, LUNARiA.exe 0x1402fe120, AIR.exe 0x140300010).
+    enum class MarkLook {
+        Usual,
+        Ring,    // a faint ring around the box behind all. planetarian_SnowGlobe.exe 0x14030d980
+        Shadow,  // three lines around it, no round corners, a number for the first, the last and every fifth. KOUSAI_TOSHI.exe 0x140351a80
+    } markLook = MarkLook::Usual;
     int marksDown = 8;                  // the whole row stands so much lower
     uint32_t marksTrack = 0x50fa9100;   // the box behind all marks
     uint32_t marksThumb = 0xfffa9100;   // the box of the page that is shown
@@ -63,6 +76,10 @@ struct ManualRules {
     uint32_t mark = 0xffff5f00;         // the others
 };
 ManualRules manualRulesFor(LucaGame game);
+// The sheet with the buttons that turn the pages: `picture`, or the one with the name at `name`. 0: none.
+int manualArrowSheet(const Engine& engine, int picture, uint64_t name, int width);
+// Whether the pointer rests on a button or a finger holds it. planetarian_SnowGlobe.exe 0x14030d6c0.
+void drawFaintTurnButton(const Engine& engine, ItemSelect::Item& button);
 
 // What a picture's name says. Kanon.exe 0x1401c0a80 and 0x1401c40f0 have it written out five times.
 struct ManualName {
@@ -72,10 +89,13 @@ struct ManualName {
     static bool take(std::string_view name, size_t& at, std::string_view text);
 
     // A page's own picture: its language and its number, from 1 on. False if it is something else.
-    static bool page(std::string_view name, int& language, int& number);
+    // `languages`: how many the game has. With five FR_ is the third and ZT_ the last one.
+    static bool page(std::string_view name, int languages, int& language, int& number);
+    // What stands in front of the names of a language.
+    static std::string_view prefix(int languages, int language);
     // A link to a page: its place, which is the number of a chapter if it is on the first page, and the page it leads to, from 1 on.
     // `ofFirstPage`: only one that stands on page "01" counts, and it may lack its language.
-    static bool link(std::string_view name, int language, bool ofFirstPage, int& place, int& target);
+    static bool link(std::string_view name, int languages, int language, bool ofFirstPage, int& place, int& target);
 };
 
 // Where the chapters of a language begin (this+0xf8e8 to +0xfbb7 of Kanon.exe).
@@ -161,7 +181,7 @@ private:
     std::array<int, kLanguages> pageCounts_{};           // +0xc69c
     ImageList images_;                                   // +0xc6a8
     std::vector<PicturePointer<Image>> pagePictures_;    // +0xc900
-    PicturePointer<Image> arrows_;                       // +0xdee0
+    PicturePointer<Image> arrows_, arrowSecond_;         // +0xdee0; the second only in KOUSAI_TOSHI.exe, +0xd3d8
     std::array<std::vector<std::array<int, kLinks>>, kLanguages> links_;  // +0xdf18: by page and item: the page they lead to
     std::array<std::vector<int8_t>, kLanguages> linkCounts_;  // +0xdf60
     std::array<std::vector<bool>, kLanguages> opened_;        // +0xdfa8

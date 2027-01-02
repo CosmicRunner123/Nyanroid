@@ -26,17 +26,22 @@ void manualTests() {
     CHECK(numberOf("", at) == 0 && at == 0);
 
     int language = 0, number = 0;
-    CHECK(ManualName::page("MANUAL03", language, number) && language == 0 && number == 3);
-    CHECK(ManualName::page("deck_en_manual12", language, number) && language == 1 && number == 12);
-    CHECK(ManualName::page("ZC_MANUAL01", language, number) && language == 2 && number == 1);
-    CHECK(!ManualName::page("ZT_MANUAL01", language, number));
-    CHECK(!ManualName::page("MANUAL01_LINKTO_1_02", language, number));
+    CHECK(ManualName::page("MANUAL03", 3, language, number) && language == 0 && number == 3);
+    CHECK(ManualName::page("deck_en_manual12", 3, language, number) && language == 1 && number == 12);
+    CHECK(ManualName::page("ZC_MANUAL01", 3, language, number) && language == 2 && number == 1);
+    CHECK(!ManualName::page("ZT_MANUAL01", 3, language, number));
+    CHECK(!ManualName::page("MANUAL01_LINKTO_1_02", 3, language, number));
+
+    // A game with five languages: FR_ is the third, the Chinese ones follow.
+    CHECK(ManualName::page("FR_MANUAL01", 5, language, number) && language == 2 && number == 1);
+    CHECK(ManualName::page("ZC_MANUAL01", 5, language, number) && language == 3);
+    CHECK(ManualName::page("ZT_MANUAL01", 5, language, number) && language == 4);
 
     int place = 0, target = 0;
-    CHECK(ManualName::link("MANUAL01_LINKTO_2_05", 0, true, place, target) && place == 2 && target == 5);
-    CHECK(!ManualName::link("MANUAL02_LINKTO_2_05", 0, true, place, target));
-    CHECK(ManualName::link("EN_MANUAL02_LINKTO_1_09", 1, false, place, target) && place == 1 && target == 9);
-    CHECK(!ManualName::link("MANUAL02_LINKTO_1_09", 1, false, place, target));  // not of this language
+    CHECK(ManualName::link("MANUAL01_LINKTO_2_05", 3, 0, true, place, target) && place == 2 && target == 5);
+    CHECK(!ManualName::link("MANUAL02_LINKTO_2_05", 3, 0, true, place, target));
+    CHECK(ManualName::link("EN_MANUAL02_LINKTO_1_09", 3, 1, false, place, target) && place == 1 && target == 9);
+    CHECK(!ManualName::link("MANUAL02_LINKTO_1_09", 3, 1, false, place, target));  // not of this language
 
     // Three chapters and a last page; in the other language the middle one has twice the pages.
     ManualChapters a, b;

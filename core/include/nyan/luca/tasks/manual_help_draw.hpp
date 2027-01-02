@@ -27,6 +27,8 @@ struct ManualHelpDrawRules {
     uint32_t marksNumber = 0xffff5f00;       // the other numbers
     // The box of the page that is shown is drawn a second time when its number is (LUNARiA.exe).
     bool marksThumbTwice = false;
+    // A faint ring around the box behind all, and only every tenth number a little smaller. planetarian_SnowGlobe.exe 0x14030cd40.
+    bool marksRing = false;
 };
 // For LOOPERS.exe and SummerPocketsRB.exe the colours and places of the marks are guesses, said there.
 ManualHelpDrawRules manualHelpDrawRulesFor(LucaGame game);

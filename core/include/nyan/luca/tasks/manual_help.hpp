@@ -35,6 +35,7 @@ struct ManualHelpRules {
     // The picture with the two buttons that turn the pages, 0 = there are none (CARTAGRA.exe 0x140031b30, whose MAIN sets up
     // none, either). Kanon.exe 0x140027040, LUNARiA.exe 0x140028fb0, AIR.exe 0x140027830.
     int turnPicture = 0xfa78;
+    uint64_t turnName = 0;  // ManualRules::arrowName
     int turnX = 8;           // of the first one from the left, of its box below the middle of the page: -turnUp
     int turnFromRight = 0x26;
     int turnUp = 0xf;
@@ -46,6 +47,8 @@ struct ManualHelpRules {
     int marksWidest = 0x9c;
     // The hints have a colour of their own (LUNARiA.exe 0x1402fd5a0). 0 = the game's.
     uint32_t hintBox = 0;
+    // All of ManualRules::hintLook: HarmoniaFHD.exe calls the manual's function, planetarian_SnowGlobe.exe 0x14030cb50 is its double.
+    ManualRules::HintLook hintLook = ManualRules::HintLook::Usual;
     // How wide the text of the hint for closing is, 0 = as it comes (LUNARiA.exe 0x1402fd5a0, CARTAGRA.exe 0x140362a20).
     int closeWidth = 0;
 };
@@ -64,9 +67,9 @@ struct ManualHelpPages {
     std::array<ManualChapters, kMostLanguages> chapters{};  // +0xf8e8, +0xf960, +0xf9d8
 
     // `files`: all pictures of the archives. The first part of MAIN, Kanon.exe 0x1400272a9 to 0x14002893e.
-    void find(const std::vector<int>& files, const Names& name);
+    void find(const std::vector<int>& files, int languages, const Names& name);
     // The links of a page of a language that has `count` pages. In Kanon.exe 0x14002a820.
-    std::vector<Link> links(size_t language, size_t page, int count, const Names& name) const;
+    std::vector<Link> links(size_t language, size_t page, int count, int languages, const Names& name) const;
 };
 
 class ManualHelp : public Task {

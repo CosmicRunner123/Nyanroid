@@ -149,10 +149,12 @@ T* make(Engine& engine, TaskSet& set, std::string_view name, Args&&... args) {
     return raw;
 }
 
-class UnwrittenTask : public Task {  // TODO: none may be left
+// The developers' DebugSelect of planetarian_SnowGlobe.exe (object 0x1418e4390) and KOUSAI_TOSHI.exe (0x1418fb5a0): the exes make
+// it in every start, but nothing else in them uses the object, and no script starts it (Data). It only keeps its place in the list.
+class DevelopersTask : public Task {
 public:
-    UnwrittenTask(Engine& engine, std::string name) : Task(*engine.tasks), name_(std::move(name)) {}
-    void startFromScript(ScriptVm&) override { fail("not written yet: " + name_); }
+    DevelopersTask(Engine& engine, std::string name) : Task(*engine.tasks), name_(std::move(name)) {}
+    void startFromScript(ScriptVm&) override { fail("a script starts the developers' " + name_); }
 
 private:
     std::string name_;
@@ -355,14 +357,14 @@ void makeTasks(Engine& engine, TaskSet& set) {
         own(std::type_identity<HarmoniaEndRoll>{}, "task::EndRoll");
     }
     if (snowGlobe) {  // planetarian_SnowGlobe.exe 0x1402fdd00
-        own(std::type_identity<UnwrittenTask>{}, "task::DebugSelect", std::string("task::DebugSelect"));
+        own(std::type_identity<DevelopersTask>{}, "task::DebugSelect", std::string("task::DebugSelect"));
         own(std::type_identity<PlanetEndRoll>{}, "task::EndRoll");
         own(std::type_identity<PlanetSlit>{}, "task::Effect02");
         own(std::type_identity<PlanetSnow1>{}, "task::Snow1");
         own(std::type_identity<PlanetSnow2>{}, "task::Snow2");
     }
     if (kousai) {  // KOUSAI_TOSHI.exe 0x1403351e0
-        own(std::type_identity<UnwrittenTask>{}, "task::DebugSelect", std::string("task::DebugSelect"));
+        own(std::type_identity<DevelopersTask>{}, "task::DebugSelect", std::string("task::DebugSelect"));
         own(std::type_identity<KousaiEndRoll>{}, "task::EndRoll");
         own(std::type_identity<EFFNoise>{}, "task::EFFNoise", +EFFNoise::kSheetOfKousai, 2);
         own(std::type_identity<KousaiFlash>{}, "task::Flash");
