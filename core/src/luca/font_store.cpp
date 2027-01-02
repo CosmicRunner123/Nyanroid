@@ -53,13 +53,19 @@ std::vector<TextFonts::List> listsOf(bool chinese) {
 TextDrawRules textDrawRulesFor(LucaGame game) {
     TextDrawRules r;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:
+            r.sixteenths = true;
+            r.innerCell = r.fontByCharacter = r.emDashJoins = r.kernsByFont = r.patchInStrings = r.noBreakSpace = true;
+            r.barBehindText = r.emptyLineHasNoWidth = true;
+            r.iconsBelowSpace = false;
+            break;
         case LucaGame::Cartagra:
             r.innerCell = r.fontByCharacter = r.emDashJoins = r.kernsByFont = r.patchInStrings = r.noBreakSpace = true;
             r.vertical = r.systemFonts = r.barBehindText = r.emptyLineHasNoWidth = true;
             r.iconsBelowSpace = false;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        // planetarian_SnowGlobe.exe 0x1400f5eb0, 0x1400fe830, 0x1401803d0, 0x14017ac90: as AIR.exe, but for these two.
+        case LucaGame::SnowGlobe: r.emDashJoins = r.emptyLineHasNoWidth = true; [[fallthrough]];
         case LucaGame::Air: r.innerCell = r.noBreakSpace = r.barBehindText = true; break;
         case LucaGame::Lunaria: r.noBreakSpace = r.barBehindText = true; break;
         // Not checked in SummerPocketsRB.exe: it has neither vertical nor system fonts (files.md) and Kanon's character
@@ -72,7 +78,7 @@ TextDrawRules textDrawRulesFor(LucaGame game) {
         case LucaGame::Loopers: r.noBreakSpace = r.barBehindText = r.facesInArchive = true; break;
         // LITBUS_WIN32.exe 0x444da0: 11 tables, 4 times 11 pictures, and one size of the first face once more.
         case LucaGame::LittleBusters: r.facesInArchive = r.early = true; break;
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x1400ede20, 0x1400f6550, 0x140171ba0, 0x14016cea0
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -150,7 +156,7 @@ void FontStore::load() {
         for (const GameFiles::FontFile& f : files) {
             const auto file = services_.loader->read(FileKind::Fonts, f.id);
             if (file == nullptr) fail("A font table can't be read: " + std::to_string(f.id));
-            TextFont font = TextFont::read(file->data, f.id, rules_.early);
+            TextFont font = TextFont::read(file->data, f.id, rules_.early ? FontInfo::Form::Early : rules_.sixteenths ? FontInfo::Form::Sixteenths : FontInfo::Form::Plain);
             font.vertical = list == TextFonts::kVertical;
             // LOOPERS' archive ends with one of its tables and pictures once more.
             if (rules_.facesInArchive && std::any_of(fonts.begin(), fonts.end(), [&](const TextFont& o) { return o.size == font.size; })) continue;
@@ -308,21 +314,27 @@ float FontStore::character(const TextFont& font, char32_t ch, int language, cons
     if (ch == kSpace || font.sheet == nullptr) return next;
 
     float from = sourceWidth == 0.0f ? wide : sourceWidth, shown = wide;
-    if (fillsCell(ch) && from == wide) from = shown = size;
+    if (!rules_.sixteenths && fillsCell(ch) && from == wide) from = shown = size;
     const size_t glyph = ch < font.glyphs.size() ? font.glyphs[ch] : 0;
     const int border = rules_.innerCell ? 1 : 0, columns = font.columns, at = static_cast<int>(glyph);
     float u = static_cast<float>((columns != 0 ? at % columns * font.cell : 0) + border) + sourceX;
     const float v = static_cast<float>((columns != 0 ? at / columns * font.cell : 0) + border);
     const int shift = glyph < font.shift.size() ? font.shift[glyph] : 0;
-    const float top = y + static_cast<float>(shift) * h / size;
-    float left = x, broad = shown * w / size;
+    float top = y + static_cast<float>(shift) * h / size, left = x, tall = size;
+    float broad = shown * w / size;
+    if (rules_.sixteenths) {  // KOUSAI_TOSHI.exe 0x140121f20
+        const int bearing = glyph < font.bearing.size() ? font.bearing[glyph] : 0;
+        top = y + static_cast<float>(shift) * h / size * 0.0625f;
+        left = x + static_cast<float>(bearing) * w / size * 0.0625f;
+        tall = static_cast<float>(font.cell - 1);
+    }
     if (w != h) {  // one column more on the left, which such a character would lack
         left -= w / h;
         broad += w / h;
         u -= 1.0f;
         if (!look.gradient) from += 1.0f;
     }
-    services_.canvas->glyph(font.sheet, kModeNormal, look.colors, left, top, broad, size * h / size, u, v, from, size);
+    services_.canvas->glyph(font.sheet, kModeNormal, look.colors, left, top, broad, tall * h / size, u, v, from, tall);
     return next;
 }
 

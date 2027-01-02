@@ -116,6 +116,13 @@ bool isDigit(char16_t c) { return c >= u'0' && c <= u'9'; }
 // Kanon.exe 0x140163710 (layout), 0x1401023a0 (kerning), 0x140173dc0 (names and values), 0x140249a30 (reveal).
 TextRules TextRules::kanon() { return {}; }
 
+// HarmoniaFHD.exe 0x14015fb10 (layout), 0x1400fe5e0 (kerning), 0x140170130 (names and values), 0x140240340 (reveal).
+TextRules TextRules::harmonia() {
+    TextRules r;
+    r.commaIsStop = r.totalCountsKept = r.spaceInChineseToo = r.markNeedsHalfWidth = true;
+    return r;
+}
+
 // CARTAGRA.exe 0x1401c1590 (layout), 0x14015b930 (kerning), 0x1401d2520 (names and values), 0x1402ace10 (reveal).
 TextRules TextRules::cartagra() {
     TextRules r;
@@ -128,6 +135,22 @@ TextRules TextRules::cartagra() {
     r.goesOnAtPlacedEnd = r.lineLanguageAtStart = r.overWithIndent = r.placedStays = r.vertical = r.firstBracketKept = true;
     r.tabDigitAlone = r.tabSmallMinus = r.dashTagWraps = r.namesByLanguage = r.namedTexts = true;
     r.speedIsKept = r.crushInTextLanguage = true;
+    return r;
+}
+
+// planetarian_SnowGlobe.exe 0x14016ce30 (layout), 0x140107010 (kerning), 0x14017e8d0 (names and values), 0x140253630 (reveal).
+TextRules TextRules::snowGlobe() {
+    TextRules r = cartagra();
+    r.fiveLanguages = r.noteIsMark = true;
+    r.size47 = r.quotesUnkerned = r.vertical = false;
+    return r;
+}
+
+// KOUSAI_TOSHI.exe 0x1401a0490 (layout), 0x140139230 (kerning), 0x1401b26c0 (names and values), 0x140285250 (reveal).
+TextRules TextRules::kousaiToshi() {
+    TextRules r = cartagra();
+    r.ownKana = r.ownBrackets = r.lastGlyphCounts = r.firstDashCounts = r.minusInAlign = r.spreadsToOwnRoom = true;
+    r.vertical = false;
     return r;
 }
 
@@ -175,18 +198,14 @@ TextRules TextRules::littleBusters() {
 TextRules textRulesFor(LucaGame game) {
     switch (game) {
         case LucaGame::LittleBusters: return TextRules::littleBusters();
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return TextRules::kousaiToshi();
         case LucaGame::Cartagra: return TextRules::cartagra();
         case LucaGame::Lunaria: return TextRules::lunaria();
-        case LucaGame::SnowGlobe: {  // UNREAD
-            TextRules r = TextRules::air();
-            r.fiveLanguages = true;
-            return r;
-        }
+        case LucaGame::SnowGlobe: return TextRules::snowGlobe();
         case LucaGame::Air: return TextRules::air();
         case LucaGame::SummerPocketsRB: return TextRules::summerPockets();
         case LucaGame::Loopers: return TextRules::loopers();
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return TextRules::harmonia();
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -200,9 +219,13 @@ int charClass(char32_t c, const TextRules& rules) {
 }
 int lineStartLevel(char32_t c, const TextRules& rules) {
     if (c == 0xa0 && rules.noBreakSpace) return 5;
+    if (c == 0x301f && rules.ownKana) return 5;  // KOUSAI_TOSHI.exe 0x14019df40
     return c < 0x10000 ? tables().start[c] : 0;
 }
-int lineEndLevel(char32_t c) { return c < 0x10000 ? tables().end[c] : 0; }
+int lineEndLevel(char32_t c, const TextRules& rules) {
+    if (c == 0x301d && rules.ownKana) return 1;  // KOUSAI_TOSHI.exe 0x14019df40
+    return c < 0x10000 ? tables().end[c] : 0;
+}
 
 // Kanon.exe 0x14008cf40 builds the table from the Shift-JIS table and a list for Latin-1 (0x14048a3b0).
 bool isHalfWidth(char32_t c) {

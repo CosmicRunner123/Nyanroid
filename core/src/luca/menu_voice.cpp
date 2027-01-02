@@ -23,13 +23,25 @@ int sampleOf(LucaGame game, int character) {
     static constexpr std::array<int, 15> kKanon{65007, 65000, 65006, 65013, 65008, 65012, 65001, 65002,
                                                 65010, 65005, 65003, 65014, 65009, 65011, 65004};
     static constexpr std::array<int, 6> kLunaria{203, 28, 398, 328, 10, 340};
+    static constexpr std::array<int, 6> kHarmonia{65000, 65001, 65003, 65002, 65004, 65005};              // 0x1402d4020
+    static constexpr std::array<int, 6> kSnowGlobe{0, 65000, 65004, 65005, 65006, 65007};                 // 0x1402fa720
+    static constexpr std::array<int, 10> kKousaiToshi{842, 214, 5062, 894, 5063, 2774, 2608, 764, 486, 145};  // 0x140330e60
     const auto at = [&](const auto& table) {
         return character >= 0 && static_cast<size_t>(character) < table.size() ? table[static_cast<size_t>(character)] : 0;
     };
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
-        case LucaGame::SnowGlobe:  // UNREAD
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia:
+        case LucaGame::SnowGlobe:
+            // The fifth of these has two samples, which are heard in turn.
+            if (character == 4) {
+                static int turn = 0;
+                character += turn;
+                turn ^= 1;
+            } else if (character == 5 && game == LucaGame::SnowGlobe) {
+                return 0;
+            }
+            return at(game == LucaGame::Harmonia ? kHarmonia : kSnowGlobe);
+        case LucaGame::KousaiToshi: return at(kKousaiToshi);
         case LucaGame::Kanon: return at(kKanon);
         case LucaGame::Lunaria: return at(kLunaria);
         // guess: their code can't be read; as in most of the others. Not checked in SummerPocketsRB.exe and LOOPERS.exe.

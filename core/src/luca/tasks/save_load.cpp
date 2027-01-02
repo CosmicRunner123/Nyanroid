@@ -107,7 +107,31 @@ SaveLoadRules saveLoadRulesFor(LucaGame game) {
             rules.textWidth = 0x5c8;
             rules.numbersName = 0x14048bcc0, rules.saveArrowsName = 0x14048bce0, rules.loadArrowsName = 0x14048bcf0;
             return rules;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x1403ab810, 0x1403ac6d0, 0x1403abe60, 0x1403ac9a0
+            rules.look = SaveLoadRules::Look::Kousai;
+            rules.columns = 1, rules.rows = 5;
+            rules.places = 100;
+            rules.cellWidth = 781, rules.cellHeight = 187;
+            rules.itemWidth = 687, rules.itemHeight = 154;
+            rules.pictureX = 55, rules.pictureY = 11;
+            rules.pagesX = 346, rules.pagesY = 55;
+            rules.cutMargin = 14;  // (and 715 wide; its look never cuts)
+            // +0xd78 is the size of the chapter's line; the words' own, 38, is in setRowTexts().
+            rules.textSize = {35, 35, 35};
+            rules.lineSpacing = {3, 3, 3};
+            rules.headHeight = 2 * 38 + 75 + 58;
+            rules.textWidth = 870;
+            rules.markHeight = 49, rules.markMargin = 18;
+            rules.brokenPicture = 0xf856;  // 0xf855, and one more unless the screen is 1280 wide
+            rules.brokenInMiddle = true;
+            rules.usesExtraShade = true;
+            rules.loadEndsAtWaitingTask = true;
+            rules.placesBeforeMouse = true;
+            rules.endsRunModes = true;
+            rules.retakesByLanguage = true;
+            rules.numbersName = ExeImage::kHere | 0x14050ee40;
+            rules.saveArrowsName = ExeImage::kHere | 0x14050ee70, rules.loadArrowsName = ExeImage::kHere | 0x14050ee80;
+            return rules;
         case LucaGame::Cartagra:
             rules.look = SaveLoadRules::Look::Cartagra;
             rules.cellWidth = 0x153, rules.cellHeight = 0xc3;
@@ -289,6 +313,7 @@ SaveLoad::SaveLoad(Engine& engine)
       frozen_(engine),
       cache_(*engine.files),
       threads_(cache_),
+      sides_(engine),
       pen_(engine) {
     // Kanon.exe 0x1401c5520, CARTAGRA.exe 0x140227610, LUNARiA.exe 0x1401c2750, AIR.exe 0x1401ca540. A load ends all tasks but
     // this one, which shows it.
@@ -470,7 +495,7 @@ void SaveLoad::startWithMode(int mode) {
             dialog.shade = Dialog::kMenuShade;
             return;
         }
-        engine_.sound->system().play({.id = 2, .mode = -1});
+        engine_.sound->playSystem(engine_.sound->rules().openSound);
     }
     setMode(mode);
     start();
@@ -494,6 +519,7 @@ void SaveLoad::onStart() {
     pages_ = rules_.pages();
     if (mode() != kSave && saves.quickLoad() != 0) pages_ = rules_.pages() + 1;
     lookA_ = lookB_ = nullptr;
+    hasSides_ = false;
     if (Image* empty = empty_.get()) empty->color = {0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};
 
     broken_ = track(images_.open(rules_.brokenPicture != 0 ? rules_.brokenPicture : width != 0x500 ? 0xfa20 : 0xfa1f));
@@ -560,6 +586,7 @@ void SaveLoad::beforeFibers() {
         const int high = textSize_[i] + rules_.headMargin + ((textSize_[i] + lineSpacing_[i]) * 3 - lineSpacing_[i]);
         if (headHeight_ < high) headHeight_ = high;
     }
+    if (rules_.headHeight != 0) headHeight_ = rules_.headHeight;
     pagesX_ = (width - rules_.columns * rules_.cellWidth) / 2 + (rules_.cellWidth - style.thumbnailWidth) / 2;
     pagesY_ = (rules_.cellHeight - style.thumbnailHeight) / 2 + rules_.pagesDown + headHeight_ +
               (height - headHeight_ - footHeight_ - style.taskD2c - rules_.rows * rules_.cellHeight) / 2 + style.taskD2c;
@@ -677,7 +704,7 @@ int SaveLoad::chosenPlace() {
 std::array<int, 2> SaveLoad::chosenCorner() {
     if (early()) return cornerEarly();
     const ItemSelect::Item& item = list_.item();
-    return {static_cast<int>(item.x), static_cast<int>(item.y)};
+    return {static_cast<int>(item.x) + rules_.pictureX, static_cast<int>(item.y) + rules_.pictureY};
 }
 
 void SaveLoad::hint(int id, GuideButtons::State state) {
@@ -722,23 +749,30 @@ bool SaveLoad::mayDecide(ItemSelect::Item& item) {
     Image* const picture = pictures_[static_cast<size_t>(number)].get();
     const bool noPicture = !picture || picture->stateNow() == -1;
     const SaveState state = stateOf(number);
+    if (rows() && engine_.input->device != Device::Keys) {
+        // KOUSAI_TOSHI.exe 0x1403afc20: a stretch under the words takes no click.
+        const Point at = engine_.input->pointers[0].position;
+        const float x = static_cast<float>(static_cast<int>(item.x)) + 315.0f, y = static_cast<float>(static_cast<int>(item.y)) + 115.0f;
+        if (x <= at.x && at.x < x + 376.0f && y <= at.y && at.y < y + 28.0f) return false;
+    }
+    const int waits = rows() ? 0 : 30;
     bool refused = false;
     if (mode() == kSave) {
         if (state != SaveState::Missing && (noPicture || !written(number)) && state != SaveState::Broken) {
             refused = true;
         } else {
-            list_.waitAfter = list_.waitAfterTouch = 30;
+            list_.waitAfter = list_.waitAfterTouch = waits;
             list_.currentPage().sound(4);
         }
     }
     if (!refused && mode() == kLoad) {
         if (state == SaveState::Broken) {
             list_.waitAfter = list_.waitAfterTouch = 0;
-            engine_.sound->system().play({.id = 2, .mode = -1});
+            engine_.sound->playSystem(engine_.sound->rules().openSound);
         } else if (noPicture || state != SaveState::Valid) {
             refused = true;
         } else {
-            list_.waitAfter = list_.waitAfterTouch = 30;
+            list_.waitAfter = list_.waitAfterTouch = waits;
             list_.currentPage().sound(4);
         }
     }
@@ -791,6 +825,7 @@ void SaveLoad::draw(DrawStep step) {
         rightHints_.draw(255);
         if (!writing()) drawMemo();
         list_.draw(255);
+        if (hasSides_ && slide_.state == SlideScreen::Resting) drawSides();
         if (Image* picture = growing_.get()) picture->draw(255);
         return;
     }
@@ -799,6 +834,15 @@ void SaveLoad::draw(DrawStep step) {
     const int extra = rules_.usesExtraShade ? engine_.app().extraShade().value() : 0;
     if (writing()) drawMemo();
     if (!asking() && extra == 0) return;
+    if (rows()) {
+        drawChosenPicture(list_.item());
+        if (Image* growing = growing_.get()) growing->draw(255);
+        ImageRef* const loaded = loaded_.get();
+        if (!seen(loaded)) return;
+        loaded->draw(255);
+        scene_.draw(sceneAlpha_);
+        return;
+    }
     const auto [left, top] = chosenCorner();
     const int number = chosenPlace();
     int shade = engine_.app().menuShade().value();
@@ -979,6 +1023,7 @@ void SaveLoad::saveTo(int number) {
     }
     dialog.ask(Dialog::kButton, text(FixedText::Saved));
     while (dialog.startedWithParents()) Fiber::yield();
+    hasSides_ = false;
     engine_.images->framesStandStill = false;
     shadeOff(12);
     slide_.slideOut();
@@ -1163,12 +1208,12 @@ void SaveLoad::relightCursors() {
 // The first part of MAIN: twenty places a page, and the quick save alone on the last one.
 void SaveLoad::makePages() {
     const Style& style = *engine_.style;
-    list_.next.arrangement = ItemSelect::kRows;
+    list_.next.arrangement = rows() ? ItemSelect::kColumns : ItemSelect::kRows;
     list_.next.skipsGaps = 0;  // +0x2c of the layout
     list_.next.columns = rules_.columns;
     list_.next.rows = rules_.rows;
-    list_.next.itemWidth = style.thumbnailWidth;
-    list_.next.itemHeight = style.thumbnailHeight;
+    list_.next.itemWidth = rules_.itemWidth != 0 ? rules_.itemWidth : style.thumbnailWidth;
+    list_.next.itemHeight = rules_.itemHeight != 0 ? rules_.itemHeight : style.thumbnailHeight;
     list_.next.stepX = rules_.cellWidth;
     list_.next.stepY = rules_.cellHeight;
     for (int i = 0; i < count_; ++i) {
@@ -1177,7 +1222,14 @@ void SaveLoad::makePages() {
         ItemSelect::Item& item = page->add(kUnset, kUnset, nullptr);
         item.choice.value2 = i + 1;
         item.mayDecide = [this](ItemSelect::Item& one) { return mayDecide(one); };
-        item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawCell(one, cursor); };
+        item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { rows() ? drawRow(one, cursor) : drawCell(one, cursor); };
+    }
+    if (rows()) {
+        // KOUSAI_TOSHI.exe 0x1403b43e0: under the rows, the picture of the one under the cursor.
+        list_.beforeDraw = [this](ItemSelect& list) {
+            const ItemSelect::Item* const item = list.currentPage().at(list.currentPage().cursor.item);
+            if (item && (mode() == kSave || stateOf(item->choice.value2) == SaveState::Valid)) drawChosenPicture(*item);
+        };
     }
     for (const std::unique_ptr<ItemSelect::Page>& page : list_.pages) {
         page->beforeDraw = [this](ItemSelect::Page& one) { drawEmptyCells(one); };
@@ -1222,12 +1274,13 @@ void SaveLoad::close() {
     if (parent() == &engine_.titleMenu()) engine_.titleMenu().retakePicture(true);
     if (parent() == &engine_.systemMenu()) engine_.systemMenu().cursorAfterOptions();
     slide_.slideOut();
-    engine_.sound->system().play({.id = 2, .mode = -1});
+    engine_.sound->playSystem(engine_.sound->rules().openSound);
     leave();
 }
 
 // Kanon.exe 0x1401c9cb4 on.
 void SaveLoad::leave() {
+    hasSides_ = false;
     if (!parent() || parent() == &engine_.messageWin()) engine_.saveDataMan().releaseJobs();
     closing_ = true;
     engine_.images->framesStandStill = false;
@@ -1370,7 +1423,7 @@ void SaveLoad::askToDelete(bool byHint) {
     const int number = chosenPlace();
     if (!canBeDeleted(number)) return;
     asksToDelete_ = true;
-    if (!byHint) engine_.sound->system().play({.id = 4, .mode = -1});
+    if (!byHint) engine_.sound->playSystem(4);
     shadeOn(12);
     Dialog& dialog = engine_.dialog();
     dialog.ask(Dialog::kQuestion, text(FixedText::AskDelete));
@@ -1404,7 +1457,7 @@ void SaveLoad::askToDelete(bool byHint) {
 // Kanon.exe 0x1401c8565 on: the cursor goes to the newest save.
 void SaveLoad::showNewest(bool byHint) {
     if (chosenPlace() == newest_ || newest_ < 0) return;
-    if (!byHint) engine_.sound->system().play({.id = 3, .mode = -1});
+    if (!byHint) engine_.sound->playSystem(3);
     const Spot spot = spotOf(newest_);
     const int page = list_.page;
     if (spot.page != page) {
@@ -1473,8 +1526,23 @@ void SaveLoad::main() {
             }
             engine_.images->framesStandStill = false;
             if (slide_.state != SlideScreen::SlidingOut && slide_.state != SlideScreen::SlidingBack) continue;
-            engine_.sound->system().play({.id = 2, .mode = -1});  // pulled off the screen
+            engine_.sound->playSystem(engine_.sound->rules().openSound);  // pulled off the screen
             return leave();
+        }
+        if (rows()) {
+            if (!hasSides_) {
+                // KOUSAI_TOSHI.exe 0x1403ad46c on, once the page has come.
+                sides_.resize(0, 0);
+                sides_.begin(true);
+                drawForCapture(DrawStep::Menu);
+                ImageWorld::of(engine_).zoom = 1.0f;
+                sides_.end(true);
+                hasSides_ = true;
+            }
+            // KOUSAI_TOSHI.exe 0x1403ad69b: the wheel turns the pages.
+            const int wheel = input.mouse.wheel, last = list_.pageCount() - 1;
+            if (last > 0 && wheel > 0 && (list_.wraps || list_.page != last)) list_.turnTo(list_.page + 1, true, false, false);
+            if (last > 0 && wheel < 0 && (list_.wraps || list_.page != 0)) list_.turnTo(list_.page - 1, true, false, false);
         }
         if (mode() == kQuickLoad) {
             if (askQuickLoad()) return;

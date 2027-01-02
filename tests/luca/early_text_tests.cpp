@@ -101,7 +101,7 @@ void filling() {
 
 void fontFiles() {
     const Bytes file = early_cases::fontFile(20);
-    const TextFont f = TextFont::read(ByteSpan(file.data(), file.size()), 3, true);
+    const TextFont f = TextFont::read(ByteSpan(file.data(), file.size()), 3, FontInfo::Form::Early);
     CHECK_EQ(static_cast<int>(f.size), 20);
     CHECK_EQ(static_cast<int>(f.cell), 21);
     CHECK_EQ(static_cast<int>(f.columns), 0);                                // the picture gives them

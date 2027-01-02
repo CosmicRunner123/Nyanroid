@@ -24,7 +24,9 @@ ImageLinkedRules imageLinkedRulesFor(LucaGame game) {
             rules.passingFillsPlace = false;
             rules.swapEndsOpen = false;
             break;
-        case LucaGame::KousaiToshi:  // it has no such task
+        case LucaGame::KousaiToshi:  // 0x14024d880, 0x14024df70, 0x14024d7f0
+            rules.newest = true;
+            [[fallthrough]];
         case LucaGame::SnowGlobe:    // 0x14021dbf0, 0x14021e120
         case LucaGame::Cartagra:  // 0x140275f00, 0x140276430
         case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, not checked in SummerPocketsRB.exe
@@ -88,7 +90,6 @@ void ImageLinkedTask::openHidden() {
 
 bool ImageLinkedTask::readPlace(ScriptVm& script) {
     Context& context = *script.asContext();
-    ScriptCommands& commands = engine_.script().commands();
     const bool quietly = engine_.script().runsQuietly();
 
     const int group = context.operands().s8(kNumberUnset);
@@ -98,7 +99,7 @@ bool ImageLinkedTask::readPlace(ScriptVm& script) {
                 wasVisible = false;
                 if (afterWipe == 0) afterWipe = 2;
             }
-        } else if (!placeRules_.jumpClearsPlace || startedWithParents()) {
+        } else if (!placeRules_.jumpClearsPlace || isOpen()) {
             end();
         } else {
             forgetSavedPlace();
@@ -107,8 +108,13 @@ bool ImageLinkedTask::readPlace(ScriptVm& script) {
     }
     if (group < 0 || group >= placeRules_.groups) return true;
 
-    int index = context.operands().s8(kNumberUnset);
-    int order = context.operands().i16(kNumberUnset);
+    const int index = context.operands().s8(kNumberUnset);
+    return putAt(context, group, index, context.operands().i16(kNumberUnset));
+}
+
+bool ImageLinkedTask::putAt(Context& context, int group, int index, int order) {
+    ScriptCommands& commands = engine_.script().commands();
+    const bool quietly = engine_.script().runsQuietly();
     if (order == -1) order = kNumberUnset;
     const auto fillPlace = [&] {
         if (context.records.picture(group, index).picture == 0) {
@@ -124,7 +130,7 @@ bool ImageLinkedTask::readPlace(ScriptVm& script) {
         thirdNumber = order;
         numbersSet = false;
         if (index >= 0) takePlace(group, index, order);
-        if (!startedWithParents()) {
+        if (!isOpen()) {
             openHidden();
             Task::start();
             if (placeRules_.passingStaysOut) startedInScript = false;
@@ -143,11 +149,25 @@ bool ImageLinkedTask::readPlace(ScriptVm& script) {
         savedNumbers = {group, index};
         savedThirdNumber = order;
         savedNumbersSet = true;
+        if (placeRules_.newest) {
+            // (The exe ends the task that stood at this place here; ours has gone with the swap, see onLayersSwapped().)
+            numbers = savedNumbers;
+            thirdNumber = order;
+            if (!startedInScript) startedInState = true;
+        }
         fillPlace();
         startedInScript = true;
         return true;
     }
 
+    if (placeRules_.newest && !engine_.script().restoring && !engine_.script().fromSave) {
+        for (Task* task : tasks().gameTasks()) {
+            auto* const other = dynamic_cast<ImageLinkedTask*>(task);
+            if (!other || other == this || !other->startedWithParents() || other->numbers != std::array<int, 2>{group, index}) continue;
+            other->numbersSet = other->savedNumbersSet = other->startedInScript = false;
+            if (other->visible) other->placeTaken_ = true;
+        }
+    }
     numbers = savedNumbers = {group, index};
     numbersSet = savedNumbersSet = true;
     fillPlace();
@@ -180,7 +200,33 @@ Image& ImageLinkedTask::addPicture(ImageList& list) {
     return picture;
 }
 
+bool ImageLinkedTask::isOpen() {
+    return startedWithParents() || (placeRules_.newest && engine_.script().jumpState == 1 && startedInScript);
+}
+
+// The new picture is there: the one whose place another task has taken stays with the old picture.
+void ImageLinkedTask::onWipeDone() {
+    if (!placeTaken_) return;
+    visible = placeTaken_ = false;
+    wasVisible = true;
+}
+
 void ImageLinkedTask::end() {
+    if (placeRules_.newest) {
+        if (isOpen()) {
+            Task::end();
+            if (!startedInState) return;
+            startedInState = false;
+            resetFields();
+        } else if (startedInScript) {
+            resetFields();
+            startedInScript = false;
+            numbers = {kNumberUnset, kNumberUnset};
+            thirdNumber = kNumberUnset;
+            numbersSet = false;
+        }
+        return;
+    }
     if (startedWithParents()) {
         Task::end();
         return;
@@ -197,15 +243,15 @@ void ImageLinkedTask::resetBase() {
     Task::resetBase();
     numbers = {kNumberUnset, kNumberUnset};
     thirdNumber = kNumberUnset;
-    visible = wasVisible = false;
+    visible = wasVisible = placeTaken_ = false;
     // LUNARiA.exe and CARTAGRA.exe drop an object at +0xe18 / +0xd90 here, which nothing in them ever makes.
 }
 
 void ImageLinkedTask::startFromScript(ScriptVm& script) { readPlace(script); }
 
 bool ImageLinkedTask::rebuild() {
-    if (!startedInScript) {
-        if (startedWithParents()) {
+    if (placeRules_.newest ? !startedInState : !startedInScript) {
+        if (isOpen()) {
             if (placeRules_.pictureEndsIt) {
                 engine_.screen().snow.push_back(this);
             } else {
@@ -215,7 +261,7 @@ bool ImageLinkedTask::rebuild() {
         return false;
     }
     if (numbers[0] >= 0 && numbers[1] >= 0) takePlace(numbers[0], numbers[1], thirdNumber);
-    if (startedWithParents()) {
+    if (isOpen()) {
         if (!visible) {
             leaveWithPicture = 1;
             wasVisible = true;
@@ -232,12 +278,32 @@ void ImageLinkedTask::onStateRestored() {
         thirdNumber = savedThirdNumber;
         numbersSet = savedNumbersSet;
     }
+    if (placeRules_.newest) return;
     rebuild();
 }
 
 void ImageLinkedTask::onLayersSwapped(int group, int index) {
     const Script& script = engine_.script();
     const std::array<int, 2> place = {group, index};
+    if (placeRules_.newest) {  // KOUSAI_TOSHI.exe 0x14024e0b0
+        if (isOpen() && numbers == place && !script.restoring && !script.fromSave && !script.jumpedBack && !script.jumping()) {
+            if (leaveWithPicture == 0) {
+                visible = false;
+                afterWipe = 2;
+            } else if (!visible && wasVisible) {
+                end();
+            }
+        }
+        // In a jump the exe notes the task (0x14019c3b0) and calls this at the next DRAW, or when another task takes the place.
+        if (script.jumpState == 1 && savedNumbers == place && startedInScript) {
+            startedInScript = startedInState = false;
+            forgetSavedPlace();
+            savedNumbersSet = false;
+            if (isOpen()) end();
+            else resetFields();
+        }
+        return;
+    }
     if (startedWithParents() && numbers == place && !script.restoring && !script.fromSave && !script.jumpedBack && leaveWithPicture == 0 &&
         !script.jumping()) {
         visible = false;

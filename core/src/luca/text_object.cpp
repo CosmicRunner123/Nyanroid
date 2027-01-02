@@ -46,8 +46,7 @@ bool fillsCell(char16_t c) {
 }
 
 int advanceOf(const TextFont& font, char16_t c) {
-    const int a = numberOf(font.advance, glyphOf(font, c));
-    return a != 0 ? a : font.size;
+    return font.advanceOfGlyph(static_cast<size_t>(glyphOf(font, c)));
 }
 
 int visibleWidth(const TextLine& line) { return line.forcedWidth != 0 ? line.forcedWidth : line.width; }
@@ -306,6 +305,7 @@ void Text::drawHorizontal(int alpha, bool lively) {
     if (verticalAlign >= 0) {
         int tall = verticalLines < 1 ? 0 : verticalLines * baseSize + (verticalLines - 1) * lineSpacing;
         if (tall == 0) tall = textHeight();
+        if (verticalLines < 0) tall -= verticalLines;  // KOUSAI_TOSHI.exe 0x1401af190; only its $A can say so
         if (tall < boxHeight) top += verticalAlign == 1 ? (boxHeight - tall) / 2 : verticalAlign == 2 ? boxHeight - tall : 0;
     }
 
@@ -513,6 +513,12 @@ void Text::placeUpright(Pen& p) {
     const TextGlyph& g = p.glyph();
     const TextFont& f = *p.font;
     const int border = services_.fonts->rules().innerCell ? 1 : 0;
+    const bool fine = services_.fonts->rules().sixteenths;  // KOUSAI_TOSHI.exe 0x1401b5970
+    // A font's number for the glyph at the size it is drawn with.
+    const auto scaled = [fine](const std::vector<int16_t>& of, const TextFont& font, size_t glyph, int size) {
+        const float v = static_cast<float>(numberOf(of, glyph) * size) / static_cast<float>(font.size);
+        return fine ? v * 0.0625f : v;
+    };
     const float shift = services_.fonts->sceneShift != nullptr ? *services_.fonts->sceneShift : 0.0f;
     const int index = static_cast<int>(glyphOf(f, g.ch)), em = f.size;
     const int cellX = f.columns != 0 ? index % f.columns * f.cell : 0, cellY = f.columns != 0 ? index / f.columns * f.cell : 0;
@@ -522,9 +528,11 @@ void Text::placeUpright(Pen& p) {
     p.v = static_cast<float>(cellY + border);
     p.sourceWidth = static_cast<float>(g.srcWidth);
     p.width = static_cast<float>(g.width);
-    p.sourceHeight = static_cast<float>(em);
-    p.height = static_cast<float>(g.size * em) / static_cast<float>(em);
+    const int tall = fine ? f.cell - 1 : em;
+    p.sourceHeight = static_cast<float>(tall);
+    p.height = static_cast<float>(g.size * tall) / static_cast<float>(em);
     p.x = static_cast<float>(g.x + l.x);
+    if (fine) p.x += scaled(f.bearing, f, static_cast<size_t>(index), g.size);
     const float base = static_cast<float>(l.above + l.y + p.top) + shift;
     p.slant = g.style & TextGlyph::kItalic ? static_cast<float>(l.height) + base : kUpright;
     // What takes a whole cell is drawn with the whole cell, whatever its advance says.
@@ -533,7 +541,7 @@ void Text::placeUpright(Pen& p) {
         p.sourceWidth = p.width = static_cast<float>(em - static_cast<uint8_t>(g.crop));
 
     if (g.ruby == 0) {
-        p.y = base + (static_cast<float>(numberOf(f.shift, static_cast<size_t>(index)) * g.size) / static_cast<float>(em) + (room - p.height));
+        p.y = base + (scaled(f.shift, f, static_cast<size_t>(index), g.size) + (room - (fine ? static_cast<float>(g.size) : p.height)));
     } else {
         const TextGlyph* under = &g;  // what it stands above
         while (under < p.first + p.count && under->ruby != 0) ++under;
@@ -543,17 +551,22 @@ void Text::placeUpright(Pen& p) {
             bf = services_.fonts->fonts().find(under < p.first + p.count && under->source < 0 ? -under->source : 0, size, -1, l.language);
         const int e = bf != nullptr ? bf->size : 1;
         p.y = ((room - static_cast<float>(size * e) / static_cast<float>(e)) + base) - static_cast<float>(l.rubyHeight);
+        // It follows the character it stands above.
+        if (fine && bf != nullptr && under < p.first + p.count) p.y += scaled(bf->shift, *bf, static_cast<size_t>(glyphOf(*bf, under->ch)), size);
     }
-    if (static_cast<float>(em) < p.sourceWidth) {
+    if (fine) {
+        if (static_cast<float>(em) <= p.sourceWidth) p.sourceWidth = p.width = static_cast<float>(advanceOf(f, g.ch));
+    } else if (static_cast<float>(em) < p.sourceWidth) {
         p.sourceWidth = static_cast<float>(em);
         p.width = static_cast<float>(g.size);
     }
     if (g.raise != 0 && g.ruby == 0) {
         const bool lower = static_cast<float>(l.height) > p.height;
+        const float down = fine ? scaled(f.shift, f, static_cast<size_t>(index), g.size) : 0.0f;
         if (g.raise == TextGlyph::kRaiseTop) {
-            if (lower) p.y = static_cast<float>(l.y + l.above + p.top);
+            if (lower) p.y = down + static_cast<float>(l.y + l.above + p.top);
         } else if (g.raise == TextGlyph::kRaiseMiddle) {
-            if (lower) p.y = static_cast<float>(l.above + (l.height - g.height + 1) / 2 + l.y + p.top);
+            if (lower) p.y = down + static_cast<float>(l.above + (l.height - g.height + 1) / 2 + l.y + p.top);
         } else {
             p.y += static_cast<float>(g.raise);
         }

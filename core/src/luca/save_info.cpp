@@ -34,15 +34,15 @@ std::string readField(SaveReader& in, size_t size) {
 
 SaveInfoFormat saveInfoFormatFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1402c6640
         case LucaGame::Cartagra: return SaveInfoFormat::cartagra();
         case LucaGame::SummerPocketsRB: return SaveInfoFormat::summerPockets();
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return SaveInfoFormat::snowGlobe();
         case LucaGame::Air: return SaveInfoFormat::air();
         case LucaGame::Lunaria: return SaveInfoFormat::lunaria();
         case LucaGame::Loopers: return SaveInfoFormat::loopers();
         case LucaGame::LittleBusters: return SaveInfoFormat::littleBusters();
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x140279010
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

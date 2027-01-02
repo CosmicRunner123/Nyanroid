@@ -325,6 +325,53 @@ void Screen::readPlacesByName() {
     }
 }
 
+// What is asked of one picture of the groups. KOUSAI_TOSHI.exe 0x140222120; in line in the others' 41st slots.
+void Screen::takeChange(size_t number) {
+    Script& script = engine_.script();
+    const size_t grouped = static_cast<size_t>(rules_.groups) * perGroup();
+    Image& p = *pictures_[number];
+    if (p.asked.init) {
+        p.clear();
+        p.asked.init = false;
+        if (evScroll_->picture() == &p) evScroll_->reset();
+        for (size_t j = 0; j < grouped; ++j) {
+            Image& other = *pictures_[j];
+            if (other.linked != &p) continue;
+            other.clear();
+            other.asked.init = false;
+        }
+        return;
+    }
+    if (p.stateNow() == -1 || p.asked.picture == 0) return;
+    if (p.picture == p.asked.picture) {
+        // Shown already: while a state is put back it is not loaded again.
+        if (script.restoringOrLoaded() && !rules_.early) p.asked.picture = 0;
+        return;
+    }
+    const bool replaced = !p.asked.update;
+    const uint8_t sepia = p.sepia;
+    if (replaced) {
+        if (!rules_.early && busy() && p.inScene.kind == 1 && p.inScene.layer >= 0 && p.inScene.number >= 0)
+            engine_.tasks->layersSwapped(p.inScene.layer, p.inScene.number, engine_.motion.replaying());
+        p.letGo(false);
+    } else {
+        updates = true;
+    }
+    if (rules_.keepsSepia) p.sepia = sepia;
+    if (replaced || rules_.early) {
+        // What hangs on it goes with it, and the script forgets it. In LITBUS_WIN32.exe it goes with every new picture, and is
+        // not forgotten (0x4b3020).
+        for (size_t j = 0; j < grouped; ++j) {
+            Image& other = *pictures_[j];
+            if (other.linked != &p) continue;
+            other.drop();
+            if (rules_.early) continue;
+            script.context().records.picture(static_cast<int>(j / perGroup()), static_cast<int>(j % perGroup())).reset();
+        }
+    }
+    if (evScroll_->picture() == &p) evScroll_->reset();
+}
+
 // Slot 41: one change of the picture. True: not done, call again in the next frame. Kanon.exe 0x1401e7340, CARTAGRA.exe
 // 0x14024c260, LUNARiA.exe 0x1401e4930, AIR.exe 0x1401ecd70.
 //
@@ -389,49 +436,7 @@ bool Screen::onOpen() {
             if (l.anythingAsked()) l.apply();
         }
 
-        for (size_t i = 0; i < grouped; ++i) {
-            Image& p = *pictures_[i];
-            if (p.asked.init) {
-                p.clear();
-                p.asked.init = false;
-                if (evScroll_->picture() == &p) evScroll_->reset();
-                for (size_t j = 0; j < grouped; ++j) {
-                    Image& other = *pictures_[j];
-                    if (other.linked != &p) continue;
-                    other.clear();
-                    other.asked.init = false;
-                }
-                continue;
-            }
-            if (p.stateNow() == -1 || p.asked.picture == 0) continue;
-            if (p.picture == p.asked.picture) {
-                // Shown already: while a state is put back it is not loaded again.
-                if (script.restoringOrLoaded() && !rules_.early) p.asked.picture = 0;
-                continue;
-            }
-            const bool replaced = !p.asked.update;
-            const uint8_t sepia = p.sepia;
-            if (replaced) {
-                if (!rules_.early && busy() && p.inScene.kind == 1 && p.inScene.layer >= 0 && p.inScene.number >= 0)
-                    engine_.tasks->layersSwapped(p.inScene.layer, p.inScene.number, engine_.motion.replaying());
-                p.letGo(false);
-            } else {
-                updates = true;
-            }
-            if (rules_.keepsSepia) p.sepia = sepia;
-            if (replaced || rules_.early) {
-                // What hangs on it goes with it, and the script forgets it. In LITBUS_WIN32.exe it goes with every new picture, and is
-                // not forgotten (0x4b3020).
-                for (size_t j = 0; j < grouped; ++j) {
-                    Image& other = *pictures_[j];
-                    if (other.linked != &p) continue;
-                    other.drop();
-                    if (rules_.early) continue;
-                    script.context().records.picture(static_cast<int>(j / perGroup()), static_cast<int>(j % perGroup())).reset();
-                }
-            }
-            if (evScroll_->picture() == &p) evScroll_->reset();
-        }
+        for (size_t i = 0; i < grouped; ++i) takeChange(i);
 
         // Once in a time step, and not in the first kind of quiet run: the tasks that come or go with the picture are there.
         const double counter = engine_.clock->counter();

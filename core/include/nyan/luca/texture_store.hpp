@@ -115,6 +115,10 @@ public:
         if (held_) held_->texture.wrap = wrap;
     }
 
+    // The picture lies at the corner of its canvas from now on, for this holder and whoever copies it; canvas: that is only as big as the
+    // picture itself. What KOUSAI_TOSHI.exe 0x140372300 writes into the textures of its title's entries.
+    void dropMargins(bool canvas);
+
     void close();  // Kanon.exe 0x14029fb50
 
 private:

@@ -12,9 +12,7 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr uint64_t kBase = 0x140000000;
-
-constexpr ExeTexts at(uint32_t japanese, uint32_t english, uint32_t chinese) { return {japanese, english, chinese}; }
+constexpr ExeTexts at(uint32_t japanese, uint32_t english, uint32_t chinese) { return exeTexts(japanese, english, chinese); }
 
 }  // namespace
 
@@ -59,7 +57,7 @@ void optionsMenuRulesOfLunaria(OptionsMenuRules& r) {
     r.noteNarrower = 20;
     r.noteTextNarrower = 0x2a;
     r.noteSize = {40, 40, 40};
-    r.noteLineSpacing = 10;
+    r.noteLineSpacing = {10, 10, 10};
     r.noteTextColour = 0xff000000;
     // 0x140301560 and 0x1403023d0: 16 higher, their text 2 lower. The last one has only a Japanese text, and its row, the
     // speed of skipping, is not on the page: nothing is seen of it.
@@ -165,7 +163,7 @@ void OptionsMenu::placeTurnButtonsInMargin() {
     const int left = layout_.viewLeft - layout_.marginX;
     const int rows = layout_.viewWidth + layout_.marginX * 2;
     const int x = (left - size) / 2;
-    const int y = (height - size) / 2;
+    const int y = (height - rules.turnCut[0].h) / 2;
     turnBackAt_ = {x, y};
     turnOnAt_ = {rows + x + left, y};
     if (rules.turnOnX != 0) turnBackAt_ = {rules.turnBackX, rules.turnY}, turnOnAt_ = {rules.turnOnX, rules.turnY};
@@ -173,13 +171,13 @@ void OptionsMenu::placeTurnButtonsInMargin() {
 
 // LUNARiA.exe 0x1402ff2b0: "%s" is the platform's word, "%d" the screen's width. A name without them is taken as it is.
 std::string OptionsMenu::longStepName(uint32_t where) const {
-    const std::string format = engine_.exe->string(kBase + where);
+    const std::string format = exeString(*engine_.exe, where);
     if (rules.platform == 0) return format;
     std::string name;
     for (size_t i = 0; i < format.size(); ++i) {
         const char kind = format[i] == '%' && i + 1 < format.size() ? format[i + 1] : '\0';
         if (kind == 's') {
-            name += engine_.exe->string(kBase + rules.platform);
+            name += exeString(*engine_.exe, rules.platform);
         } else if (kind == 'd') {
             name += std::to_string(width);
         } else {

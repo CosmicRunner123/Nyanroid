@@ -44,7 +44,7 @@ constexpr int kFadeFrames = 20;        // the choices come in so many frames; at
 constexpr int kLockedAlpha = 0x50;     // an item that can't be chosen
 constexpr int kMouseShift = 0x10;      // where the mouse is put on an item: so far right of the middle of text and item
 constexpr int kItemDelay = 3;          // from the second item on each comes so many frames after the one before
-constexpr int kDecideSound = 4, kOpenSound = 2, kRefusedSound = 5;  // of the system's sounds
+constexpr int kDecideSound = 4, kRefusedSound = 5;  // of the system's sounds
 constexpr float kSwipeBack = 100.0f;   // pixels: 0x1404a57c0, and -100.0 at 0x1404a5a28
 constexpr double kAutoChoosesAfter = 15000.0;  // milliseconds: 0x1404a56b0
 constexpr int kNarrowBar = 0x28c, kMediumBar = 0x2cf, kWideBar = 0x370;  // of a choice
@@ -1042,7 +1042,7 @@ bool SelectWin::menus() {
     }
     if (keys.isPressedAlone(Action::ButtonHelp)) {
         input.pointers.use(0);
-        playSound(kOpenSound);
+        playSound(engine_.sound->rules().openSound);
         engine_.stage().openManual();  // slot 8 of 0x1410f1fa0
         if (const Task* manual = engine_.findTask("task::Manual")) waitWhileOpen(*manual);
         return false;
@@ -1051,7 +1051,7 @@ bool SelectWin::menus() {
         asked_ = 0;
         noteSelected();
         const bool withKey = !keys.isPressed(bit(Key::PadY)) && !input.pointers.flicksDown();
-        if (engine_.messageLog().open(withKey)) playSound(kOpenSound);
+        if (engine_.messageLog().open(withKey)) playSound(engine_.sound->rules().openSound);
         input.pointers.use(0);
         waitWhileOpen(engine_.messageLog());
         return false;
@@ -1186,7 +1186,7 @@ void SelectWin::askToJump(FixedText text, bool fromLeft) {
     keys.use(keys.held & bits(Key::Right, Key::Left));
     dialog.ask(Dialog::kQuestion, dialog.fixedText(text), -1, 0);
     dialog.slideX = static_cast<float>(fromLeft ? -width : width);
-    playSound(kOpenSound);
+    playSound(engine_.sound->rules().openSound);
 }
 
 // Kanon.exe 0x14021415f to 0x140214e35: "next choice" and "last choice" by a flick outside the message, a key or a side button.

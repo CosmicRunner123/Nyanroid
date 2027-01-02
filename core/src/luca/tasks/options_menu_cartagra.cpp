@@ -20,7 +20,7 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr ExeTexts at(uint32_t japanese, uint32_t english, uint32_t chinese) { return {japanese, english, chinese}; }
+constexpr ExeTexts at(uint32_t japanese, uint32_t english, uint32_t chinese) { return exeTexts(japanese, english, chinese); }
 
 float number(int value) { return static_cast<float>(value); }
 
@@ -133,7 +133,7 @@ void optionsMenuRulesOfCartagra(OptionsMenuRules& r) {
     r.noteNarrower = 40;
     r.noteTextNarrower = 0x2a;
     r.noteSize = {42, 40, 42};
-    r.noteLineSpacing = 10;
+    r.noteLineSpacing = {10, 10, 10};
     r.noteTextColour = 0xffffffff;           // 0x1404eeb8c
     // 0x140366d40 and 0x1403682c0: an English text stands 5 lower, but for the first note.
     r.basic[0].text = at(0x509d40, 0x509c90, 0x509eb0);
@@ -168,7 +168,8 @@ void OptionsMenu::setCartagraDrawing() {
 // Slot 3, only in CARTAGRA.exe: 0x140365cf0. The first row of the page Text 1 offers the languages that are switched on, and
 // the sample has the window the player chose.
 void OptionsMenu::prepareDraw() {
-    if (rules.sampleWindows[0] == 0) return;  // the other exes have an empty one
+    // planetarian_SnowGlobe.exe 0x140310b70 and KOUSAI_TOSHI.exe 0x1403558f0 only have the languages, the other exes an empty one.
+    if (rules.sampleWindows[0] == 0 && !rules.offersShownLanguages) return;
     if (list_.pages.size() > 1) {
         const ItemSelect::Page& page = *list_.pages[1];
         if (page.options != nullptr && !page.options->rows().empty()) {
@@ -176,6 +177,7 @@ void OptionsMenu::prepareDraw() {
             for (size_t l = 0; l < options().languageShown.size(); ++l) row.usable[l] = options().languageShown[l];
         }
     }
+    if (rules.sampleWindows[0] == 0) return;
     // The exe copies the picture's size and its cut in every frame, as here. (Another number than 0 and 1 would be read
     // from behind the two.)
     const std::vector<int>& own = options().own;

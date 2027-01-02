@@ -10,15 +10,17 @@ namespace nyan::luca {
 
 DrawRules drawRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        // KOUSAI_TOSHI.exe 0x1402b0240, 0x14018d700, 0x1402aa120. Its programs do what SummerPocketsRB.exe's do.
+        case LucaGame::KousaiToshi: return DrawRules::summerPockets();
+        // planetarian_SnowGlobe.exe 0x14027d310, 0x14015aed0, 0x1402774f0; its programs do what CARTAGRA.exe's do.
+        case LucaGame::SnowGlobe:
         case LucaGame::Cartagra: return DrawRules::cartagra();
         case LucaGame::SummerPocketsRB: return DrawRules::summerPockets();
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return DrawRules::air();
         case LucaGame::Lunaria: return DrawRules::lunaria();
         case LucaGame::Loopers: return DrawRules::loopers();
         case LucaGame::LittleBusters: return DrawRules::littleBusters();
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x140267170, 0x14014e600, 0x140263570; its programs do what Kanon.exe's do
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

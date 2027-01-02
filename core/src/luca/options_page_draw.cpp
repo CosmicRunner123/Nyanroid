@@ -191,7 +191,7 @@ bool OptionsPage::inFront() const {
     return task == nullptr || task->hasFocus();
 }
 
-int OptionsPage::valuesLeft() const { return nameWidth + layout.columnGap + extraWidth; }
+int OptionsPage::valuesLeft() const { return nameWidth + columnGap + extraWidth; }
 
 bool OptionsPage::draw(int left) {
     if (contentBottom < 0) {
@@ -200,7 +200,7 @@ bool OptionsPage::draw(int left) {
             if (!row->hidden()) contentBottom = rowHeight + row->y;
         if (contentBottom <= (layout.outerHeight - insetBottom) + layout.viewTop) scroll.put(0.0f);
     }
-    left += layout.viewLeft;
+    left += layout.viewLeft + moreLeft;
     extraWidth = left;
     if (layout.outerWidth + left < 1 || services_.width <= left || !opened_) return false;
     // While something else has the input, the light over the selected row stays at its beginning.
@@ -477,7 +477,7 @@ void OptionsPage::drawFirstChoice(Row& row, int y, int value) {
     const size_t l = slot(language());
     const Texts& texts = row.choices[0];
     const std::u16string& text = inLanguage(texts, language());
-    const int size = row.choiceSize[l], x = extraWidth + 4 + (nameWidth + layout.columnGap);
+    const int size = row.choiceSize[l], x = extraWidth + 4 + (nameWidth + columnGap);
     const bool chosen = value == row.lowest;
     if (chosen) drawChoiceBox(x - row.boxWider, y - (0x50 - row.height) / 2, whole(number(row.boxWider * 2) + row.stepWidth), row.height, kFull);
     if (text.find(u'\n') != std::u16string::npos) y -= size / 2;
@@ -507,13 +507,13 @@ void OptionsPage::drawNumber(const Row& row, int trackY, int value) {
     if (!std::isnan(row.shownAs)) {
         // Nothing is always written like this, whatever the format.
         const std::u16string format = value == 0 ? u"%f" : row.numberFormat;
-        put(look.numberX + (x + (layout.columnGap + 12)), ((trackY - screen * 10 / 0x500) - size) + look.numberY,
+        put(look.numberX + (x + (columnGap + 12)), ((trackY - screen * 10 / 0x500) - size) + look.numberY,
             numberText(format, number(value) * row.shownAs));
         return;
     }
     // Digit by digit from the right, two at the most, and the sign.
     const float digit = number(size) * kDigit;
-    x = whole(number(whole(number(layout.columnGap + 12 + (x - screen * 3 / 0x500)) + digit)) + digit);
+    x = whole(number(whole(number(columnGap + 12 + (x - screen * 3 / 0x500)) + digit)) + digit);
     const int down = screen * 8 / 0x500, y = ((trackY - size) - down) + look.numberY;
     const int digits = std::abs(value);
     const auto figure = [](int n) { return std::u16string(1, static_cast<char16_t>(u'0' + n)); };
@@ -740,7 +740,7 @@ void OptionsPage::drawName(Row& row, int y) {
 // its name and its values; round boxes are left out of it. It is as thick as the boxes' edges (2 in the code of these two,
 // OptionsDrawing::edgeWidth in LUNARiA.exe and CARTAGRA.exe).
 void OptionsPage::drawLine(int y) {
-    int x = extraWidth, w = (choicesWidth - insetRight) + nameWidth + layout.columnGap;
+    int x = extraWidth, w = (choicesWidth - insetRight) + nameWidth + columnGap;
     if (const int radius = layout.look.radius; radius != 0) {
         const int in = radius * 3 / 8;
         x += in;
@@ -804,11 +804,12 @@ void OptionsPage::drawBack(Parts::Rectangles* plain, int x, int y, int w, int h,
 void OptionsPage::drawChoiceBox(int x, int y, int w, int h, int alpha) {
     const OptionsDrawing& look = layout.look;
     if (look.noChoiceBox) return;
+    if (look.drawChoiceBox) return look.drawChoiceBox(*this, x, y, w, h, alpha);
     if (rules.drawnChoiceBox) {
         // LUNARiA.exe 0x14004ccb0, CARTAGRA.exe 0x140056d80. A box that is lower than its corners need stands lower by half
         // of what is missing; the two boxes over the first one go down with the texts.
-        const int high = look.boxHeight, radius = look.boxRadius;
-        const int lower = look.boxHeight < radius * 2 ? (high + radius * -2) / 2 : 0;
+        const int high = boxHeight, radius = boxRadius;
+        const int lower = high < radius * 2 ? (high + radius * -2) / 2 : 0;
         const float left = number((look.boxX - look.boxCloser) + x), width = number(w + look.boxCloser * 2);
         const int top = (h - high) / 2 + lower + y;
         services_.parts->frame(radius, left, number(top), width, number(high), 1, faded(look.boxColours, alpha));
@@ -839,6 +840,7 @@ void OptionsPage::drawChoiceBox(int x, int y, int w, int h, int alpha) {
 // 0x14004cb90, LUNARiA.exe 0x14004d240.
 void OptionsPage::drawBar(int x, int y, int w, int h, float at, int thumb) {
     const OptionsDrawing& look = layout.look;
+    if (look.drawBar) return look.drawBar(*this, x, y, w, h, at, thumb);
     const bool small = services_.width == 0x500;
     if (!small && services_.width != 0x780) return;
     const int edge = small ? 2 : 3;
@@ -854,6 +856,7 @@ void OptionsPage::drawBar(int x, int y, int w, int h, float at, int thumb) {
 // 0x14004cc80, CARTAGRA.exe 0x140057690, AIR.exe 0x14004cee0, LUNARiA.exe 0x14004d570.
 void OptionsPage::drawTick(Parts::Rectangles& plain, int x, int y, int kind, bool grey) {
     const OptionsDrawing& look = layout.look;
+    if (look.drawTick) return look.drawTick(*this, plain, x, y, kind, grey);
     const int alpha = grey ? kGrey : kFull, screen = services_.width;
     int length = look.tickLength, markLength = look.tickMarkLength;
     if (screen == 0x500 || screen == 0x780) {
@@ -878,6 +881,7 @@ void OptionsPage::drawTrack(int x, int y, int w, float part, bool grey, bool sli
     const int alpha = grey ? kGrey : kFull, half = services_.width * 4 / 0x500;
     const auto shade = [&](uint32_t colour) { return faded(colour, alpha); };
     const auto down = [&](uint32_t top, uint32_t bottom) { return Colours{shade(top), shade(top), shade(bottom), shade(bottom)}; };
+    y += look.grooveDown;
     const float top = number(y - half), middle = number(y), height = number(half);
     Parts::Rectangles plain(*services_.canvas, 6);
     plain.add(number(x + 1), top, number(w - 2), height, down(look.groove[0], look.groove[1]));

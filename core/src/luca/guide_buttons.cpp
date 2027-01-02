@@ -267,16 +267,18 @@ GuideRules guideRulesFor(LucaGame game) {
         // Data: SummerPocketsRB.exe's functions are as long as CARTAGRA.exe's: 0x14026ac70 364 bytes (the others 347 to 374) and
         // 0x140131490 2992 (CARTAGRA.exe 2993, the others 2613 to 2632).
         case LucaGame::SummerPocketsRB:
-        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             r.zeroDelayIsLong = r.heavyRight = r.padWidthCounts = true;
             r.padDropsAt1920 = 1;
             break;
-        case LucaGame::Harmonia:  // UNREAD
+        // KOUSAI_TOSHI.exe 0x14025c100, 0x1401250a0, 0x14025cc20, 0x14025d560
+        case LucaGame::KousaiToshi: r.zeroDelayIsLong = r.heavyRight = r.padWidthCounts = true; break;
+        // planetarian_SnowGlobe.exe 0x14022c180, 0x1400f8a20, 0x14022cd20, 0x14022d6b0
+        case LucaGame::SnowGlobe: r.zeroDelayIsLong = r.padWidthCounts = true; break;
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x140219000
         case LucaGame::Kanon: r.laterFunctionKeys = true; break;
         // (guess: as the other three; not checked in LOOPERS.exe. Data: 0x1400a05c0 has 2609 bytes, theirs 2613 to 2632, CARTAGRA.exe's 2993)
         case LucaGame::Loopers:
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
         case LucaGame::Lunaria:
         case LucaGame::Unknown: break;
@@ -542,13 +544,16 @@ GuideButtons::WidthHook& GuideButtons::widthHook() {
 
 GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage& exe) {
     uint64_t english = 0, chinese = 0;
+    int chineseLanguage = 2;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: english = ExeImage::kHere | 0x140471628, chinese = ExeImage::kHere | 0x140472cb0; break;  // 0x1402d4ce0
+        case LucaGame::KousaiToshi: english = ExeImage::kHere | 0x1404f2970, chinese = ExeImage::kHere | 0x1404f45c0; break;  // 0x140331a80
+        case LucaGame::SnowGlobe:  // 0x1402fb940: in Simplified Chinese, which is its language 3
+            english = ExeImage::kHere | 0x140492e20, chinese = ExeImage::kHere | 0x1404954f8, chineseLanguage = 3;
+            break;
         case LucaGame::Kanon: english = 0x140488098, chinese = 0x140489720; break;
-        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: english = 0x1404f7600, chinese = 0x1404f9250; break;
         case LucaGame::Lunaria: english = 0x1404850b8, chinese = 0x140486740; break;
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: english = 0x140480228, chinese = 0x1404818b0; break;
         // fitted: a PC screenshot shows it for the English one; the same two texts are among its data.
         case LucaGame::SummerPocketsRB: english = 0x1406e2dc8, chinese = 0x1406e49a0; break;
@@ -556,10 +561,11 @@ GuideButtons::WidthHook GuideButtons::widthHookOf(LucaGame game, const ExeImage&
         case LucaGame::LittleBusters:  // it has no such hook
         case LucaGame::Unknown: return {};
     }
-    return [english = utf16Of(exe.string(english)), chinese = chinese != 0 ? utf16Of(exe.string(chinese)) : std::u16string()](
+    return [english = utf16Of(exe.string(english)), chinese = chinese != 0 ? utf16Of(exe.string(chinese)) : std::u16string(),
+            chineseLanguage](
                const GuideButtons& row, const TextFont& font, int language, const Texts& texts, bool& centred) {
         const std::u16string& japanese = texts[at(languageWithText(texts, 0))];
-        const bool isEnglish = language == 1 && japanese == english, isChinese = language == 2 && !chinese.empty() && japanese == chinese;
+        const bool isEnglish = language == 1 && japanese == english, isChinese = language == chineseLanguage && !chinese.empty() && japanese == chinese;
         if (!isEnglish && !isChinese) return 0;
         centred = isChinese;
         return row.services_.fonts->width(font, static_cast<float>(row.size_[0]) * row.scale[0], japanese, 0);

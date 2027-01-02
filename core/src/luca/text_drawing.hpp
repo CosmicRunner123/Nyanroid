@@ -46,7 +46,7 @@ inline bool hasRuby(const TextGlyph* glyphs, int count) {
 }
 
 inline size_t glyphOf(const TextFont& font, char16_t c) { return c < font.glyphs.size() ? font.glyphs[c] : 0; }
-inline int numberOf(const std::vector<int8_t>& numbers, size_t glyph) { return glyph < numbers.size() ? numbers[glyph] : 0; }
+inline int numberOf(const std::vector<int16_t>& numbers, size_t glyph) { return glyph < numbers.size() ? numbers[glyph] : 0; }
 
 }  // namespace nyan::luca::text_drawing
 

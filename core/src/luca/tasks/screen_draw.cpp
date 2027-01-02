@@ -189,7 +189,7 @@ void Screen::draw(DrawStep step) {
             (!rules_.filmsGoOnByVariable || engine_.script().variable(kVarFilmsGoOn) == 0))
             return;
         const int kind = transition.kind;
-        const bool mosaic = kind == 31 || (kind >= 35 && kind <= 37);
+        const bool mosaic = kind == 31 || (kind >= 35 && kind <= 37) || (effectRulesFor(engine_.game).mosaicFadesApart && (kind == 40 || kind == 41));
         if ((transition.oldSide >= 0 || transition.oldSide == kStillInPhase) && !mosaic) return;
         world.shiftX = world.shiftY = 0.0f;
         // Before the fader runs the exe counts with 0 for its value and for the time that has passed: the old picture is

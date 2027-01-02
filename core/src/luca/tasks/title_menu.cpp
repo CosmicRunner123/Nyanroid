@@ -97,6 +97,7 @@ void TitleMenu::addPages() {
     if (game == LucaGame::SnowGlobe) tasks().add(engine_.chapterSelect(), "task::ChapterSelect");  // 0x140330930
     tasks().add(engine_.saveLoad(), "task::SaveLoad");
     tasks().add(engine_.optionsMenu(), "task::Options");
+    if (game == LucaGame::KousaiToshi) tasks().add(engine_.chapterSelect(), "task::ChapterSelect");  // 0x140371a70
     tasks().add(engine_.manual(), "task::Manual");
     tasks().add(engine_.cgGallery(), "task::CGGallery");
     tasks().add(engine_.music(), "task::Music");
@@ -133,7 +134,7 @@ void TitleMenu::onStart() {
 
 // Kanon.exe 0x14031fcb0, CARTAGRA.exe 0x14038aa00, LUNARiA.exe 0x14031ec90, AIR.exe 0x1403200f0.
 void TitleMenu::beforeFibers() {
-    if (hasFocus() && list.decided == ItemSelect::kNothing) engine_.languageIndicator().nextLanguage(true);
+    if (hasFocus() && used().decided == ItemSelect::kNothing) engine_.languageIndicator().nextLanguage(true);
     look_->beforeFibers();
     if (step == 1 && retakeLater && static_cast<float>(-height) <= TaskOffsets::of(*this, engine_).y[0].value()) retakePicture(false);
 }
@@ -151,7 +152,7 @@ void TitleMenu::draw(DrawStep step) {
     if (step != DrawStep::Scene || !shown) return;
     if (drawingRender()) {
         deviceThen_ = engine_.input->device;
-        itemThen_ = list.pages.empty() ? -1 : list.cursorItem();
+        itemThen_ = used().pages.empty() ? -1 : used().cursorItem();
     }
     look_->draw();
 }
@@ -189,8 +190,7 @@ void TitleMenu::writeSave(Bytes& out) {
         to.string("");
     } else {
         to.string(pageBehind->name());
-        to.u8(static_cast<uint32_t>(list.page));
-        to.u8(static_cast<uint32_t>(list.pages.empty() ? -1 : list.cursorItem()));
+        look_->writePlace(to);
     }
     const Bytes bytes = to.take();
     out.insert(out.end(), bytes.begin(), bytes.end());
@@ -210,9 +210,7 @@ void TitleMenu::readSave(ByteReader& in) {
             if (pageBehind) break;
         }
         if (pageBehind) {
-            const int page = from.i8();
-            const int item = from.i8();
-            look_->setPlace(page, item);
+            look_->readPlace(from);
         }
     }
     in.seek(start + from.pos());
@@ -333,7 +331,7 @@ void TitleMenu::standAside(bool waitsAFrame) {
 void TitleMenu::main() {
     look_->mainBegins();
     if (step == 0) open();
-    list.start();
+    used().start();
     for (;;) {
         if (step == 0) {
             chosen = nullptr;
@@ -341,7 +339,7 @@ void TitleMenu::main() {
             leave();
         }
         if (step == 1) comeBack();
-        list.start();
+        used().start();
         Fiber::yield();
     }
 }
@@ -393,21 +391,22 @@ void TitleMenu::open() {
 void TitleMenu::useList() {
     for (bool first = true;; first = false) {
         if (!first) Fiber::yield();
+        ItemSelect& now = used();
         if (!startEffect_->done) {
             look_->effectRuns();
-            if (ItemSelect::Page* page = list.pageAt(list.page))
-                page->cursor.since = engine_.clock->counter() - static_cast<double>(-list.glowLead);
+            if (ItemSelect::Page* page = now.pageAt(now.page))
+                page->cursor.since = engine_.clock->counter() - static_cast<double>(-now.glowLead);
             engine_.script().noteInput();
             continue;
         }
         look_->effectIsOver();
-        if (list.decided != ItemSelect::kNothing) {
+        if (now.decided != ItemSelect::kNothing) {
             look_->deciding();
-            if (list.choice().task == &engine_.saveLoad()) engine_.saveLoad().expectLetters();
-            else if (engine_.game != LucaGame::LittleBusters && list.choice().task == &engine_.optionsMenu()) engine_.optionsMenu().expectLetters();
+            if (now.choice().task == &engine_.saveLoad()) engine_.saveLoad().expectLetters();
+            else if (engine_.game != LucaGame::LittleBusters && now.choice().task == &engine_.optionsMenu()) engine_.optionsMenu().expectLetters();
             if (startEffect_->startedWithParents()) startEffect_->end();
-            while ((list.running || list.inCallback) && list.decided != ItemSelect::kNothing) Fiber::yield();
-            if (!list.running && !list.inCallback) return;
+            while ((now.running || now.inCallback) && now.decided != ItemSelect::kNothing) Fiber::yield();
+            if (!now.running && !now.inCallback && look_->leavesFor(now.chosen)) return;
             continue;
         }
         if (savesSystemData) {
@@ -430,14 +429,14 @@ void TitleMenu::useList() {
         if (!demo || quiet <= kDemoWaits) continue;
         afterMovie_ = true;
         chosen = movie_.get();
-        list.stop();
+        now.stop();
         return;
     }
 }
 
 void TitleMenu::leave() {
     look_->keepPlace();
-    const ItemSelect::Choice choice = list.running ? ItemSelect::Choice{} : list.chosen;
+    const ItemSelect::Choice choice = used().running ? ItemSelect::Choice{} : used().chosen;
     look_->makeRoom(choice);
     takesInput = false;
     tasks().findActive();
@@ -477,6 +476,7 @@ void TitleMenu::startScenario(const ItemSelect::Choice& choice) {
 }
 
 void TitleMenu::comeBack() {
+    if (chosen) look_->pageSlidesIn(*chosen);
     while (chosen && chosen->startedWithParents()) Fiber::yield();
     chosen = nullptr;
     listFiles(files);

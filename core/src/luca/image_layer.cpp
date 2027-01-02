@@ -80,17 +80,30 @@ ImageRules ImageRules::lunaria() {
 
 ImageRules ImageRules::kousaiToshi() {
     ImageRules rules = cartagra();
-    rules.breathesByCustomMove = false;  // 0x140337aa0
+    rules.breathesByCustomMove = false;    // 0x140337aa0
+    rules.heldScenesHoldPictures = false;  // 0x1401537a0
+    rules.zoomCentresFromOne = true;       // 0x140155830
+    rules.zoomedLayersCut = true;          // 0x1401793e0
+    return rules;
+}
+
+// CARTAGRA.exe's layers (0x140147290, 0x140145ae0, 0x140146a70, 0x140149b10, 0x140149cf0) and pictures (0x14012d030, 0x14012a030,
+// 0x140122700, 0x140117060), but for these.
+ImageRules ImageRules::snowGlobe() {
+    ImageRules rules = cartagra();
+    rules.heldScenesHoldPictures = false;  // 0x1401204f0
+    rules.sourceInParts = false;           // 0x140112450
+    rules.mergedScaleSeesAnchor = false;   // 0x14011faf0
     return rules;
 }
 
 ImageRules imageRulesFor(LucaGame game) {
     switch (game) {
-    case LucaGame::Harmonia:  // UNREAD
+    case LucaGame::Harmonia:  // the same functions: 0x14013c950, 0x14013b540, 0x14013f1d0, 0x140109640
     case LucaGame::Kanon: return ImageRules::kanon();
-    case LucaGame::KousaiToshi: return ImageRules::kousaiToshi();  // UNREAD
+    case LucaGame::KousaiToshi: return ImageRules::kousaiToshi();
     case LucaGame::Cartagra: return ImageRules::cartagra();
-    case LucaGame::SnowGlobe:  // UNREAD
+    case LucaGame::SnowGlobe: return ImageRules::snowGlobe();
     case LucaGame::Air: return ImageRules::air();
     case LucaGame::Lunaria: return ImageRules::lunaria();
     // Its layer is of CARTAGRA.exe's making: in the table of functions the ones from 0x14017f280 on have the same order and,
@@ -805,11 +818,18 @@ void Layer::prepare() {
             w = corners[3] - rx, h = corners[7] - ry;
             withCorners = true;
         };
+        const auto cutWide = [&] {
+            // The height is never cut: it is asked for when the width is still too great (exe).
+            if (!world_.rules.zoomedLayersCut || !cutsFull || !(w > screenW)) return;
+            corners[3] = corners[9] = screenW + rx;
+            w = screenW;
+        };
         const bool scaled = scaleX != 1.0f || scaleY != 1.0f;
         if (scaleMode == Zoom::BeforeTurn && scaled) {
             makeCorners();
             scaleCorners(atX + baseX, atY + baseY);
             fromCorners();
+            cutWide();
         }
         if (spinFrames != 0) {
             const double rounds = (services().motion.time - spinStart) / static_cast<double>(spinFrames);
@@ -822,6 +842,7 @@ void Layer::prepare() {
             if (given || scaleMode == Zoom::AfterTurn)
                 scaleCorners(given ? scaleCentreX : atX + baseX, given ? scaleCentreY : atY + baseY);
             fromCorners();
+            cutWide();
         }
         if (fullToo && isFull() && cutsFull && withCorners) {
             if (rx < 0.0f) w = w + rx, rx = 0.0f;
@@ -1097,7 +1118,7 @@ void Layer::askZoom(int frames, float sx, float sy, int keep, int cx, int cy, in
     z.easing = static_cast<int16_t>(easing);
     z.centreX = static_cast<float>(cx);
     z.centreY = static_cast<float>(cy);
-    z.centreMode = mode == kUnset ? int16_t{-1} : static_cast<int16_t>(mode);
+    z.centreMode = mode == kUnset ? int16_t{-1} : static_cast<int16_t>(world_.rules.zoomCentre(mode));
 }
 
 // Kanon.exe 0x140144da0, CARTAGRA.exe 0x1401a19b0, AIR.exe 0x140145520.

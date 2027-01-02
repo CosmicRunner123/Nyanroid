@@ -77,7 +77,7 @@ public:
     int16_t order = 0;                           // +0xea8: PRIORITY, larger = in front
     // +0xeb8, +0xebc: the point the place counts from and turns and scaling count around. CARTAGRA.exe keeps one for each
     // language (+0x1070, +0x107c; ImageRules::anchorPerLanguage), the others use [0] alone.
-    std::array<float, 3> centreX{}, centreY{};
+    std::array<float, 5> centreX{}, centreY{};
     size_t centreIndex() const;
     // +0xec8. Only its clip (clip, clipTriangles, clipKind), tone, toneOverride, color2, mode, linear (+0xee5: the place
     // keeps its fractions; prepare() sets it), depthMode and zOffset keep their values; prepare() writes the rest.
@@ -333,6 +333,9 @@ public:
     // Takes a picture, at once if it can; else asks for its files. False: load() has to be called again. Kanon.exe
     // 0x140107800.
     bool open(int id, bool now = false);
+    // A picture made from memory instead of a file: one byte for each pixel, top row first, and 256 x R, G, B, A. Its state starts anew, but
+    // it is not shown yet. KOUSAI_TOSHI.exe 0x14013e350.
+    void openMade(int madeWidth, int madeHeight, const uint8_t* pixels, const uint8_t* palette);
     // A row of `count` pictures, each for so many frames, again and again or once. False: call it again with the same.
     // Kanon.exe 0x140107fa0.
     bool openFrames(int id, int count, float framesEach, bool loop);

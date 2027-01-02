@@ -36,6 +36,7 @@ public:
     // it; without one in `window` the window is a plain box.
     Image background;  // 0x140bf7850
     Image window;      // 0x140bf9630
+    Image windowOver;  // only KOUSAI_TOSHI.exe 0x140c8cce0: over the window, at the same place
     // Only CARTAGRA.exe (0x140c3fad0): shows one of the options' own pictures as the window, in place of the one above.
     ImageRef chosenWindow;
 

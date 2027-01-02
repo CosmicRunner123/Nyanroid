@@ -81,6 +81,22 @@ MotionRules MotionRules::air() {
 
 MotionRules MotionRules::lunaria() { return {}; }
 
+// planetarian_SnowGlobe.exe: MOVE's kinds are bits, yet the curves are parabolas (0x1402fc6a0). A scissor goes by MOVE's (0x14014bb10),
+// a turn by the time (0x14015bf90), a quake's fading runs come on top (0x14015d480) and any skipping ends it (0x14015c6f0), and the
+// faders forget that they were not to be cut short (0x140027420, 0x14011f600). A scene that is held does not stop everything.
+MotionRules MotionRules::snowGlobe() {
+    MotionRules rules;
+    rules.moveKinds = MoveKinds::Bits;
+    rules.rectOwnCurves = false;
+    rules.spinByTime = true;
+    rules.quakeEndsLikeShake = true;
+    rules.newFadesDropKeep = true;
+    return rules;
+}
+
+// KOUSAI_TOSHI.exe, the same in its own functions: 0x140333440, 0x14017f4a0, 0x14018e530, 0x14018fab0, 0x14018ecf0, 0x14004df60.
+MotionRules MotionRules::kousaiToshi() { return snowGlobe(); }
+
 // ---- Easing ---------------------------------------------------------------------------------------------------------
 
 float fadeEase(const MotionRules& rules, int kind, float t, float length) {

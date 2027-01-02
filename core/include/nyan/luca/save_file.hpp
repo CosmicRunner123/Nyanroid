@@ -93,6 +93,25 @@ struct SlotFormat {
     static SlotFormat summerPockets() { return {true, 2, 0x60, 0x9c, 9, 5, 100, 500, false, 14, true}; }
     // guess: all of it as LUNARiA.exe, the nearest in age (not checked in LOOPERS.exe, no save of it at hand).
     static SlotFormat loopers() { return lunaria(); }
+    // HarmoniaFHD.exe 0x14017d9a0, 0x1401fd320.
+    static SlotFormat harmonia() {
+        SlotFormat format = kanon();
+        format.pictureSize = 0x8c;
+        return format;
+    }
+    // planetarian_SnowGlobe.exe 0x14018cbb0, a line of the collection 0x140190dc0, the rings 0x140211490 and 0x140210780.
+    static SlotFormat snowGlobe() {
+        SlotFormat format{true, 2, 0x60, 0x8c, 9, 5, 30, 750};
+        format.languages = 5;
+        return format;
+    }
+    // KOUSAI_TOSHI.exe 0x1401c3200, 0x1401c7000, 0x1402401d0, 0x14023f540.
+    static SlotFormat kousaiToshi() {
+        SlotFormat format = cartagra();
+        format.layerSize = 0x80;
+        format.pictureSize = 0xb8;
+        return format;
+    }
 };
 SlotFormat slotFormatFor(LucaGame game);  // Kanon's for an unknown one
 
@@ -167,6 +186,7 @@ struct SaveRules {
     static SaveRules kanon(std::string title) { return {std::move(title), SaveInfoFormat::kanon(), true}; }
     static SaveRules cartagra(std::string title) { return {std::move(title), SaveInfoFormat::cartagra(), false}; }
     static SaveRules lunaria(std::string title) { return {std::move(title), SaveInfoFormat::lunaria(), true}; }
+    static SaveRules snowGlobe(std::string title) { return {std::move(title), SaveInfoFormat::snowGlobe(), true}; }  // 0x140291970
     static SaveRules air(std::string title) { return {std::move(title), SaveInfoFormat::air(), true}; }
     // guess: 255 as in Kanon.exe, a month older, and as in LUNARiA.exe (not checked in SummerPocketsRB.exe, LOOPERS.exe).
     static SaveRules summerPockets(std::string title) { return {std::move(title), SaveInfoFormat::summerPockets(), true}; }

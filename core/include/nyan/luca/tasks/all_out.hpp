@@ -4,6 +4,8 @@
 // for it lets one colour cover the scene and the message, fades out all sounds and then empties the scene. The first of the
 // tasks the games register themselves; every game has it.
 
+#include <cstdint>
+
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/task.hpp"
 
@@ -18,6 +20,10 @@ struct AllOutRules {
     // CARTAGRA.exe: when it is dark the effects and the voices that still sound end for good, and the records of the effects are emptied
     // (0x1403c4550).
     bool endsSoundsAfter = false;
+    // planetarian_SnowGlobe.exe: even when it is dark already and nothing sounds.
+    bool alwaysFades = false;
+    // Where the exe keeps a text: in scripts whose names begin with it the music and the effects go on (planetarian_SnowGlobe.exe). 0: none.
+    uint64_t soundsGoOnIn = 0;
 };
 AllOutRules allOutRulesFor(LucaGame game);
 
@@ -46,6 +52,7 @@ private:
 
     void emptyScene(Context& context);
     bool allDarkAndStill();
+    bool soundsGoOn();
     void fadeSounds();
     void endSounds();
 

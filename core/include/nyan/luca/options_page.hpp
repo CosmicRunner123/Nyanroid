@@ -110,6 +110,12 @@ struct OptionsDrawing {
     bool noChoiceBox = false;      // 0x140585cb0 has a function that does nothing: no box around the chosen one
     // The groove of steps, and that of a slider. 0x140585d70, 0x140c45800.
     std::function<void(OptionsPage&, int x, int y, int w, float part, bool grey)> drawTrackOfSteps, drawTrackOfSlider;
+    // ---- only KOUSAI_TOSHI.exe: its options' INIT 0x140355c10 (options_menu_newer.cpp)
+    int grooveDown = 0;            // in 0x1403567c0: the groove stands so much below the knob's middle
+    // The box around the chosen one, 0x140583cb0; the scroll bar, 0x140583cf0; a mark of steps, 0x140583d30.
+    std::function<void(OptionsPage&, int x, int y, int w, int h, int alpha)> drawChoiceBox;
+    std::function<void(OptionsPage&, int x, int y, int w, int h, float at, int thumb)> drawBar;
+    std::function<void(OptionsPage&, Parts::Rectangles& plain, int x, int y, int kind, bool grey)> drawTick;
 };
 
 // Where the rows stand on the screen: globals that every page of a game shares (Kanon.exe 0x1404e7ce0 to 0x1404e7d10 and
@@ -419,6 +425,11 @@ public:
     // The sizes a page starts with are the layout's.
     int nameWidth;            // +0x2f20
     int choicesWidth;         // +0x2f24
+    int columnGap;            // KOUSAI_TOSHI.exe +0x3704: between the two; the older exes have only the layout's
+    int moreLeft = 0;         // KOUSAI_TOSHI.exe +0x370c, without the layout's left edge: the rows stand so much further right
+    int boxHeight, boxRadius;  // HarmoniaFHD.exe +0x2f34, +0x2f38, KOUSAI_TOSHI.exe +0x3744, +0x3748: of the chosen one's box
+    // KOUSAI_TOSHI.exe +0x44, +0x48: where the picture behind the selected row's name stands (OptionsDrawing::drawBack).
+    int backX = 0, backY = 0;
     int extraWidth = 0;       // +0x2f28
     int rowHeight;            // +0x2f30
     int rowGap;               // +0x2f34
@@ -522,6 +533,7 @@ private:
     float scrolled();       // 0x14003e730 on it: the first question in a frame moves it on
     void light(int units);  // 0x140025af0 on +0x2f78
     void sound(int id);
+    void openingSound();
     void valueSound();      // 0x14003e9b0: at most every fifteenth of a second
     void remember();        // every row's `before`
     void noteSelected();

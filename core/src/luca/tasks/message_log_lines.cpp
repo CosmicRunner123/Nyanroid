@@ -115,7 +115,11 @@ void putAt(Fader<T>& fader, T value, const MotionRules& rules) {
 MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
     MessageLogLinesRules rules;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x1400704d0, 0x14006f1f0
+            rules.newLineTagEndsLine = true;
+            rules.lastLineWithoutGlyphsGoes = true;
+            rules.taskChoiceAsksUndo = true;
+            break;
         case LucaGame::Cartagra:
             rules.newLineTagEndsLine = true;
             rules.lastLineWithoutGlyphsGoes = true;
@@ -123,11 +127,11 @@ MessageLogLinesRules messageLogLinesRulesFor(LucaGame game) {
             rules.taskChoiceAsksUndo = true;
             break;
         case LucaGame::Lunaria:
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x14003b550, 0x14003c5f0
         case LucaGame::Air:
             rules.returnLooksAtMouse = true;
             break;
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: rules.undoMarkAlone = rules.soundingMarkAlone = true; break;
         case LucaGame::Kanon:
             break;
         case LucaGame::Loopers:
@@ -336,7 +340,9 @@ int MessageLog::layOutMessage(Context& entry, int number, bool newest, int& glyp
     entry_.fullScreen = false;
     entry_.noCentreTag = false;
     entry_.newLine = 0;
-    entry_.wrappedAlign = (static_cast<int>(engine_.language) & ~2) == 0 ? 3 : 0;
+    // In Japanese and Chinese. planetarian_SnowGlobe.exe 0x14003c5f0: in Japanese and its third language, Simplified Chinese.
+    const int spoken = static_cast<int>(engine_.language);
+    entry_.wrappedAlign = spoken == 0 || spoken == (engine_.game == LucaGame::SnowGlobe ? 3 : 2) ? 3 : 0;
 
     ShownBlock& shown = entry.shown;
     const auto textOf = [&](int k) -> const std::u16string& {
@@ -445,7 +451,8 @@ int MessageLog::layOutMessage(Context& entry, int number, bool newest, int& glyp
     // Ruby above the first line of the words (the second line, if the first is the speaker's name).
     const size_t words = static_cast<size_t>(firstLine + (lead == u'@' ? 1 : 0));
     if (words < lines) entry_.lines_[words].rubyHalf = 1;
-    const int32_t canReturn = entry.marks.undo || entry.read(kVarRunsBehindDialogs) != 0 ? 1 : 0;
+    const int32_t canReturn =
+        entry.marks.undo || (!messageLogLinesRulesFor(engine_.game).undoMarkAlone && entry.read(kVarRunsBehindDialogs) != 0) ? 1 : 0;
     for (int i = firstLine; i < entry_.lineCount; ++i) {
         TextLine& line = entry_.lines_[static_cast<size_t>(i)];
         line.user[1] = number;
@@ -764,6 +771,7 @@ int MessageLog::topOf(const Text& text, const TextLine& line) {
 // (0x14034fa20) once, at its first line or at the first line on show; an entry with voices gets its speaker's mark, whose
 // place is kept in `marks_`; and the chosen entry gets its frame (0x14034fe60), once.
 void MessageLog::drawBehindLines(Text& text, int scroll, int height) {
+    if (marked_) return drawMarkedLines(text, scroll, height);
     constexpr float kPi = 3.1415927f;  // 0x1404a54c0, a float's pi as a double
 
     Input& input = *engine_.input;
@@ -886,7 +894,7 @@ void MessageLog::drawBehindLines(Text& text, int scroll, int height) {
                 if (kind == 3) {
                     speaker2_[1].setPlace(text.x, markY);
                     speaker_[1].setPlace(text.x, markY);
-                    (lit ? speaker_[1] : speaker2_[1]).draw(0);
+                    if (!messageLogLinesRulesFor(engine_.game).soundingMarkAlone) (lit ? speaker_[1] : speaker2_[1]).draw(0);
                     (lit ? speaker2_[1] : speaker_[1]).draw(0xff);
                     addMark(speaker_[1]);
                 } else if (kind == 2) {
@@ -917,31 +925,7 @@ void MessageLog::drawBehindLines(Text& text, int scroll, int height) {
         if (chosenKind != 0 && !chosenDrawn) {
             if (!hasFocus()) alpha = 0xff;
             chosenBoxes_ = {};
-            hasHistory_ = 0;
-
-            // The last line that stands on the screen whole (as chosenIsSeen(), which ends one line further).
-            int last = static_cast<int>(scrollTo_);
-            {
-                float lineTop = static_cast<float>(text_.ring().empty() ? 0 : topOf(text_, numberedLine(last)));
-                const float bottom = static_cast<float>(text_.height + text_.y);
-                if ((static_cast<float>(text_.lineHeight(rawLine(last))) + lineTop) - 1.0f < bottom) {
-                    const int all = text_.lineCount;
-                    do {
-                        lineTop = lineTop + static_cast<float>(text_.lineHeight(rawLine(last)));
-                        ++last;
-                        if (all <= last) {
-                            last = text_.lineCount - 1;
-                            break;
-                        }
-                    } while ((static_cast<float>(text_.lineHeight(rawLine(last))) + lineTop) - 1.0f < bottom);
-                }
-            }
-            const int chosen = static_cast<int>(chosenLine_);
-            const int chosenEnd = entryEnd(chosen);
-            const int chosenTop = text_.ring().empty() ? 0 : topOf(text_, numberedLine(chosen));
-            if (chosenTop <= text_.y + text_.height && 0.0f <= chosenLine_ && scroll <= chosenEnd &&
-                chosenLine_ <= static_cast<float>(last))
-                hasHistory_ = text_.lineUser(chosen, 1);
+            findChosenHistory(scroll);
             const bool canReturn = chosenCanBeReturnedTo();
             drawChosenBox(boxX, boxY, boxWidth, boxHeight, textLeft, lineY, 0, alpha, canReturn);
             outside_ = true;
@@ -955,15 +939,46 @@ void MessageLog::drawBehindLines(Text& text, int scroll, int height) {
     }
 }
 
+// In 0x140039750: the number in the history of the chosen entry, if it is on show.
+void MessageLog::findChosenHistory(int scroll) {
+    hasHistory_ = 0;
+
+    // The last line that stands on the screen whole (as chosenIsSeen(), which ends one line further).
+    int last = static_cast<int>(scrollTo_);
+    {
+        float lineTop = static_cast<float>(text_.ring().empty() ? 0 : topOf(text_, numberedLine(last)));
+        const float bottom = static_cast<float>(text_.height + text_.y);
+        if ((static_cast<float>(text_.lineHeight(rawLine(last))) + lineTop) - 1.0f < bottom) {
+            const int all = text_.lineCount;
+            do {
+                lineTop = lineTop + static_cast<float>(text_.lineHeight(rawLine(last)));
+                ++last;
+                if (all <= last) {
+                    last = text_.lineCount - 1;
+                    break;
+                }
+            } while ((static_cast<float>(text_.lineHeight(rawLine(last))) + lineTop) - 1.0f < bottom);
+        }
+    }
+    const int chosen = static_cast<int>(chosenLine_);
+    const int chosenEnd = entryEnd(chosen);
+    const int chosenTop = text_.ring().empty() ? 0 : topOf(text_, numberedLine(chosen));
+    if (chosenTop <= text_.y + text_.height && 0.0f <= chosenLine_ && scroll <= chosenEnd &&
+        chosenLine_ <= static_cast<float>(last))
+        hasHistory_ = text_.lineUser(chosen, 1);
+}
+
 // A speaker's mark as a place the pointer can be on (written out twice in 0x140039750). The exe has room for 32.
-void MessageLog::addMark(const Image& mark) {
-    if (markCount_ < 0 || static_cast<size_t>(markCount_) >= marks_.size()) return;
-    TouchAreas::Box& box = marks_[static_cast<size_t>(markCount_)];
+void MessageLog::addMark(const Image& mark) { addMark(marks_, markCount_, mark); }
+
+void MessageLog::addMark(std::array<TouchAreas::Box, 32>& places, int& count, const Image& mark) {
+    if (count < 0 || static_cast<size_t>(count) >= places.size()) return;
+    TouchAreas::Box& box = places[static_cast<size_t>(count)];
     box.x = mark.left();
     box.y = mark.top();
     box.width = static_cast<float>(static_cast<int>(mark.width));
     box.height = static_cast<float>(static_cast<int>(mark.height));
-    ++markCount_;
+    ++count;
 }
 
 // Slot 26, Kanon.exe 0x14003a620.
@@ -988,10 +1003,14 @@ void MessageLog::onEnd() {
 }
 
 // Kanon.exe 0x14003d3b0 (CARTAGRA.exe 0x140047560): all 32 places are asked, also those that hold no mark now.
-bool MessageLog::pointerOnMark() const {
+bool MessageLog::pointerOnMark() const { return pointerOn(marks_); }
+
+bool MessageLog::pointerOn(const std::array<TouchAreas::Box, 32>& places) const {
     const Point pointer = engine_.input->pointers[0].position;
+    // KOUSAI_TOSHI.exe 0x140073470, 0x1400735b0: not above the page's text or at the hints' height.
+    if (marked_ && !(static_cast<float>(topInset_) <= pointer.y && pointer.y < static_cast<float>(height - topHeight_))) return false;
     const FiberTask* const task = engine_.tasks->current();
-    for (const TouchAreas::Box& mark : marks_) {
+    for (const TouchAreas::Box& mark : places) {
         float left = mark.x - 0.0f;
         float top = mark.y - 0.0f;
         if (task != nullptr) {

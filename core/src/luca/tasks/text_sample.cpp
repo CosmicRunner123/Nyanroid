@@ -15,7 +15,14 @@ namespace nyan::luca {
 TextSampleRules textSampleRulesFor(LucaGame game) {
     TextSampleRules rules;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x140355c10, 0x140081880
+            rules.insetX = 22;
+            rules.insetY = 23;
+            rules.radius = 6;
+            rules.windowInset = true;
+            rules.ownCorners = true;
+            rules.textDown = 1;
+            break;
         case LucaGame::Cartagra:  // CARTAGRA.exe 0x140365f80, 0x140055330
             rules.insetX = rules.insetY = 22;
             rules.radius = 6;
@@ -31,7 +38,7 @@ TextSampleRules textSampleRulesFor(LucaGame game) {
             rules.textDown = 1;
             rules.readTextsOff = 1;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // planetarian_SnowGlobe.exe 0x140310e20, 0x14004d310
         case LucaGame::Air: rules.textDown = 1; break;  // AIR.exe 0x140302eb0 as Kanon.exe, 0x14004af50 at 0x14004b569
         default: break;  // Kanon.exe 0x140303b90, 0x14004ad00
                          // SummerPocketsRB.exe: guess, not checked there
@@ -41,7 +48,7 @@ TextSampleRules textSampleRulesFor(LucaGame game) {
 }
 
 TextSample::TextSample(Engine& engine)
-    : background(engine), window(engine), chosenWindow(engine), rules(textSampleRulesFor(engine.game)), engine_(engine), texts_(engine) {
+    : background(engine), window(engine), windowOver(engine), chosenWindow(engine), rules(textSampleRulesFor(engine.game)), engine_(engine), texts_(engine) {
     reveal_.rules = textRulesFor(engine.game);
 }
 
@@ -134,6 +141,10 @@ void TextSample::draw(int x, int y) {
         if (rules.windowInset) frame.setPlace(x + rules.insetX, y + rules.insetY);
         else frame.setPlace(x, y);
         frame.drawPlain(options.windowTransparency);
+    }
+    if (windowOver.stateNow() != -1) {
+        windowOver.setPlace(x + rules.insetX, y + rules.insetY);
+        windowOver.drawPlain(options.windowTransparency);
     }
 
     reveal_.step(engine_.clock->units());

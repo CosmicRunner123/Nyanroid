@@ -10,9 +10,9 @@ namespace nyan::luca {
 
 // Where a glyph goes on its line, in pixels of the font's size.
 struct FontGlyph {
-    int8_t bearing = 0;  // from the pen to the left edge of its picture
-    int8_t advance = 0;  // from the pen to the next one
-    int8_t shift = 0;    // its picture sits that much lower
+    int16_t bearing = 0;  // from the pen to the left edge of its picture
+    int16_t advance = 0;  // from the pen to the next one
+    int16_t shift = 0;    // its picture sits that much lower
 };
 
 // One font size's description, a file of the archives named *__INFO.PAK (loader Kanon.exe 0x1400f1710, CARTAGRA.exe
@@ -23,12 +23,20 @@ struct FontGlyph {
 //   { i8 bearing, i8 advance }[65536]   the same numbers by character, for characters that aren't full width; not read
 // The glyphs' pictures are in one CZ2 file per typeface, at the same place in the typeface's own archive: `columns` of
 // them in a row, each size x size pixels in a cell of cell x cell; white, with the glyph's shape in the alpha.
+//
+// KOUSAI_TOSHI.exe (0x140121bb0) has count x { i16 advance, i16 bearing, i16 shift } in sixteenths of a pixel instead, and its
+// pictures are as high as their cells but for a pixel: the characters may reach out of their size.
 class FontInfo {
 public:
+    enum class Form {
+        Plain,
+        Early,      // LITBUS_WIN32.exe
+        Sixteenths  // KOUSAI_TOSHI.exe
+    };
     // Bytes missing at the end count as 0, as in the exe. Throws nyan::Error without a header or with 0 columns.
-    // `early`: the files of LITBUS_WIN32.exe (0x4456a0) have no `columns`; it takes the width of the sheet for that, and
+    // Early: the files of LITBUS_WIN32.exe (0x4456a0) have no `columns`; it takes the width of the sheet for that, and
     // columns() is 0. Its glyphs may be one pixel wider than their size, and it does not care for a missing minus.
-    explicit FontInfo(ByteSpan data, bool early = false);
+    explicit FontInfo(ByteSpan data, Form form = Form::Plain);
 
     int size() const { return size_; }
     int cell() const { return cell_; }

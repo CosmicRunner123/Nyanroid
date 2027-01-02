@@ -36,8 +36,6 @@ bool beginsWith(std::string_view word, std::string_view start) {
 }
 bool sameWord(std::string_view a, std::string_view b) { return a.size() == b.size() && beginsWith(a, b); }
 
-// The sound of a question that opens: SYSSE 2 (0x140154f20 on 0x140f47140 with 2, 1.0, -1, 0).
-constexpr int kQuestionSound = 2;
 // The string variable that may hold the question for "next choice" (CARTAGRA.exe 0x141651c78 +0x20).
 constexpr int32_t kJumpText = 4;
 
@@ -306,7 +304,7 @@ void MessageWin::askJumpForward() {
     if (engine_.options->swipeReversed == 0) from = -from;
     dialog.slideX = static_cast<float>(from);
     question = kJumpForward;
-    engine_.sound->system().play({.id = kQuestionSound, .mode = -1});
+    engine_.sound->system().play({.id = engine_.sound->rules().openSound, .mode = -1});
     engine_.input->keys.use(engine_.input->keys.held & bits(Key::Right, Key::Left));
 }
 
@@ -338,7 +336,7 @@ void MessageWin::askJumpBack() {
     engine_.input->keys.use(engine_.input->keys.held & bits(Key::Right, Key::Left));
     dialog.slideX = static_cast<float>(from);
     question = kJumpBack;
-    engine_.sound->system().play({.id = kQuestionSound, .mode = -1});
+    engine_.sound->system().play({.id = engine_.sound->rules().openSound, .mode = -1});
 }
 
 // Slot 19, Kanon.exe 0x1401d8c60: in a capture the window is drawn at the scenario's step, and at its own only if nothing

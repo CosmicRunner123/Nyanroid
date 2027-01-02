@@ -81,7 +81,8 @@ TaskOffsets& TaskOffsets::of(FiberTask& task, const Services& services) {
 SlideRules slideRulesFor(LucaGame game) {
     SlideRules rules;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x140583a28
+        case LucaGame::Harmonia:     // 0x1404eddc0; planetarian_SnowGlobe.exe has 28 in the code (0x140251850)
         case LucaGame::Cartagra:
         case LucaGame::Lunaria:
         // guess, as these are 1920 pixels wide, too: not checked in SummerPocketsRB.exe, not checked in LOOPERS.exe

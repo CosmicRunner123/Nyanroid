@@ -26,6 +26,7 @@
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/style.hpp"
+#include "nyan/luca/tasks/nine_cells.hpp"
 #include "nyan/luca/tasks/save_data_man.hpp"
 #include "nyan/luca/tasks/save_load.hpp"
 
@@ -53,6 +54,8 @@ struct Colours {
     uint32_t emptyColour = 0;         // 0 = the picture's own
     uint32_t outline = 0;             // of the place's number; 0 = see Look::outlineInHintColour
     uint32_t boxLight = 0xffffffff;   // of the head's inner box
+    uint32_t hintText = 0xffffffff;
+    Picture underFrame, row;          // KOUSAI_TOSHI.exe: under the frame; a whole row
 };
 
 // The three languages' texts in the exe.
@@ -149,7 +152,7 @@ struct SaveLoad::Look {
     int numberDown1280 = 2, numberDown = -1;       // against the middle
 
     // drawFrame()
-    enum class Frame { Light, LightAndLine, Pictures } frame = Frame::Light;
+    enum class Frame { Light, LightAndLine, Pictures, GlowBeneath } frame = Frame::Light;
     int frameOut = 1;
     int framePercent = 100;                        // of the frame's picture
     int frameLight = 32;                           // how strong the light over the place is at most
@@ -189,6 +192,7 @@ struct SaveLoad::Look {
     static Look lunaria();
     static Look cartagra();
     static Look summerPockets();
+    static Look kousai();
     static Look loopers();
     static Look littleBusters();
 };
@@ -338,6 +342,21 @@ SaveLoad::Look SaveLoad::Look::cartagra() {
     return look;
 }
 
+// KOUSAI_TOSHI.exe 0x140364390 and the functions behind it (0x140365340, 0x140365600, 0x140366310).
+SaveLoad::Look SaveLoad::Look::kousai() {
+    constexpr auto at = [](uint64_t address) { return ExeImage::kHere | address; };
+    Look look;
+    look.load = {.background = {0xf893}, .frame = {0xf89a}, .hint = 0xff805040, .greyBox = 0x3c805040, .greyText = 0x3c000000,
+                 .mark = 0xffb98552, .markBelow = 0xffb98552, .now = 0xffc49a00, .hintText = 0xff000000, .underFrame = {0xf899}, .row = {0xf896}};
+    look.save = {.background = {0xf92c}, .frame = {0xf931}, .hint = 0xff4e345d, .greyBox = 0x3c4e345d, .greyText = 0x3c000000,
+                 .mark = 0xff9652b9, .markBelow = 0xff9652b9, .now = 0xff282dc3, .hintText = 0xff000000, .underFrame = {0xf930}, .row = {0xf92f}};
+    look.markNumber = 0xff000000;
+    look.strips = look.hasBox = false;
+    look.frame = Frame::GlowBeneath;
+    look.timeFormat = at(0x14050eee0), look.dateFormat = at(0x14050eed0), look.englishDate = at(0x14050eef8), look.months = at(0x14059fa30);
+    return look;
+}
+
 // SummerPocketsRB.exe, whose code can't be read: not checked in SummerPocketsRB.exe. Data: the pictures and texts, by their names and
 // words in its plain sections. fitted: the colours, from those pictures. guess: the shape is Kanon.exe's, the places LUNARiA.exe's,
 // whose screen is as large.
@@ -391,7 +410,7 @@ SaveLoad::Look SaveLoad::Look::littleBusters() {
 const SaveLoad::Look& SaveLoad::look() const {
     static const Look kanon = Look::kanon(), air = Look::air(), lunaria = Look::lunaria(), cartagra = Look::cartagra(),
                       summerPockets = Look::summerPockets(), loopers = Look::loopers(),
-                      littleBusters = Look::littleBusters(), harmonia = Look::harmonia(), snowGlobe = Look::snowGlobe();
+                      littleBusters = Look::littleBusters(), harmonia = Look::harmonia(), snowGlobe = Look::snowGlobe(), kousai = Look::kousai();
     switch (rules_.look) {
         case SaveLoadRules::Look::LittleBusters: return littleBusters;
         case SaveLoadRules::Look::SummerPockets: return summerPockets;
@@ -399,6 +418,7 @@ const SaveLoad::Look& SaveLoad::look() const {
         case SaveLoadRules::Look::Air: return air;
         case SaveLoadRules::Look::Harmonia: return harmonia;
         case SaveLoadRules::Look::SnowGlobe: return snowGlobe;
+        case SaveLoadRules::Look::Kousai: return kousai;
         case SaveLoadRules::Look::Lunaria: return lunaria;
         case SaveLoadRules::Look::Cartagra: return cartagra;
         case SaveLoadRules::Look::Kanon: break;
@@ -461,10 +481,17 @@ void SaveLoad::openLook() {
     if (Image* picture = empty_.get(); picture && colours.emptyColour != 0) paint(*picture, colours.emptyColour);
     savedFrame_ = open(look.savedFrame);
     openOwn(frame_, colours.frame);
-    openOwn(underFrame_, look.underFrame);
+    openOwn(underFrame_, rows() ? colours.underFrame : look.underFrame);
+    if (rows()) {
+        // (Seven more pictures are made there, +0x51a8 to +0x52f8, and drawn with every row, but nothing ever opens them.)
+        row_ = open(colours.row);
+        rowNumbers_ = open({0xf9d4});
+        rowQuick_ = open({0xf8a1});
+        plate_ = open({0xf8ce});  // in 0x1403ac9a0
+    }
 
     leftHints_.setColours(colours.hint, colours.hintBelow != 0 ? colours.hintBelow : colours.hint);
-    leftHints_.setTextColours({0xffffffff, 0xffffffff, 0}, {colours.greyBox, colours.greyBoxBelow != 0 ? colours.greyBoxBelow : colours.greyBox}, {colours.greyText, colours.greyText, 0});
+    leftHints_.setTextColours({colours.hintText, colours.hintText, 0}, {colours.greyBox, colours.greyBoxBelow != 0 ? colours.greyBoxBelow : colours.greyBox}, {colours.greyText, colours.greyText, 0});
     rightHints_.copyColours(leftHints_);
     markColour_ = colours.mark;
     markColourBelow_ = colours.markBelow;
@@ -605,6 +632,27 @@ void SaveLoad::drawInfoBox(int top) {
 // pages, their middle at `y`.
 void SaveLoad::addTurnButtons(int y) {
     const Look& look = this->look();
+    if (rows()) {
+        // KOUSAI_TOSHI.exe 0x140365600: a picture for each.
+        std::vector<ItemSelect::ItemSource> buttons(2);
+        for (size_t i = 0; i < 2; ++i) {
+            Image* const picture = images_.open((mode() == kSave ? 0xf933 : 0xf89e) + static_cast<int>(i));
+            if (picture) picture->textures[0].dropMargins(false);
+            ItemSelect::ItemSource& source = buttons[i];
+            source.used = true;
+            source.x = i == 0 ? 0x18 : 0x730, source.y = y - (i == 0 ? 0x68 : 0x70);
+            source.normal = source.over = picture;
+            source.normalCut = source.overCut = {0, 0, 0x38, static_cast<int16_t>(i == 0 ? 0x40 : 0x48)};
+            source.value = source.value2 = kUnset;
+        }
+        list_.setTurnButtons(buttons);
+        turnButtons_.clear();
+        for (ItemSelect::Item& button : list_.turnButtons) {
+            button.draw = [this](ItemSelect::Item& item, ItemSelect::Cursor& cursor) { drawTurnButton(item, cursor); };
+            turnButtons_.push_back(&button);
+        }
+        return;
+    }
     Image* const sheet = look.turnSheet != 0 ? images_.open(width == 0x500 ? look.turnSheet1280 : look.turnSheet) : turns_.get();
     if (!sheet) return;
     const int size = look.turnSize != 0 ? look.turnSize : static_cast<int>(sheet->width) / 2;
@@ -644,6 +692,26 @@ void SaveLoad::addTurnButtons(int y) {
 void SaveLoad::drawMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth) {
     if (mode() == kQuickLoad) return;
     const Look& look = this->look();
+    if (rows()) {
+        // KOUSAI_TOSHI.exe 0x140366310: a plate, a box on this page's mark, and a number on every fifth one. (The plate takes the
+        // task's place twice: exe.)
+        const FiberTask* const task = tasks().current();
+        const int besideX = task ? static_cast<int>(task->x()) : 0, besideY = task ? static_cast<int>(task->y()) : 0;
+        if (Image* plate = plate_.get()) drawNineCells(engine_, *plate, 0xffffffff, x + besideX, y - 2 + besideY, w, h + 1, {0, 20, 40, 60}, {0, 16, 34, 50});
+        engine_.parts->frame(0, at + 7.0f, static_cast<float>(y + 5), static_cast<float>(markWidth - 14), static_cast<float>(h - 13), 1, nowColour_);
+        Image* const cells = numbers_.get();
+        if (!cells) return;
+        for (int i = 0; i < count; ++i) {
+            const int own = cells->canvasWidth(), cell = cells->canvasHeight() / 7;
+            const int which = i == 0 ? 1 : i == 20 ? 6 : i % 5 == 4 && i < 20 ? i / 5 + 2 : 0;
+            // 4, 9, 14 and 19 have the cells 2 to 5; the others that of a mark without a number.
+            cells->setPart(static_cast<float>((markWidth / 2 - own / 2) + i * w / count + x), static_cast<float>((h + 1 - cell) / 2 + y - 2), 0.0f,
+                           static_cast<float>(which * cell), own, cell);
+            paint(*cells, i == current ? nowNumber_ : markNumber_);
+            cells->drawRect();
+        }
+        return;
+    }
     const int radius = 8 * width / 0x500;
     if (look.rowInFoot) h = engine_.style->guide.lineHeight, y = height - h;  // HarmoniaFHD.exe 0x1402f90e0
     const int top = y + look.rowDown;
@@ -674,6 +742,15 @@ void SaveLoad::drawTurnButton(ItemSelect::Item& item, ItemSelect::Cursor& cursor
         const Point at = pointers[0].position;
         const float left = item.touchFrom.x + this->x(), top = item.touchFrom.y + this->y();
         light = !(at.x < left) && !(item.touchSize.x + left <= at.x) && !(at.y < top) && at.y < item.touchSize.y + top;
+    }
+    if (rows()) {  // KOUSAI_TOSHI.exe 0x140366770
+        if (light) {
+            if (ItemSelect::Page* page = list_.pageAt(list_.page)) page->cursor.since = engine_.clock->counter() + static_cast<double>(list_.glowLead);
+        }
+        if (!item.normal) return;
+        paint(*item.normal, 0xffffffff);
+        item.normal->drawRect();
+        return;
     }
     if (look.turnFaint) {
         // The glow under the cursor stays at its beginning meanwhile.
@@ -713,6 +790,7 @@ void SaveLoad::drawHead(int x) {
 // head: its number, the date, the chapter and the words of the save. `known` false: while it is being written.
 void SaveLoad::drawInfo(int number, bool known) {
     if (rules_.look == SaveLoadRules::Look::LittleBusters) return drawInfoEarly(number, known);
+    if (rows()) return setRowTexts();
     const Look& look = this->look();
     const Colours& colours = mode() == kSave ? look.save : look.load;
     FontStore& fonts = *engine_.fonts;
@@ -910,7 +988,128 @@ void SaveLoad::drawFrame(int x, int y, int alpha) {
             frame_.setPlace(left, top);
             frame_.drawPlain(alpha);
             return;
+        case Look::Frame::GlowBeneath:  // KOUSAI_TOSHI.exe 0x140365340
+            if (list_.pagesSlide() || list_.marks.pressed >= 0) return;
+            underFrame_.setPlace(x - 0x191, y - 0x42);
+            underFrame_.drawPlain(alpha);
+            frame_.setPlace(x - 0x191, y - 0x42);
+            frame_.drawPlain(0xff);
+            return;
     }
+}
+
+// ---- the rows of KOUSAI_TOSHI.exe ----
+
+// 0x1403651d0.
+void SaveLoad::setRowTexts() {
+    constexpr int kWordsSize = 38;  // +0xd84, the same in every language
+    const int language = static_cast<int>(engine_.language);
+    const auto own = static_cast<size_t>(language < int(kMostLanguages) ? language : 0);
+    oneLine_.baseSize = textSize_[own];
+    oneLine_.baseSpacing = letterSpacing_[own];
+    words_.baseSize = kWordsSize;
+    words_.baseSpacing = letterSpacing_[own];
+    words_.lineSpacing = lineSpacing_[own];
+    for (Text* text : {&oneLine_, &words_}) {
+        text->alphaColours = true;
+        text->noSizeTag = true;
+        text->afterMark = static_cast<int8_t>(engine_.style->afterMark);
+    }
+}
+
+// 0x1403afe80, a place: the row, the date, the time, the chapter, the words, the number, and the save's picture, unless drawChosenPicture()
+// has drawn that.
+void SaveLoad::drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
+    const Look& look = this->look();
+    const int number = item.choice.value2;
+    const int left = static_cast<int>(item.x), top = static_cast<int>(item.y);
+    const auto real = [](int value) { return static_cast<float>(value); };
+    const auto from = [](float picture, int place) { return static_cast<int>(picture + static_cast<float>(place)); };
+    // The pictures are as large as the screen, with everything where it is in the first row.
+    if (Image* row = row_.get()) {
+        const bool first = item.index == 0;
+        row->drawStrip(0xff, real(static_cast<int>(row->drawX()) + left - 346), real(from(row->drawY(), top) - (first ? 9 : 7)), 0.0f, first ? 46.0f : 48.0f, 0x780,
+                       first ? 0xbd : 0xbb);
+    }
+    if (stateOf(number) == SaveState::Valid) {
+        const SaveInfo& info = save(number).info();
+        const SaveDate& date = info.date;
+        constexpr int kSize = 38;
+        const auto draw = [&](int x, const std::string& text) {
+            if (const TextFont* font = engine_.fonts->find(kSize)) engine_.fonts->draw(*font, real(left + x), real(top + 6), real(kSize), 0xff000000, utf8ToUtf16(text));
+        };
+        if (engine_.language == Language::English) {
+            const unsigned month = static_cast<unsigned>(date.month) - 1u;
+            const std::string format = exeText(look.englishDate);  // (fails for an unknown build, before the table is read)
+            const std::string name = exeText(engine_.exe->pointer(look.months + 8u * static_cast<uint64_t>(month > 11u ? 0u : month)));
+            draw(759, formatted(format, {name, date.day, date.year}));
+        } else {
+            draw(814, formatted(exeText(look.dateFormat), {date.year, date.month, date.day}));
+        }
+        draw(1080, formatted(exeText(look.timeFormat), {date.hour, date.minute}));
+
+        const int language = static_cast<int>(engine_.language);
+        const SaveInfo::Page& page = info.pages[static_cast<size_t>(std::min(language, 2))];
+        const auto write = [&](Text& text, const std::string& words, int down) {
+            text.clear();
+            text.baseColour = 0xff000000;
+            text.language = language;
+            text.size = text.baseSize;
+            text.setText(utf8ToUtf16(words), -1);
+            text.x = left + 358, text.y = top + down;
+            text.draw(0xff);
+        };
+        write(oneLine_, page.chapter, 60);
+        write(words_, page.text, 117);
+    }
+    if (number == rules_.quick()) {
+        if (Image* quick = rowQuick_.get())
+            quick->drawStrip(0xff, real(static_cast<int>(quick->drawX() + real(left) - 346.0f)), real(static_cast<int>(quick->drawY() + real(top) - 55.0f)), quick->sourceX,
+                             quick->sourceY, static_cast<int>(quick->width), static_cast<int>(quick->height));
+    } else if (Image* digits = rowNumbers_.get()) {
+        const int wide = digits->canvasWidth() / 10, high = digits->canvasHeight();
+        const int x = from(digits->drawX(), left) - 18, y = from(digits->drawY(), top) + 77;
+        const std::array<int, 3> places{number / 100 % 10, number / 10 % 10, number % 10};
+        for (int i = 0; i < 3; ++i) digits->drawStrip(0xff, real(x + i * wide), real(y), real(places[static_cast<size_t>(i)] * wide), 0.0f, wide, high);
+    }
+    const bool chosen = item.index == cursor.item;
+    if (chosen && !list_.pagesSlide() && stateOf(number) == SaveState::Valid) return;
+    const int x = left + rules_.pictureX, y = top + rules_.pictureY;
+    if (Image* picture = pictures_[static_cast<size_t>(number)].get()) {
+        picture->setPlace(x, y);
+        picture->drawRect();
+    }
+    if (stateOf(number) == SaveState::Broken) drawBroken(x, y);
+    if (chosen) drawFrame(x, y, list_.glow(cursor));
+}
+
+// 0x140365450.
+void SaveLoad::drawChosenPicture(const ItemSelect::Item& item) {
+    if (!item.page || item.index != item.page->cursor.item) return;
+    const int number = item.choice.value2;
+    const int x = static_cast<int>(item.x) + rules_.pictureX, y = static_cast<int>(item.y) + rules_.pictureY;
+    if (Image* picture = pictures_[static_cast<size_t>(number)].get()) {
+        picture->setPlace(x, y);
+        picture->drawRect();
+    }
+    if (stateOf(number) == SaveState::Broken) drawBroken(x, y);
+    drawFrame(x, y, list_.glow(item.page->cursor));
+}
+
+// In 0x1403b2ad0: pages that slide go under the sides of the page, which were kept in a picture, and fade out at their edges.
+void SaveLoad::drawSides() {
+    constexpr float kLeft = 293.0f, kRight = 1627.0f, kFade = 8.0f;
+    const float high = static_cast<float>(height - footHeight_);
+    const auto part = [&](float x, float w, const std::array<uint32_t, 4>& corners) {
+        sides_.setPart(x, 0.0f, x, 0.0f, w, high);
+        sides_.params.color = corners;
+        sides_.draw(255);
+    };
+    constexpr uint32_t kSolid = 0xffffffff, kClear = 0x00ffffff;
+    part(0.0f, kLeft, {kSolid, kSolid, kSolid, kSolid});
+    part(kRight, kLeft, {kSolid, kSolid, kSolid, kSolid});
+    part(kLeft, kFade, {kSolid, kClear, kSolid, kClear});
+    part(kRight - kFade, kFade, {kClear, kSolid, kClear, kSolid});
 }
 
 }  // namespace nyan::luca

@@ -25,6 +25,9 @@ struct TextDrawRules {
     // The picture of a glyph is taken one pixel further inside its cell (CARTAGRA.exe 0x1401d57b0, 0x140149ad0, AIR.exe
     // 0x140176840, 0x1400f0320).
     bool innerCell = false;
+    // KOUSAI_TOSHI.exe: the numbers of its fonts are sixteenths of a pixel, and its pictures are as high as their cells
+    // (0x140121f20, 0x1401b5970).
+    bool sixteenths = false;
     // Each character's font is looked for with the character in every language, else only in Chinese texts.
     bool fontByCharacter = false;
     // U+2014 is a dash that joins the one before it, as U+2015 is everywhere: TextRules has the same for the layout.

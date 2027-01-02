@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "nyan/luca/font_info.hpp"
 #include "nyan/luca/language.hpp"
 #include "nyan/luca/text_tags.hpp"
 
@@ -31,20 +32,26 @@ struct TextFont {
     int id = 0;                   // the file's id in its pack
     int size = 0;                 // pixels of the em
     std::vector<uint16_t> glyphs; // character -> glyph, 0 = none; 65536 entries
-    std::vector<int8_t> bearing;  // by glyph
-    std::vector<int8_t> advance;  // by glyph
-    std::vector<int8_t> shift;    // by glyph: how far below the line's top it is drawn
+    std::vector<int16_t> bearing;  // by glyph: how far to the right it is drawn; only KOUSAI_TOSHI.exe uses it
+    std::vector<int16_t> advance;  // by glyph
+    std::vector<int16_t> shift;    // by glyph: how far below the line's top it is drawn
+    bool sixteenths = false;       // the three above are in sixteenths of a pixel: KOUSAI_TOSHI.exe
     bool vertical = false;        // +0x1c (CARTAGRA.exe): from the list of vertical fonts
     int cell = 0;                 // +0xc: the glyphs' pictures lie in cells of this size,
     int columns = 0;              // +0x50138: so many beside each other
     const Texture* sheet = nullptr;  // +0x50020: their picture; FontStore sets it, none while it is not loaded
 
     // A whole info file, as Kanon.exe 0x1400f1710 / CARTAGRA.exe 0x140149740 read it. Throws nyan::Error on bad data.
-    // `early`: the form of LITBUS_WIN32.exe 0x4456a0, see FontInfo; `columns` is 0 until the picture is there.
-    static TextFont read(ByteSpan info, int id, bool early = false);
+    // Early: the form of LITBUS_WIN32.exe 0x4456a0; `columns` is 0 until the picture is there.
+    static TextFont read(ByteSpan info, int id, FontInfo::Form form = FontInfo::Form::Plain);
     bool early = false;           // spaces are half as wide as the size
     mutable bool wanted = false;  // a text has asked for it: FontStore::frame() sees to its picture
 
+    // How wide a glyph is: one without a number is as wide as the size (KOUSAI_TOSHI.exe 0x14012c840 drops what is no whole pixel).
+    int advanceOfGlyph(size_t glyph) const {
+        const int a = glyph < advance.size() ? advance[glyph] : 0;
+        return a == 0 ? size : sixteenths ? a / 16 : a;
+    }
     // Kanon.exe 0x1400fac80. `language` (not -1 here) decides how wide a space is, unless `space` says it.
     int advanceOf(char32_t ch, int language, int space = 0) const;
 };
@@ -315,6 +322,7 @@ public:
     int tagK = 0, tagKLast = 0;      // +0x54c, +0x550: $K
     int underline = 0;               // +0x554: $L
     std::vector<int> startX;         // +0x310, by slot
+    std::vector<int> roomOf;         // by slot; KOUSAI_TOSHI.exe +0x348: the line's limit when it was filled
     std::vector<int> nameCount;      // +0x318, by slot
     bool separateName = false;       // +0x178 is set: the name gets a line of its own
     TextLine nameLine;

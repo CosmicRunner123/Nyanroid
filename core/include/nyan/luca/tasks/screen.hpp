@@ -163,6 +163,8 @@ public:
 
     // One picture in place of everything else, faded in in so many frames (0 = at once). 0x1401edcf0 / 0x140252ac0.
     void showPicture(int picture, int frames);
+    // One picture changes at once, without a DRAW.
+    void takeChangeAt(int group, int index) { takeChange(static_cast<size_t>(group * perGroup() + index)); }
     // A DRAW for what is asked for now. goOn: text windows are not told. 0x1401f1100 / 0x140255ab0.
     void startDraw(int frames, int param, int kind, int a, int b, bool goOn);
     // A WIPE with a mask picture. edge: WIPE's fifth operand, how wide the mask's soft edge is, -1 = none given.
@@ -351,6 +353,7 @@ private:
     void askForAskedPictures();
     void letGoOfAsked(const Image& image);
     void countAsSeen(int picture);
+    void takeChange(size_t number);
     // screen_requests_litbus.cpp
     void startDrawEarly(int inFrames, int kind, int a, int b);
     void initPictureEarly(int group, int index);

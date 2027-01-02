@@ -18,7 +18,9 @@ public:
     static constexpr int kSheet = 0x634e;
     // Data: SummerPocketsRB.exe has a task of this name whose TASK command names a place, too, and the game the very same sheet.
     static constexpr int kSheetOfSummerPockets = 0x6429;
-    explicit EFFNoise(Engine& engine, int sheet = kSheet);  // 0x1400200e0
+    static constexpr int kSheetOfKousai = 0xea67;  // KOUSAI_TOSHI.exe 0x1403bb7a0
+    // dimScript: in the script of this number it is half as strong (KOUSAI_TOSHI.exe: 2).
+    explicit EFFNoise(Engine& engine, int sheet = kSheet, int dimScript = -1);  // 0x1400200e0
 
     void main() override;                      // 12: 0x140356ca0
     void draw(DrawStep step) override;         // 18: 0x140355b00
@@ -35,7 +37,7 @@ public:
     static std::span<const Piece> moment(float time);
 
 private:
-    int sheet_;
+    int sheet_, dimScript_;
     ImageList list_;                            // +0xe20
     std::array<Image*, kPictures> pictures_{};  // +0x1078
 };

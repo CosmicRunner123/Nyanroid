@@ -85,7 +85,7 @@ void Script::showPictureRest(int group, int index) {
     if ((image.picture != r.picture && !image.asked.update) || (zoom.frames == 0.0f && zoom.quake == 0.0f && zoom.breath == 0.0f) ||
         zoom.keep == 0 || zoom.to.x != r.scaleX || zoom.to.y != r.scaleY ||
         (centre && (zoom.to.centreX != static_cast<float>(r.scaleCentreX) || zoom.to.centreY != static_cast<float>(r.scaleCentreY)))) {
-        image.asked.zoom.centreMode = r.centreMode;  // +0xfb0
+        image.asked.zoom.centreMode = static_cast<int16_t>(world.rules.zoomCentre(r.centreMode));  // +0xfb0
         image.asked.zoom.x = r.scaleX;               // +0xfb4
         image.asked.zoom.y = r.scaleY;
         for (const PictureMotion& m : r.motion) {

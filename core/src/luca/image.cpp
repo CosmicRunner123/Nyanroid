@@ -596,6 +596,25 @@ bool Image::openTextures(bool now) {
     return true;
 }
 
+void Image::openMade(int madeWidth, int madeHeight, const uint8_t* pixels, const uint8_t* palette) {
+    TextureStore* store = services().textures;
+    if (!store) return;
+    store->create(textures[0], madeWidth, madeHeight, kFormatIndexed, pixels, palette);
+    texture = extras = textures.data();
+    picture = -1;
+    extra = extra2 = 0;
+    state = 5;
+    ownWidth = static_cast<int16_t>(madeWidth);
+    ownHeight = static_cast<int16_t>(madeHeight);
+    takeWholeSource();
+    color.fill(0xffffffff);
+    params.color2 = 0;
+    resetScale(scale);
+    resetScale(scale2);
+    loadedNow = false;
+    apply();
+}
+
 // Number frames.now of a row of pictures, and the size and the anchor of it.
 void Image::showFrame() {
     TextureStore* store = services().textures;
@@ -1930,7 +1949,7 @@ void Image::askZoom(int inFrames, float sx, float sy, int keep, int cx, int cy, 
     z.centreY = static_cast<float>(cy);
     z.x = sx;
     z.y = sy;
-    z.centreMode = mode == kUnset ? -1 : static_cast<int8_t>(mode);
+    z.centreMode = mode == kUnset ? -1 : static_cast<int8_t>(world_.rules.zoomCentre(mode));
 }
 
 // Kanon.exe 0x140124200, LUNARiA.exe 0x14011fa10, AIR.exe 0x140123b20.

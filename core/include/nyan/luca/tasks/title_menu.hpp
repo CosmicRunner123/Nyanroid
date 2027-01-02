@@ -87,6 +87,10 @@ public:
     StartEffect& startEffect() { return *startEffect_; }
     TitleLook& look() { return *look_; }
     ItemSelect list;               // +0xdf8
+    // KOUSAI_TOSHI.exe has two lists (+0xea0, +0x2480), and the number of the one that is used (+0xd70); the others have no second one.
+    std::unique_ptr<ItemSelect> second;
+    int listNumber = 0;
+    ItemSelect& used() { return listNumber == 1 && second ? *second : list; }
     ItemSelect::Where place;       // +0x3198: of the cursor, when something was opened
     ImageList back;                // +0x31b0: the background and the game's name
     ImageList front;               // +0x3408: over the list

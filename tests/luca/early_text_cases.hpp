@@ -49,7 +49,7 @@ inline TextFonts fonts() {
     f.language = 0;
     for (int size : {30, 28, 20, 14}) {
         const Bytes file = fontFile(size);
-        f.list(TextFonts::kMain).push_back(TextFont::read(ByteSpan(file.data(), file.size()), size, true));
+        f.list(TextFonts::kMain).push_back(TextFont::read(ByteSpan(file.data(), file.size()), size, FontInfo::Form::Early));
     }
     return f;
 }

@@ -506,7 +506,7 @@ void testOwnFonts() {
 
     // widths come from the vertical font, in the sizes of the text's own one
     TextFont narrow = *fonts.find(0, 21, -1, kTextJapanese);
-    for (int8_t& a : narrow.advance) a = static_cast<int8_t>(a * 2 / 3);
+    for (int16_t& a : narrow.advance) a = static_cast<int16_t>(a * 2 / 3);
     t.clear();
     t.family = 1;
     t.font = fonts.find(0, 21, -1, kTextJapanese);

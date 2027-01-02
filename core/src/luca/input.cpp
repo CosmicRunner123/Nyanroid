@@ -1147,15 +1147,15 @@ InputRules InputRules::loopers() { return {&kKanonKeys, 0, kKanonCompanions, fal
 
 InputRules inputRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1404cfce0, 0x1402c2580, 0x1402c2f90, 0x1402dfcd0
         case LucaGame::Cartagra: return InputRules::cartagra();
         case LucaGame::SummerPocketsRB: return InputRules::summerPockets();
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x140471ad0, 0x14028f680, 0x14028fe70, 0x1402ac5a0
         case LucaGame::Air: return InputRules::air();
         case LucaGame::Lunaria: return InputRules::lunaria();
         case LucaGame::Loopers: return InputRules::loopers();
         case LucaGame::LittleBusters: return InputRules::littleBusters();
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x140452b30, 0x140275400, 0x140275df0, 0x140292320
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }

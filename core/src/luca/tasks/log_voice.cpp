@@ -25,7 +25,6 @@ constexpr EngineVar kKeepsTexts{30009};   // the block of messages goes on after
 constexpr EngineVar kVoiceGap{30014};     // ms
 
 constexpr int kQuickLoad = 3;            // SaveLoad's mode
-constexpr int kMenuSound = 2;            // of SYSSE.PAK
 constexpr int kVoiceExtraWait = 6;       // the voice archives' value: ms
 constexpr double kRewindEvery = 12.0;    // frames, Kanon.exe 0x1404a5530
 
@@ -360,7 +359,7 @@ void LogVoice::menus() {
         return;
     }
     SoundChannel::Request sound;
-    sound.id = kMenuSound;
+    sound.id = services_.sound->rules().openSound;
     sound.mode = -1;
     if (!rules_.early && input.keys.isPressedAlone(Action::ButtonHelp)) {
         services_.sound->system().play(sound);

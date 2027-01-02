@@ -472,10 +472,11 @@ GameValueRules GameValueRules::summerPockets() {
 
 GameValueRules gameValueRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1403335b0
+        case LucaGame::SnowGlobe:    // 0x1402fc810
+        case LucaGame::Harmonia:     // 0x1402d6500
         case LucaGame::Cartagra: return GameValueRules::cartagra();
         case LucaGame::Lunaria: return GameValueRules::lunaria();
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air: return GameValueRules::air();
         case LucaGame::Loopers: return GameValueRules::loopers();
         case LucaGame::SummerPocketsRB: return GameValueRules::summerPockets();

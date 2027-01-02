@@ -33,7 +33,6 @@ constexpr EngineVar kVar26007{26007};             // set to 0 here; the message 
 constexpr EngineVar kNoWayBack{26008};            // nothing to go back to
 constexpr EngineVar kRunsOnBehindDialogs{26019};  // the script runs on while dialogs are open
 
-constexpr int kMenuSound = 2;          // of SYSSE.PAK
 constexpr double kDemoWaits = 3600.0;  // units of the frame clock, a minute: Kanon.exe 0x1404a5688
 // Kanon.exe 0x1401b1c93: what ends the notice in a demonstration.
 constexpr uint64_t kDemoKeys = bits(Key::X, Key::Escape, Key::Cancel, Key::Decide);  // 0x4000800006000
@@ -107,7 +106,7 @@ bool ClearSave::answered() {
 
 // CARTAGRA.exe plays it on its second channel (0x140fe32f0) if the system sounds' table 7 has 1 for sound 2 (0x1401284f0):
 // SoundPlayer::playSystem(). The other exes have no such table.
-void ClearSave::playMenuSound() { engine_.sound->playSystem(kMenuSound); }
+void ClearSave::playMenuSound() { engine_.sound->playSystem(engine_.sound->rules().openSound); }
 
 // A notice with one button over the menus' shade.
 void ClearSave::refuse(FixedText text) {

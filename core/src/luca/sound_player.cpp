@@ -70,15 +70,15 @@ std::optional<SoundFile> describeSound(const GameFiles& files, SoundArchive arch
 
 SoundRules soundRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return SoundRules::kousaiToshi();
         case LucaGame::Cartagra: return SoundRules::cartagra();
         case LucaGame::Lunaria: return SoundRules::lunaria();
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return SoundRules::snowGlobe();
         case LucaGame::Air: return SoundRules::air();
         case LucaGame::SummerPocketsRB: return SoundRules::summerPockets();
         case LucaGame::Loopers: return SoundRules::loopers();
         case LucaGame::LittleBusters: return SoundRules::littleBusters();
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return SoundRules::harmonia();
         case LucaGame::Kanon:
         case LucaGame::Unknown: break;
     }
@@ -635,7 +635,10 @@ void SoundChannel::step() {
                 now_.delayMs = 0;
             }
             if (!startCodec()) return;
-            if (player_.rules_.gainVibrates && 0.0f < now_.gain && player_.vibrates) player_.vibrates();
+            if (player_.rules_.gainVibrates && player_.vibrates) {
+                const bool voice = follows_ == Volume::Voices, gain = 0.0f < now_.gain;
+                if (gain || (voice && player_.rules_.voiceVibratesByVariables)) player_.vibrates(voice, gain);
+            }
             step_ = 3;
         }
     }

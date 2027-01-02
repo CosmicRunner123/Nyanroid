@@ -32,6 +32,9 @@ struct EffectRules {
     // shown, of this kind (Kanon.exe has none; LUNARiA.exe +0xdf8 == 8, AIR.exe the same, CARTAGRA.exe +0xd70 == 7) and
     // with the mask's number (+0xdfc, +0xd74). The last one that fits is taken.
     int maskTaskKind = 0;
+    // A merged picture is drawn under its mask with the neutral amounts (KOUSAI_TOSHI.exe 0x14015a880 writes 0x00, 0x80, 0x80 over
+    // them).
+    bool mergedIsPlain = false;
     // Extra parts are only merged scaled when they lie on the screen (CARTAGRA.exe 0x14017cac0).
     bool partsMustFit = false;
     // The window's own mask for its faces: how many columns are wholly open (180; LUNARiA.exe 0x14034eab0: 300), and whether
@@ -58,6 +61,9 @@ struct EffectRules {
     bool wavesWithoutLengthTurnPage = false;
     // Kind 44: the old screen goes in nine slats, all at once, each towards its lower edge (AIR.exe 0x1401f0eb0).
     bool slats = false;
+    // Kinds 40 and 41 without a length draw nothing, and go on where the old picture takes part in the scene (KOUSAI_TOSHI.exe 0x140225ac0;
+    // CARTAGRA.exe 0x14024ff80 doesn't know them there).
+    bool mosaicFadesApart = false;
     // The oldest engine, LITBUS_WIN32.exe 0x4b34d0, 0x4b3a70 and 0x454c70 to 0x457e50. It counts in whole numbers: frames, widths of
     // strips, what is left of the old picture. Strips are 30 pixels wide and 34 high and soft edges 128 unless the script says so, and
     // a parameter below 0 makes an edge hard. A rule picture is never a sheet. The waves run at one speed. Kind 27 has three

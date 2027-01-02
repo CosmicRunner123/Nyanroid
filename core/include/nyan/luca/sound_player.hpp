@@ -155,8 +155,32 @@ struct SoundRules {
     // The numbers that the sounds of the menus have in this game's archive. The callers say Kanon.exe's: 1 none, 2 cancel, 3
     // cursor, 4 enter, 5 invalid, 6 toggle, 7 page, 8 keyword; every other number, and a 0 here, stands as it is.
     std::array<int, 9> systemNumbers{};
+    // The sound with which a menu, the log, the manual or a question opens. HarmoniaFHD.exe takes the one of a decision everywhere
+    // (0x14001ed30 in 0x1401cb150 and 0x14003e810, 0x1401acd80, 0x1401b50a0, 0x1401c0970, 0x1401c49b0, 0x1401d1a50, 0x1401d1c50,
+    // 0x140206b30, 0x14020aff0, 0x1402fc380), the others the one of going back.
+    int openSound = 2;
+    // KOUSAI_TOSHI.exe 0x140192b68: a voice's gain makes the pad vibrate by the script variables 30026 (how long it waits) and 30027
+    // (how long it runs, 0: as with any other sound), in ms. Every voice that starts leaves 0 in both.
+    bool voiceVibratesByVariables = false;
 
     static SoundRules kanon() { return {}; }
+    // Otherwise as Kanon.exe: 0x140155020, 0x140155190, 0x1401b5f00.
+    static SoundRules harmonia() {
+        SoundRules rules;
+        rules.openSound = 4;
+        return rules;
+    }
+    // planetarian_SnowGlobe.exe 0x1401619b0, 0x140161b70, 0x140161f30, 0x1401c6230, 0x14015fb80.
+    static SoundRules snowGlobe() { return {true, false, true, true, false, false, false}; }
+    // KOUSAI_TOSHI.exe 0x140194130, 0x1401942f0, 0x1401946d0 as CARTAGRA.exe's, but for the pad and the numbers: each one is from the
+    // same place as CARTAGRA.exe's (0x1400d2020 in 0x140050270, 0x1400695e0, 0x1401f7f20, 0x14024f1f0, 0x140271f50, 0x1402f2c40).
+    // Data: a keyword's sound has its name.
+    static SoundRules kousaiToshi() {
+        SoundRules rules = cartagra();
+        rules.systemNumbers = {0, 11, 1, 4, 2, 4, 2, 5, 10};
+        rules.voiceVibratesByVariables = true;
+        return rules;
+    }
     static SoundRules cartagra() { return {true, true, true, true, false, false, false, true}; }
     static SoundRules lunaria() { return {true, false, false, true, false, false, false}; }
     static SoundRules air() { return {true, false, false, true, true, true, true}; }
@@ -461,7 +485,8 @@ public:
     SoundPlayer& operator=(const SoundPlayer&) = delete;
 
     SoundSettings settings;
-    std::function<void()> vibrates;  // SoundRules::gainVibrates
+    // SoundRules::gainVibrates; called for every voice with voiceVibratesByVariables, with whether it has a gain.
+    std::function<void(bool voice, bool gain)> vibrates;
     std::function<void(int id)> missing;  // a sound that no archive of its channel holds; the exe goes on without a word
 
     // Once per frame: every channel starts what is due and ends what is over (Kanon.exe 0x140157d20, CARTAGRA.exe

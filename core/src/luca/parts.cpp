@@ -18,15 +18,18 @@ namespace nyan::luca {
 PartsRules partsRulesFor(LucaGame game) {
     PartsRules r;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x140451f10, read by 0x140055fc0
         case LucaGame::Kanon: r.padPictureIds = 0x140468010; break;        // read by 0x140057410
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x140562d50, by 0x1400ca530
         case LucaGame::Cartagra:
             r.padPictureNames = 0x140564d20;  // by 0x1400ebfd0
             r.unnamedKeyIsA = true;
             break;
         case LucaGame::Lunaria: r.padPictureNames = 0x1404e8d00; break;    // by 0x1400939d0
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:
+            r.padPictureNames = 0x1404e0d20;  // planetarian_SnowGlobe.exe 0x1404f5d20, by 0x140099dd0
+            r.unnamedKeyIsA = true;           // 0x14005a200
+            break;
         case LucaGame::Air: r.padPictureNames = 0x1404e0d20; break;        // by 0x140094090
         // The same table lies in its data. The code that reads it was not checked in SummerPocketsRB.exe; the rest is as in
         // CARTAGRA.exe, the exe next to it in age.

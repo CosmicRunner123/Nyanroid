@@ -32,7 +32,6 @@ TextureRules textureRulesFor(LucaGame game) {
     case LucaGame::Kanon: r.toneTableName = 0x14048a1c0, r.toneFileNames = 0x140497e10; break;
     case LucaGame::KousaiToshi:
         r.toneTableName = ExeImage::kHere | 0x140503b40, r.toneTableFrom = 1, r.toneFormula = false;
-        r.solidRed = 0xff0000aa;  // UNREAD
         break;
     case LucaGame::Cartagra: r.solidRed = 0xff0000aa, r.toneFileNames = 0x140507f30; break;
     case LucaGame::SnowGlobe:
@@ -63,6 +62,13 @@ struct TextureRef::Record {
     Bytes pixels, colors;  // of one made here, in case it must be made again
     std::list<std::shared_ptr<Record>>::iterator at;  // in order_, with an id
 };
+
+void TextureRef::dropMargins(bool canvas) {
+    if (!held_) return;
+    PicturePlace& p = held_->place;
+    p.left = p.top = 0;
+    if (canvas) p.canvasWidth = static_cast<int16_t>(width()), p.canvasHeight = static_cast<int16_t>(height());
+}
 
 const PicturePlace& TextureRef::place() const {
     static const PicturePlace kNone;
@@ -758,6 +764,7 @@ void TextureStore::copy(TextureRef& to, const TextureRef& from) {
     held.kept = kept;
     if (!r) return to.close();
     assign(held, r);
+    if (!kept) held.place = from.place();  // as it is now: dropMargins()
     held.texture.wrap = wrap;
 }
 

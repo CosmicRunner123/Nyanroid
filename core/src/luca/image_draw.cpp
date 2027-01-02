@@ -68,6 +68,15 @@ void Image::turnShape(Shape& shape) {
     const bool byLayer = in && !noLayer;  // it moves with its layer
     const bool scaled = scaleOff == 0 && (scaleX != 1.0f || scaleY != 1.0f);
 
+    // KOUSAI_TOSHI.exe 0x140155830: zoomed first and placed then. What has been turned before is lost.
+    const auto zoomInPlace = [&](float sx, float sy) {
+        const float x0 = ((insetX() - cx) - scaleCentreX) * sx, y0 = ((insetY() - cy) - scaleCentreY) * sy;
+        const float x1 = width * sx + x0, y1 = sy * height + y0;
+        const float px = placeX(false), py = placeY(false);
+        const auto toX = [&](float x) { return (x + px) + scaleCentreX; };
+        const auto toY = [&](float y) { return (y + py) + scaleCentreY; };
+        shape.p = {toX(x0), toY(y0), 0.0f, toX(x1), toY(y0), 0.0f, toX(x0), toY(y1), 0.0f, toX(x1), toY(y1), 0.0f};
+    };
     if (distance == 0.0f) {
         if (flip & 4) {
             take(shape);
@@ -78,6 +87,7 @@ void Image::turnShape(Shape& shape) {
             take(shape);
             const float x = (drawX() + scaleCentreX + cx) - hx, y = (drawY() + scaleCentreY + cy) - hy;
             if (scaleMode == Zoom::BeforeTurn) shape.scale(x, y, scaleX, scaleY);
+            if (scaleMode == Zoom::InPlace) zoomInPlace(scaleX, scaleY);
             shape.moved = true;
         }
         for (size_t axis = 0; axis < 3; ++axis) {
@@ -106,6 +116,17 @@ void Image::turnShape(Shape& shape) {
             shape.moved = true;
         }
         if (byLayer) {
+            if (scaleOff == 0 && (in->scaleX != 1.0f || in->scaleY != 1.0f) && in->scaleMode == Zoom::InPlace) {
+                // One whose corners stand already keeps its place on the screen in them and gets the layer's on top (exe slip).
+                const float lx = in->x(), ly = in->y();
+                if (!shape.moved) {
+                    const float x0 = drawX() - lx, y0 = drawY() - ly, x1 = x0 + width, y1 = y0 + height;
+                    shape.p = {x0, y0, 0.0f, x1, y0, 0.0f, x0, y1, 0.0f, x1, y1, 0.0f};
+                }
+                shape.scale(in->scaleCentreX + in->baseX, in->scaleCentreY + in->baseY, in->scaleX, in->scaleY);
+                for (size_t i = 0; i < 12; i += 3) shape.p[i] = shape.p[i] + lx, shape.p[i + 1] = shape.p[i + 1] + ly;
+                shape.moved = true;
+            }
             if (scaleOff == 0 && (in->scaleX != 1.0f || in->scaleY != 1.0f) && in->scaleMode == Zoom::BeforeTurn) {
                 take(shape);
                 shape.scale(in->x() + in->baseX + in->scaleCentreX, in->y() + in->baseY + in->scaleCentreY, in->scaleX, in->scaleY);
@@ -124,6 +145,7 @@ void Image::turnShape(Shape& shape) {
                     take(shape);
                     if (scaleMode == Zoom::BeforeTurn)
                         shape.scale((drawX() + scaleCentreX + cx) - hx, (drawY() + scaleCentreY + cy) - hy, sx, sy);
+                    if (scaleMode == Zoom::InPlace) zoomInPlace(sx, sy);
                     shape.moved = true;
                 }
             }

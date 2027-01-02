@@ -75,7 +75,7 @@ void TitleMovie::main() {
     cover.put(255);
     cover.fall(60);
     wait(cover);
-    title_.list.wasAway = true;
+    title_.used().wasAway = true;
 }
 
 }  // namespace nyan::luca

@@ -178,15 +178,15 @@ std::vector<SaveTextPiece> earlyChoicePieces(std::u16string_view text, const std
 
 SaveTextRules saveTextRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra: return {true, true};
+        case LucaGame::KousaiToshi: return {true, false};  // 0x1403357c0
         // guess: S as CARTAGRA.exe, whose form of a state it has (not checked in SummerPocketsRB.exe).
         case LucaGame::SummerPocketsRB: return {true, true};
         case LucaGame::LittleBusters: return {false, false, true};
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x1402d7c60
         case LucaGame::Kanon:
         case LucaGame::Lunaria:
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x1402fe100
         case LucaGame::Air:
         case LucaGame::Loopers:  // guess: as LUNARiA.exe (not checked in LOOPERS.exe)
         case LucaGame::Unknown: break;

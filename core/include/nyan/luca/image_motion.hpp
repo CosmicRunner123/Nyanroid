@@ -54,6 +54,8 @@ struct MotionRules {
     static MotionRules cartagra();
     static MotionRules air();
     static MotionRules lunaria();
+    static MotionRules snowGlobe();
+    static MotionRules kousaiToshi();
     static MotionRules littleBusters();
     // LOOPERS.exe: taken from LUNARiA.exe, its nearest neighbour (guess: its code is encrypted, not checked in LOOPERS.exe).
     static MotionRules loopers() { return lunaria(); }
@@ -377,7 +379,9 @@ struct Turn {
 // Zooming (0x90 bytes).
 struct Zoom {
     // Where the centre is and whether the zoom comes before or after the turns.
-    enum Centre { BeforeTurn = 0, AfterTurn = 1, Given = 2 };
+    // InPlace, KOUSAI_TOSHI.exe's 0 (its other three are one higher, ImageRules::zoomCentresFromOne): the picture is zoomed about
+    // the centre while it still lies at the origin and is brought to its place afterwards.
+    enum Centre { BeforeTurn = 0, AfterTurn = 1, Given = 2, InPlace = 3 };
 
     struct Values {
         float x = 1.0f, y = 1.0f;

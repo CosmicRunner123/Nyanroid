@@ -25,10 +25,11 @@ constexpr char16_t kSpace = 0x20, kWideSpace = 0x3000;
 
 // --- fonts ---
 
-TextFont TextFont::read(ByteSpan info, int id, bool early) {
-    const FontInfo file(info, early);
+TextFont TextFont::read(ByteSpan info, int id, FontInfo::Form form) {
+    const FontInfo file(info, form);
     TextFont font;
-    font.early = early;
+    font.early = form == FontInfo::Form::Early;
+    font.sixteenths = form == FontInfo::Form::Sixteenths;
     font.id = id;
     font.size = file.size();
     font.cell = file.cell();
@@ -55,9 +56,7 @@ int TextFont::advanceOf(char32_t ch, int language, int space) const {
         if (early) return size / 2;  // LITBUS_WIN32.exe 0x4477f0
         return (language & ~2) != 0 ? size * 9 / 0x21 : size * 0xf / 0x23;
     }
-    const size_t glyph = ch < glyphs.size() ? glyphs[ch] : 0;
-    const int a = glyph < advance.size() ? advance[glyph] : 0;
-    return a != 0 ? a : size;
+    return advanceOfGlyph(ch < glyphs.size() ? glyphs[ch] : 0);
 }
 
 namespace {
@@ -145,6 +144,7 @@ int latinPair(int left, int right, int size, bool wide, const TextRules& rules) 
     if (size == 33) findPair(kLatin33, left, right, value);
     if (size == 34) findPair(kLatin34, left, right, value);
     if (rules.laterPairs) findPair(kLatinNew, left, right, value);
+    if (rules.ownKana) findPair(kLatinKousai, left, right, value);
     return roundAway(static_cast<float>(size) * value / 36.0f);
 }
 
@@ -163,9 +163,14 @@ int kanaPair(int left, int right, int size, bool wide, const TextRules& rules) {
         right = at % count;
     }
     if (!kernedSize(size, wide, rules.size47)) return 0;
-    float value = pairValue(kKanaPairs[kKanaRow[left]][right]);
-    if (size == 15) findPair(kKana15, left, right, value);
-    if (rules.laterPairs) findPair(kKanaNew, left, right, value);
+    float value = 0.0f;
+    if (rules.ownKana) {
+        value = kKousaiValues[std::string_view(kKousaiLetters).find(kKousaiPairs[kKousaiRow[left]][right])];
+    } else {
+        value = pairValue(kKanaPairs[kKanaRow[left]][right]);
+        if (size == 15) findPair(kKana15, left, right, value);
+        if (rules.laterPairs) findPair(kKanaNew, left, right, value);
+    }
     const int pixels = roundAway(static_cast<float>(size) * value / 35.0f);
     if (pixels != 0 || value == 0.0f) return pixels;
     return value > 0.0f ? 1 : -1;
@@ -354,6 +359,8 @@ private:
     const TextFont& fontFor(int size, int c) const { return fontFor(size, c, T.language); }
     int written() const { return rules.asOfThree(T.language); }  // the language, for the rules of writing
     int classOf(char32_t c) const { return charClass(c, rules); }
+    // Both Chinese languages of planetarian_SnowGlobe.exe; 3 alone is treated like neither where the others ask for 2.
+    bool chineseText() const { return written() == kTextChinese || (rules.fiveLanguages && written() == 3); }
     bool isStopMark(char16_t c) const { return charClass(c) == kCharClose || (written() != 3 && charClass(c) == kCharStop); }
     // Dashes that are drawn as one line.
     bool isDash(char16_t c) const { return c == kDash || (rules.emDashJoins && c == kEmDash); }
@@ -368,6 +375,7 @@ private:
     void setGlyph(TextGlyph& to, char16_t c, int crop, int width, int family, int size, int spacing) const;
     static void setIcon(TextGlyph& to, char16_t index, int slot, const TextIcons& icons, int size, int spacing);
     void addSqueeze(char16_t c, int glyph, int amount, int fullWidth);
+    bool isComma(char16_t c) const { return !rules.commaIsStop && (c == 0x3001 || c == 0xff0c); }
     void clearSqueeze();
     void squeeze(int amount, int allowance);
     void trimTail();
@@ -382,7 +390,7 @@ private:
     int endLine(bool breakFollows);
     bool halveLast();
     void widenSpaces();
-    static void halveOpening(TextGlyph& glyph);
+    void halveOpening(TextGlyph& glyph) const;
     Next newLine(int kept);
     Next fetch();
     void closeQuote();
@@ -426,7 +434,7 @@ private:
     TextGlyph& glyphOf(const TextLine& line, int n);
     void measureLines();
     void placeLine(TextLine& line, int index, int above);
-    void joinDashes(TextLine& line);
+    void joinDashes(TextLine& line, int placed);
     void placeNameLine();
 };
 
@@ -452,7 +460,7 @@ int TextLayoutRun::startLevel(char32_t c) const {
     return level < T.kinsoku ? 0 : level;
 }
 
-int TextLayoutRun::endLevel(char32_t c) const { return T.wrapMode == 2 ? 0 : lineEndLevel(c); }
+int TextLayoutRun::endLevel(char32_t c) const { return T.wrapMode == 2 ? 0 : lineEndLevel(c, rules); }
 
 // Kanon.exe 0x14017b240.
 void TextLayoutRun::setGlyph(TextGlyph& to, char16_t c, int cropBy, int w, int family, int size, int gap) const {
@@ -464,7 +472,8 @@ void TextLayoutRun::setGlyph(TextGlyph& to, char16_t c, int cropBy, int w, int f
     to.source = static_cast<int8_t>(family >= 1 ? -family : 0);
     to.size = static_cast<uint8_t>(size);
     to.spacing = static_cast<int8_t>(gap);
-    to.height = static_cast<int16_t>((f->size / 2 + size * f->size) / f->size);  // the size, unless that is negative
+    // the size, unless that is negative; KOUSAI_TOSHI.exe 0x1401bc280 takes the cell of the font's picture without its rim
+    to.height = static_cast<int16_t>((f->size / 2 + size * (f->sixteenths ? f->cell - 1 : f->size)) / f->size);
     to.srcWidth = static_cast<uint8_t>((f->size / 2 + static_cast<int16_t>(w) * f->size) / size);
     to.gap = 0;
     to.kern = 0;
@@ -494,7 +503,7 @@ void TextLayoutRun::setIcon(TextGlyph& to, char16_t index, int slot, const TextI
 
 // Kanon.exe 0x140175640.
 void TextLayoutRun::addSqueeze(char16_t c, int glyph, int amount, int fullWidth) {
-    const bool comma = c == 0x3001 || c == 0xff0c;
+    const bool comma = isComma(c);
     T.squeeze_.push_back({static_cast<int16_t>(glyph), static_cast<int16_t>(amount), static_cast<int16_t>(fullWidth), comma});
     T.squeezeTotal_ += amount;
     if (comma) T.commaTotal_ += amount;
@@ -576,6 +585,7 @@ void TextLayoutRun::trimTail() {
     TextGlyph& last = g(T.count - 1);
     const int c = classOf(last.ch);
     if ((c != kCharClose && c != kCharStop) || isHalfWidth(last.ch) || last.width != last.size) return;
+    if (rules.fiveLanguages && written() == 3 && c == kCharStop) return;  // planetarian_SnowGlobe.exe 0x14017a000
     last.width = static_cast<int16_t>(last.size >> 1);
     last.srcWidth = static_cast<uint8_t>(fontFor(last.size, last.ch).size / 2);
     T.x -= last.size >> 1;
@@ -679,7 +689,7 @@ void TextLayoutRun::begin() {
                 T.wrap = true;
             } else {
                 if (cClass == kCharMark && T.afterMark == 0 && more != -2 && c != 0x266a && T.nameState != 1 &&
-                    written() != kTextChinese && !(rules.noSpaceOnNewLine && T.newLine != 0))
+                    (rules.spaceInChineseToo || !chineseText()) && !(rules.noSpaceOnNewLine && T.newLine != 0))
                     T.markSpace = (last.style & TextGlyph::kNoSpaceAfter) ? -1 : 1;
                 if (!T.wrap && T.newLine == 0 && (isStopMark(c) || isSpace(c) || c == kWideSpace) && !isHalfWidth(c) &&
                     more != -2 && (last.width == last.size >> 1 || (rules.stopsWidenAgain && cClass == kCharStop))) {
@@ -687,7 +697,7 @@ void TextLayoutRun::begin() {
                     const int full = last.size, old = last.width;
                     int keep = full >> 1;
                     if (rules.stopsWidenAgain && cClass == kCharStop)
-                        keep = full * (c == 0x3001 || c == 0xff0c ? T.commaKeep : T.closeKeep) / 100;
+                        keep = full * (isComma(c) ? T.commaKeep : T.closeKeep) / 100;
                     last.width = static_cast<int16_t>(full);
                     last.srcWidth = static_cast<uint8_t>(fontFor(full, c).size);
                     T.x += rules.stopsWidenAgain ? full - old : keep;
@@ -696,7 +706,7 @@ void TextLayoutRun::begin() {
                 }
             }
             const bool lineBreakNext = !text.empty() && text[0] == u'\n';
-            if (written() == kTextJapanese || written() == kTextChinese) {
+            if (written() == kTextJapanese || chineseText()) {
                 if (T.limit - (T.baseSize + T.spacing) * 2 - T.spacing <= T.x) {
                     if (lineBreakNext) T.wrap = false;
                     else if (T.newLine == 0) T.wrap = true;
@@ -783,6 +793,7 @@ void TextLayoutRun::begin() {
     }
     T.stopped = false;
     T.startX[static_cast<size_t>(T.slot)] = T.lineIndent;
+    T.roomOf[static_cast<size_t>(T.slot)] = T.limit;
 }
 
 // --- the end of a line ---
@@ -835,6 +846,7 @@ bool TextLayoutRun::halveLast() {
 // Closes the line that is being filled and says how many glyphs of the pool it keeps.
 int TextLayoutRun::endLine(bool breakFollows) {
     T.startX[static_cast<size_t>(T.slot)] = T.lineIndent;
+    T.roomOf[static_cast<size_t>(T.slot)] = T.limit;
     if (wordMark && T.wrap) {
         // everything behind the tab goes to the next line together, unless that is too much
         in.forgetAll();
@@ -996,11 +1008,16 @@ void TextLayoutRun::widenSpaces() {
 }
 
 // An opening bracket at the start of a line loses its empty left half.
-void TextLayoutRun::halveOpening(TextGlyph& glyph) {
+void TextLayoutRun::halveOpening(TextGlyph& glyph) const {
     if (charClass(glyph.ch) != kCharOpen || glyph.width != glyph.size) return;
     if (glyph.ch == 0x300a) {
         glyph.crop = static_cast<int8_t>(glyph.width * 0x16 / 0x34);
         glyph.width = static_cast<int16_t>(glyph.width * 0x1e / 0x34);
+        glyph.srcWidth = static_cast<uint8_t>(glyph.width);
+    } else if (rules.ownBrackets && (glyph.ch == 0x300c || glyph.ch == 0x300e || glyph.ch == 0xff08)) {
+        const bool round = glyph.ch == 0xff08;
+        glyph.crop = static_cast<int8_t>(glyph.width * (round ? 0x1e : 0x1c) / 0x30);
+        glyph.width = static_cast<int16_t>(glyph.width * (round ? 0x12 : 0x14) / 0x30);
         glyph.srcWidth = static_cast<uint8_t>(glyph.width);
     } else {
         glyph.width = static_cast<int16_t>(glyph.width / 2);
@@ -1121,7 +1138,7 @@ TextLayoutRun::Next TextLayoutRun::fetch() {
     spacing = lastSpacing = T.size * T.spacing / T.baseSize;
     crop = 0;
     fullAlnum = cls == kCharFullLetter || cls == kCharFullDigit;
-    if (ch == 0x3001 || ch == 0xff0c) width = static_cast<int>(static_cast<float>(T.size) * 0.85f);
+    if (isComma(ch)) width = static_cast<int>(static_cast<float>(T.size) * 0.85f);
 
     if (cls == kCharOpen || (rules.plainQuotesNest && ch == 0x275b)) {
         if (T.openDepth == 0) T.openSlot = T.slot;
@@ -1165,7 +1182,8 @@ TextLayoutRun::Next TextLayoutRun::fetch() {
     if (T.markSpaces && T.icons[0].first <= after && ch < T.icons[0].count + T.icons[0].first) T.markSpace = 0;
 
     need = static_cast<int16_t>(width);
-    if ((cls == kCharClose || (written() != 3 && cls == kCharStop)) && !half) need = T.size / 2;
+    if ((cls == kCharClose || (written() != 3 && cls == kCharStop)) && !half)
+        need = (rules.markNeedsHalfWidth ? static_cast<int16_t>(width) : T.size) / 2;
     if (ch == u'$') need = 0;
     else if ((isDash(ch) || ch == kTwoDots || ch == kThreeDots) && after == ch) spacing = 0;
     growWidth();
@@ -1554,6 +1572,9 @@ void TextLayoutRun::crushOpening() {
     if (ch == 0x300a) {
         width = T.size * 0x1e / 0x34;
         crop = static_cast<int8_t>(fontSize * 0x16 / 0x34);
+    } else if (rules.ownBrackets && (ch == 0x300c || ch == 0x300e)) {
+        width = T.size * 0x14 / 0x30;
+        crop = static_cast<int8_t>(fontSize * 0x1c / 0x30);
     } else {
         width = T.size / 2;
         crop = static_cast<int8_t>(fontSize / 2);
@@ -1573,7 +1594,9 @@ void TextLayoutRun::narrowMarks() {
     if (stop && !half) {
         if (nextClass == kCharClose || nextClass == kCharStop || nextClass == kCharMiddleDot ||
             (cls == kCharStop && T.rubyState_ == 2))
-            width = ch == 0x300b ? size * 0x1e / 0x34 : size / 2;
+            width = ch == 0x300b                                              ? size * 0x1e / 0x34
+                    : rules.ownBrackets && (ch == 0x300d || ch == 0x300f) ? size * 0x12 / 0x30
+                                                                          : size / 2;
         if (cls == kCharClose && after == 0xff01) width = size - size * 8 / 0x18;
     }
     if (T.rubyState_ == 0 && (classOf(ch) == kCharMiddleDot || (written() == 3 && classOf(ch) == kCharStop))) {
@@ -1613,10 +1636,10 @@ void TextLayoutRun::narrowMarks() {
     }
     if (!stop) return;
     T.marks = cls == kCharStop ? 2 : 3;
-    if (T.justify == 0 || wide() != widthFound || half || T.stopped) return;
+    if (T.justify == 0 || wide() != (rules.markNeedsHalfWidth ? size : widthFound) || half || T.stopped) return;
     if (classOf(ch) == kCharStop && nextClass != kCharOpen && nextClass != 8 && nextClass != kCharStop &&
         nextClass != kCharMiddleDot) {
-        narrow(wide() - size * (ch == 0x3001 || ch == 0xff0c ? T.commaKeep : T.closeKeep) / 100);
+        narrow(wide() - size * (isComma(ch) ? T.commaKeep : T.closeKeep) / 100);
     } else if (nextClass != kCharOpen) {
         if (rules.roomBeforeQuestion && after == 0xff1f) {  // the question mark has room of its own at its left
             if (ch == 0x300d || ch == 0x300f) width = size * 0x4e / 100;
@@ -1707,11 +1730,12 @@ TextLayoutRun::Next TextLayoutRun::afterMark() {
     if (mark > 0 && T.justify != 0 && ((!T.afterMark && !T.markKept_) || (rules.afterMarkGives ? !isSpace(ch) : ch == kSpace)) && ch != u'$') {
         const int w = static_cast<int16_t>(width);
         const float full = static_cast<float>(w);
-        int amount;
-        if (written() == kTextJapanese) amount = static_cast<int>(full - full * 0.5f);
-        else if (startAtEntry != 0 && start0 == T.count) amount = static_cast<int>(full - full / 3.0f);
-        else amount = static_cast<int>(full - full * 0.25f);
-        addSqueeze(ch, T.count, amount, w);
+        const float kept = written() == kTextJapanese                     ? full * 0.5f
+                           : startAtEntry != 0 && start0 == T.count ? full / 3.0f
+                                                                    : full * 0.25f;
+        const int total = T.squeezeTotal_;
+        addSqueeze(ch, T.count, static_cast<int>(full - kept), w);
+        if (rules.totalCountsKept) T.squeezeTotal_ = static_cast<int>(static_cast<float>(total) + kept);
     }
     T.markKept_ = false;
     return Next::kGoOn;
@@ -1790,6 +1814,7 @@ TextLayoutRun::Next TextLayoutRun::nameMark() {
             T.lineIndent = -T.x;
             T.tabIndent = T.x;
             T.startX[slot] = -T.x;
+            T.roomOf[slot] = T.limit;
         }
         if (!T.separateName && !T.nameBeside) {
             const int next = classOf(after);
@@ -2012,7 +2037,7 @@ void TextLayoutRun::alignTag() {
                 if (c <= u'2') T.verticalAlign = c - u'0';
                 if (in.at() == u',') {
                     in.skip();
-                    if (digit()) T.verticalLines = in.number(0);
+                    if (digit() || (rules.minusInAlign && in.at() == u'-')) T.verticalLines = in.number(0);
                 }
             }
         }
@@ -2394,6 +2419,10 @@ int TextLayoutRun::splitRubyBase(int& keep, int& end) {
                 last.width = static_cast<int16_t>(last.size * 0x16 / 0x34);
                 last.srcWidth = static_cast<uint8_t>(last.size * 0x16 / 0x34);
                 less = last.size - last.width;
+            } else if (rules.ownBrackets && (c == 0x300d || c == 0x300f || c == 0xff09)) {
+                last.width = static_cast<int16_t>(last.size * (c == 0xff09 ? 0x12 : 0x14) / 0x30);
+                last.srcWidth = static_cast<uint8_t>(last.width);
+                less = last.size - last.width;
             } else {
                 less = last.size >> 1;
                 last.width = static_cast<int16_t>(less);
@@ -2719,12 +2748,13 @@ void TextLayoutRun::finish(bool textEnd) {
     }
     if (T.x != 0) T.x += g(T.count - 1).kern - lastSpacing;
     T.startX[static_cast<size_t>(T.slot)] = T.lineIndent;
+    T.roomOf[static_cast<size_t>(T.slot)] = T.limit;
     if (T.count > 0) {
         TextGlyph& last = g(T.count - 1);
         int full = last.size;
         if (rules.endMarkByFont) {  // the width the mark has when nothing narrowed it
             full = fontFor(last.size, last.ch).advanceOf(last.ch, rules.asOfThree(T.fonts_->language));
-            if (last.ch == 0x3001 || last.ch == 0xff0c) full = static_cast<int>(static_cast<float>(last.size) * 0.85f);
+            if (isComma(last.ch)) full = static_cast<int>(static_cast<float>(last.size) * 0.85f);
         }
         if (isStopMark(last.ch) && !isHalfWidth(last.ch) && last.width == full) {
             last.width = static_cast<int16_t>(last.size >> 1);
@@ -2803,7 +2833,9 @@ void TextLayoutRun::measureLines() {
             line.width = static_cast<int16_t>(line.width + gap);
             gap = 0;
             TextGlyph& glyph = glyphOf(line, n);
-            if (glyph.ch == kDash) {
+            const bool stays = rules.firstDashCounts && i == firstLine && n < start0;  // placed by the call before
+            if (stays) {
+            } else if (glyph.ch == kDash) {
                 if (dashes == 0 && glyph.width != glyph.size)
                     glyph.x = static_cast<int16_t>(glyph.x - glyph.size + glyph.width);
                 const int cell = fontFor(T.size, kDash).size;
@@ -2818,7 +2850,8 @@ void TextLayoutRun::measureLines() {
             } else {
                 dashes = 0;
             }
-            if (rules.emDashJoins && glyph.ch == kEmDash) {
+            if (stays) {
+            } else if (rules.emDashJoins && glyph.ch == kEmDash) {
                 const int full = advanceOf(fontFor(glyph.size, kEmDash), kEmDash);
                 if (emDashes == 0 && glyph.width != full) glyph.x = static_cast<int16_t>(glyph.x + glyph.width - full);
                 if (glyph.width > full) {
@@ -2849,6 +2882,7 @@ void TextLayoutRun::placeLine(TextLine& line, int index, int above) {
     const auto step = [](const TextGlyph& glyph) { return glyph.spacing + glyph.gap + (glyph.width - glyph.kern); };
     int box = T.width;
     if (shorter) box -= T.baseSize / 2;
+    if (rules.spreadsToOwnRoom) box = T.roomOf[slot];
     T.widest = std::max(T.widest, static_cast<int>(line.width));
     int w = line.width;
     const int start = T.startX[slot];
@@ -2869,8 +2903,10 @@ void TextLayoutRun::placeLine(TextLine& line, int index, int above) {
         w = box;
         x = static_cast<float>(left) + 0.0f;
     } else if (T.nameCount[slot] < 1 && start >= 0) {
-        line.width = static_cast<int16_t>(line.width + start);
-        w += start;
+        // in KOUSAI_TOSHI.exe an indented line that is too wide with its indent gets it twice
+        const int added = rules.spreadsToOwnRoom && T.indent != 0 && T.width < start + w ? 2 * start : start;
+        line.width = static_cast<int16_t>(line.width + added);
+        w += added;
     } else {
         if (T.nameCount[slot] < 1) {
             for (int at = 0; first < line.glyphs && static_cast<float>(at) < -x; ++first) {
@@ -2921,7 +2957,7 @@ void TextLayoutRun::placeLine(TextLine& line, int index, int above) {
 
     float share = static_cast<float>(box - w);
     int gaps = 0;
-    for (int n = first; n < line.glyphs - 1; ++n) {
+    for (int n = first; n < line.glyphs - (rules.lastGlyphCounts ? 0 : 1); ++n) {
         if (glyphOf(line, n).ch == kThreeDots)
             while (glyphOf(line, n + 1).ch == kThreeDots) ++n;
         const TextGlyph& glyph = glyphOf(line, n);
@@ -2984,11 +3020,11 @@ void TextLayoutRun::placeLine(TextLine& line, int index, int above) {
             (index != firstLine || n >= openIndex))
             x += add;
     }
-    joinDashes(line);
+    joinDashes(line, index == firstLine ? start0 : 0);
 }
 
 // Dashes in a row lose the soft ends of their pictures, so that they form one line.
-void TextLayoutRun::joinDashes(TextLine& line) {
+void TextLayoutRun::joinDashes(TextLine& line, int placed) {
     const int cut = T.baseSize > 0x23 ? 2 : 1;
     int run = 0, emRun = 0;
     for (int n = 0; n < line.glyphs; ++n) {
@@ -3012,8 +3048,11 @@ void TextLayoutRun::joinDashes(TextLine& line) {
             continue;
         }
         emRun = 0;
-        if (glyph.ch != kDash || n == 0 || glyph.ruby != 0 || glyphOf(line, n - 1).ch != kDash) {
-            run = 0;
+        if (glyph.ch != kDash || n == 0 || glyph.ruby != 0 || glyphOf(line, n - 1).ch != kDash ||
+            (rules.firstDashCounts && n < placed)) {
+            // KOUSAI_TOSHI.exe 0x1401a0490 counts a dash that has no dash before it too, except at the start of a line
+            const bool counts = rules.firstDashCounts && glyph.ch == kDash && n != 0 && glyph.ruby == 0 && n >= placed;
+            run = counts ? run + 1 : 0;
             continue;
         }
         TextGlyph& before = glyphOf(line, n - 1);
@@ -3135,6 +3174,7 @@ void TextLayout::create(int boxWidth, int lines, int capacity, int visibleLines)
     // The exe has 100 more than `capacity` and trusts that no line goes beyond them.
     pool_.assign(static_cast<size_t>(capacity) + 100, TextGlyph{});
     startX.assign(static_cast<size_t>(lines), 0);
+    roomOf.assign(static_cast<size_t>(lines), 0);
     nameCount.assign(static_cast<size_t>(lines), 0);
     rubyTemp_.assign(0x100, TextGlyph{});
     clear();
@@ -3159,6 +3199,7 @@ void TextLayout::clear() {
         l.height = static_cast<int16_t>(baseSize);
     }
     std::fill(startX.begin(), startX.end(), 0);
+    std::fill(roomOf.begin(), roomOf.end(), 0);
     std::fill(nameCount.begin(), nameCount.end(), 0);
     colour = baseColour;
     next_ = 0;

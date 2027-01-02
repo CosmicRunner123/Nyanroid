@@ -127,6 +127,8 @@ public:
         greyBox_ = greyBox;
         greyText_ = greyText;
     }
+    // The same but for the box of the grey ones, which stays. HarmoniaFHD.exe 0x1402e91a0, KOUSAI_TOSHI.exe 0x140353530.
+    void setTextColours(const std::array<uint32_t, 3>& text, const std::array<uint32_t, 3>& greyText) { text_ = text, greyText_ = greyText; }
     // The widths of a hint that is there, as add() takes them. LUNARiA.exe 0x14021bd30.
     void setWidths(int id, const std::array<int, kMostLanguages>& widths);
     // Everything a page can paint a row in; CARTAGRA.exe 0x1403baac0 and LUNARiA.exe 0x14034d270 write the fields themselves.

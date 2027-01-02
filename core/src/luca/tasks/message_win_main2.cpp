@@ -41,7 +41,6 @@ constexpr EngineVar kVarNoSystemMenu{26043};    // CARTAGRA.exe's: the system me
 constexpr EngineVar kVarMenusAnyTime{26037};    // the menus open while no message is on show, too
 
 constexpr double kRewindEvery = 12.0;  // frames a held key waits between two steps back: 0x1404a5530
-constexpr int kMenuSound = 2;          // of the system's sounds (0x140154f20 on 0x140f47140 with 2, 1.0, -1, 0)
 constexpr int kVoiceExtraWait = 6;     // the voice archives' value: ms
 constexpr int kEndsAlone = 0x78;       // frames, with variable 26002
 
@@ -66,7 +65,7 @@ bool stopsRunMode(int command) {
 // ---- small parts, written out in the exe wherever they are used -----------------------------------------------------
 
 // Sound 2 of the system's; CARTAGRA.exe 0x1400f4ec0 may play it on its second channel.
-void MessageWin::playMenuSound() { engine_.sound->playSystem(kMenuSound); }
+void MessageWin::playMenuSound() { engine_.sound->playSystem(engine_.sound->rules().openSound); }
 
 // This message is not one with the next: what was asked for can open now.
 bool MessageWin::stands() const { return marks.wait || !marks.cont || voiceFollows || choiceFollows; }

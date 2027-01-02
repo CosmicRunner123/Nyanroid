@@ -35,12 +35,21 @@ namespace nyan::luca {
 
 class Engine;
 
-// A text of the exe in its three languages (Japanese, English, Chinese): where its UTF-8 strings are, counted from the exe's
-// base; 0 = an empty one. Good for the build whose code was read only (LucaExe::knownBuild).
-struct ExeTexts {
-    uint32_t japanese = 0, english = 0, chinese = 0;
-    bool empty() const { return japanese == 0 && english == 0 && chinese == 0; }
-};
+// A text of the exe in its languages: where its UTF-8 strings are, counted from the exe's base; 0 = an empty one. Good for the
+// build whose code was read only (LucaExe::knownBuild).
+using ExeTexts = OptionWords;
+constexpr ExeTexts exeTexts(uint32_t japanese, uint32_t english, uint32_t chinese) { return {{japanese, english, chinese}}; }
+// Those of an exe that has no older one to go by: the addresses are its own (OptionWords::kOwn). Two Chinese ones in
+// planetarian_SnowGlobe.exe, with French before them.
+constexpr uint32_t ownText(uint32_t address) { return address == 0 ? 0 : address | OptionWords::kOwn; }
+constexpr ExeTexts ownTexts(uint32_t japanese, uint32_t english, uint32_t chinese) {
+    return {{ownText(japanese), ownText(english), ownText(chinese)}};
+}
+constexpr ExeTexts ownTexts(uint32_t japanese, uint32_t english, uint32_t french, uint32_t simplified, uint32_t traditional) {
+    return {{ownText(japanese), ownText(english), ownText(french), ownText(simplified), ownText(traditional)}};
+}
+// The string at such an address.
+std::string exeString(const ExeImage& exe, uint32_t where);
 
 // Where they differ in the pages of options_menu_pages.cpp.
 struct OptionsPagesRules {
@@ -50,6 +59,7 @@ struct OptionsPagesRules {
         int taller = 0;
         int textDown = 0;
         int englishDown = 0;   // an English text
+        bool atPage = false;   // the text begins where the rows do, not in the middle of the box (KOUSAI_TOSHI.exe)
     };
     NoteBox text2Note, mouseNote, systemNote;
     bool englishHigher = false;   // an English text also stands 2 of 1280 of the screen's width higher
@@ -70,6 +80,12 @@ struct OptionsPagesRules {
     int facesAcross = 0;          // so many side by side, the rest below them; 0 = all
     bool facesMayStand = false;   // a picture higher than wide has them one below the other
     int voiceNameWidth = 0, voiceChoicesWidth = 0;  // 0 = as on the other pages
+    int voiceRowHeight = 0, voiceRowGap = -1;       // 0, -1 = as on the other pages
+    int lastVoiceFace = 0;        // added to the number of the last character for its face
+    int mouseBoxHeight = 0, mouseBoxRadius = 0;     // OptionsPage::boxHeight, boxRadius of the page Mouse; 0 = the others'
+    // KOUSAI_TOSHI.exe has these for every page but Voice: OptionsPage::nameWidth, added to moreLeft and columnGap, backX and backY.
+    int pageNameWidth = 0, pageMoreLeft = 0, pageMoreGap = 0;
+    std::array<int, 2> pageBack{}, voiceBack{};
     int englishVoiceNarrower = 0; // OptionsPage::nameNarrower
     int trackDown = 0;            // OptionsPage::Row::trackDown of all sliders
     bool closerLines = false;     // a name of two lines has them closer together
@@ -118,11 +134,27 @@ struct OptionsMenuRules {
     std::array<std::array<int16_t, 9>, kMostLanguages> tabWidths{};
     int tabHeight = 60;
     bool tabsCutFromZero = false;            // the picture begins with the first tab, else with the screen's left edge
+    // A tab under the mouse: the light one with grey over it, or the picture `tabsPressed` as it is (HarmoniaFHD.exe 0x1402f53a0),
+    // or that while the list says the tab is touched (planetarian_SnowGlobe.exe 0x14031d450).
+    enum class TabHover { Grey, PressedUnderMouse, PressedWhenTouched } tabHover = TabHover::Grey;
+    ItemCut tabsStart{};                     // this part of `allTabs` once more on top of it (planetarian_SnowGlobe.exe 0x14030f040)
+    // KOUSAI_TOSHI.exe 0x140353530, 0x1403540c0: the tabs are written, each as wide as its text with this at both sides and beside.
+    struct TextTabs {
+        int size = 0;                        // 0 = they are pictures
+        std::array<int, 3> padding{}, wider{};
+        int top = 0;                         // from the rows' window without its margin
+        int lineHeight = 0;
+        uint32_t shown = 0, other = 0, grey = 0;
+    } textTabs;
+    int strip = 0;                           // the picture whose sides lie over the page while one slides in (KOUSAI_TOSHI.exe)
+    int namePicture = 0;                     // behind the selected row's name (KOUSAI_TOSHI.exe 0x140363070)
+    std::array<int, 2> sampleWindowNumbers{};  // the sample's window and what lies over it, by number (KOUSAI_TOSHI.exe)
     bool tabsStayDark = false;               // a tab under the mouse has the colours of the one that is shown
     enum class Turn {
         BesideRows,   // small ones at the edges of the screen. Kanon.exe 0x140302fe0, AIR.exe 0x140302260
         InMargin,     // in the middle between the rows and the edges, their light is another cut. LUNARiA.exe 0x140300130
         OwnPicture,   // the same with a picture of their own. CARTAGRA.exe 0x140365120
+        OwnPictures,  // each with its own, at turnBack and turnOn. KOUSAI_TOSHI.exe 0x140354830
     } turn = Turn::BesideRows;
     // The two turn buttons, back and on: where they stand before INIT moves them (Kanon.exe 0x1405729e8, 0x140572a38), and
     // their parts of `sheet` at rest and under the pointer (0x140483b10 to 0x140483b2f).
@@ -131,6 +163,11 @@ struct OptionsMenuRules {
     // Turn::InMargin: where they stand if not in the middle of the margin, both from the left (0 = there); how strong they are at rest.
     int turnBackX = 0, turnOnX = 0, turnY = 0;
     int turnRestAlpha = 0xff;
+    std::array<int, 2> turnPictures{};       // Turn::OwnPictures
+    std::array<uint32_t, 2> hintColours{};   // instead of hintColour, top and bottom
+    // The hints' texts, the usable ones and the grey ones (GuideButtons::setTextColours); all 0 = as they are.
+    std::array<uint32_t, 3> hintText{}, hintGreyText{};
+    bool closeHintWidest = false;            // the hint to close is as wide in every language as in the widest
 
     // ---- what of this game's screen is written. false: onStart() fails with the list of what is missing.
     bool complete = false;
@@ -141,6 +178,7 @@ struct OptionsMenuRules {
     // ---- opening and closing
     bool swipeNeedsTop = false;              // a page that is scrolled down isn't closed by a swipe
     bool stopsRunningAtStart = false;        // skipping and going back end when it opens from the game
+    bool offersShownLanguages = false;       // the first row of Text 1 offers the languages that are switched on
     bool mouseTakesNoRow = false;            // with a mouse no row is selected when it opens
     bool shortcutsRow = false;               // on the page Basic a row opens the window for the shortcut menu
     bool aloneOverMessage = false;            // called by the message window it slides in alone
@@ -150,10 +188,11 @@ struct OptionsMenuRules {
         ExeTexts text;
         OptionsPagesRules::NoteBox box;
     };
+    int noteWidth = 0;                       // of the box; 0 = by the next one
     int noteNarrower = 0;                    // the box than the rows' window, of 1280 of the screen's width
     int noteTextNarrower = 0;                // the text than its box
-    std::array<int, kMostLanguages> noteSize{27, 27, 27};
-    int noteLineSpacing = 7;
+    std::array<int, kMostLanguages> noteSize{27, 27, 27, 27, 27};
+    std::array<int, kMostLanguages> noteLineSpacing{7, 7, 7, 7, 7};
     uint32_t noteTextColour = 0xff000000;
     std::array<Note, 5> basic;               // of the rows keepVoice, -, firstCursor, rumble, skipSpeed
     // The two rows for dragging; and for flicking when that jumps to choices, to jump points, or to both.
@@ -186,6 +225,14 @@ void cartagraDrawing(OptionsDrawing& look, Services& services, Image& knob);
 void optionsMenuRulesOfLunaria(OptionsMenuRules& rules);
 void optionsMenuRulesOfSummerPockets(OptionsMenuRules& rules);
 void optionsMenuRulesOfLoopers(OptionsMenuRules& rules);
+// HarmoniaFHD.exe's, planetarian_SnowGlobe.exe's and KOUSAI_TOSHI.exe's, with `look` (options_menu_newer.cpp), and those of the
+// pages of options_menu_pages.cpp.
+void optionsMenuRulesOfHarmonia(OptionsMenuRules& rules);
+void optionsMenuRulesOfSnowGlobe(OptionsMenuRules& rules);
+void optionsMenuRulesOfKousai(OptionsMenuRules& rules);
+void optionsPagesRulesOfHarmonia(OptionsPagesRules& rules);
+void optionsPagesRulesOfSnowGlobe(OptionsPagesRules& rules);
+void optionsPagesRulesOfKousai(OptionsPagesRules& rules);
 
 class OptionsMenu : public Task {
 public:
@@ -314,6 +361,12 @@ private:
     void tellParent();
     bool helpOpen() const;                        // 0x140583aa8, which the port keeps in every page
     int jumpGoal();                               // variable 30003 as 0x14008fa90 reads it
+    // KOUSAI_TOSHI.exe (options_menu_newer.cpp)
+    void setKousaiDrawing();                      // the hooks INIT 0x140355c10 puts into the rows' drawing
+    void addTextTabs();                           // in 0x140353530
+    void drawTextTab(const ItemSelect::Item& item);   // 0x1403540c0
+    void placeTurnPictures();                     // 0x140354830
+    void drawStripSides();                        // in 0x140355980
     void setCartagraDrawing();                    // the hooks CARTAGRA.exe's INIT puts into the rows' drawing
 
     Engine& engine_;
@@ -330,6 +383,8 @@ private:
     PicturePointer<> picturePreview_;       // +0x1130
     std::array<PicturePointer<>, 2> sampleWindows_;  // CARTAGRA.exe +0x1230, +0x1268
     int sampleWindowShown_ = -1;            // which of them sample_ has
+    PicturePointer<> strip_, namePicture_;  // KOUSAI_TOSHI.exe +0x1000, +0x3298
+    std::array<PicturePointer<>, 2> turnPictures_;  // KOUSAI_TOSHI.exe: locals of 0x140354830
     PicturePointer<> turnPicture_;          // only CARTAGRA.exe: of the turn buttons
     Image sheet_;                           // 0x140bf2b60, a global
     Image knob_;                            // CARTAGRA.exe +0x3398

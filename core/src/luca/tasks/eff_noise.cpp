@@ -1,7 +1,10 @@
 #include "nyan/luca/tasks/eff_noise.hpp"
 
+#include "../siglus_parts.hpp"
+#include "nyan/luca/context.hpp"
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/game_files.hpp"
+#include "nyan/luca/tasks/script.hpp"
 
 namespace nyan::luca {
 
@@ -126,7 +129,8 @@ constexpr std::array<int16_t, EFFNoise::kMoments + 1> kFirst = {
 };
 }  // namespace
 
-EFFNoise::EFFNoise(Engine& engine, int sheet) : ImageLinkedTask(engine), sheet_(sheet), list_(engine) {}
+EFFNoise::EFFNoise(Engine& engine, int sheet, int dimScript)
+    : ImageLinkedTask(engine), sheet_(sheet), dimScript_(dimScript), list_(engine) {}
 
 std::span<const EFFNoise::Piece> EFFNoise::moment(float time) {
     const auto number = static_cast<size_t>(static_cast<int>(time * 0.5f) % kMoments);
@@ -147,6 +151,7 @@ void EFFNoise::main() {
         for (const Piece& piece : moment(time)) {
             Image& picture = *pictures_[next++];
             picture.setPart(piece.x, piece.y, piece.u, piece.v, piece.width, piece.height);
+            if (dimScript_ >= 0) siglus::setStrength(picture, engine_.script().context().scriptNumber() == dimScript_ ? 0x80 : 0xff);
             picture.show();
         }
         time = static_cast<float>(static_cast<double>(time) + engine_.motion.step);

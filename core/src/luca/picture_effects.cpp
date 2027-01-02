@@ -43,7 +43,7 @@ EffectRules effectRulesFor(LucaGame game) {
     switch (game) {
     case LucaGame::LittleBusters: r.early = r.framesAreSine = true; break;
     case LucaGame::Unknown:
-    case LucaGame::Harmonia:  // UNREAD
+    case LucaGame::Harmonia:  // HarmoniaFHD.exe 0x14011cf40, 0x140111be0, 0x1401e4cd0
     case LucaGame::Kanon: r.wavesWithoutLengthTurnPage = true; break;
     case LucaGame::Lunaria:
     case LucaGame::Loopers:  // not checked in LOOPERS.exe
@@ -54,7 +54,17 @@ EffectRules effectRulesFor(LucaGame game) {
         r.faceMaskOpen = 300;
         r.setsMaskWidth = true;
         break;
-    case LucaGame::SnowGlobe:  // UNREAD
+    case LucaGame::SnowGlobe:
+        // planetarian_SnowGlobe.exe: the masks (0x140126020, 0x140127070) and the transition (0x1401f7c60) are CARTAGRA.exe's, and the
+        // soft edges start at the source corner (0x14011a020, 0x14011a2d0); but extra parts may lie outside the screen (0x140127b60), and
+        // the frames fade by a parabola (0x14011c2f0). The window has no mask for its faces.
+        r.maskPlaces = EffectRules::MaskPlaces::Cartagra;
+        r.mergedShakes = EffectRules::MergedShakes::OffWhenBig;
+        r.bigMasks = true;
+        r.maskTaskKind = 7;
+        r.softEdgesFromSource = true;
+        r.setsMaskWidth = true;
+        break;
     case LucaGame::Air:
         r.maskPlaces = EffectRules::MaskPlaces::Air;
         r.mergedShakes = EffectRules::MergedShakes::Off;
@@ -64,7 +74,9 @@ EffectRules effectRulesFor(LucaGame game) {
         r.slats = true;
         r.wavesWithoutLengthTurnPage = true;
         break;
-    case LucaGame::KousaiToshi:  // UNREAD but for the faces' mask (0x1403a7df0)
+    // KOUSAI_TOSHI.exe: masks 0x140159520, 0x14015a880, parts 0x14015b3a0, wipes 0x14014cf90 to 0x140150780, transition 0x140225ac0, the
+    // faces' mask 0x1403a7df0. Its kinds 44 and 45 (0x140222a60) have no code here; no script of the game uses them.
+    case LucaGame::KousaiToshi:
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:
         r.maskPlaces = EffectRules::MaskPlaces::Cartagra;
@@ -77,7 +89,8 @@ EffectRules effectRulesFor(LucaGame game) {
         r.softEdgesFromSource = true;
         // Data: 0x140155f70 and 0x140156770 are as long as Kanon.exe's (2041, 2091 bytes; CARTAGRA.exe's 2108, 2102); the three soft edges
         // (0x140153910, 0x140153bc0, 0x140153eb0) are longer than Kanon.exe's by what CARTAGRA.exe's start needs.
-        r.framesAreSine = game != LucaGame::SummerPocketsRB;
+        r.framesAreSine = game == LucaGame::Cartagra;  // KOUSAI_TOSHI.exe 0x14014f2a0, 0x14014fa90: a parabola
+        r.mergedIsPlain = r.mosaicFadesApart = game == LucaGame::KousaiToshi;
         r.setsMaskWidth = true;
         break;
     }
@@ -402,7 +415,8 @@ void PictureEffects::drawMasked(const EffectPicture& picture, const std::array<u
     const float left = q.u / tw, right = (q.sourceWidth + q.u) / tw, top = q.v / th, bottom = (q.sourceHeight + q.v) / th;
     const float maskLeft = q.maskU / mw, maskRight = (q.maskWidth + q.maskU) / mw;
     const float maskTop = q.maskV / mh, maskBottom = (q.maskHeight + q.maskV) / mh;
-    const uint32_t amounts = picture.params.amounts(), color2 = picture.params.color2;
+    const uint32_t amounts = rules_.mergedIsPlain && merged.render ? DrawParams{}.amounts() : picture.params.amounts();
+    const uint32_t color2 = picture.params.color2;
     const float z = canvas.baseZ();
     const uint32_t at = canvas.allocate(4 * sizeof(AlphaMaskVertex));
     canvas.put(at, AlphaMaskVertex{q.x, q.y, z, left, top, maskLeft, maskTop, colors[0], amounts, color2});
@@ -1634,13 +1648,17 @@ void Transition::drawOver(const TransitionState& state, const TransitionScene& s
         else
             first_.draw(truncated(std::fabs(sine(std::fabs(sine(left * kPi / 510.0f)) * kPi * 0.5f)) * 255.0f));
         break;
+    case 40:
+    case 41:
+        if (lasts || !effects_.rules().mosaicFadesApart) capture_.draw(faded);
+        break;
     case 44:
         if (effects_.rules().slats) {
             slats(state);
             break;
         }
         [[fallthrough]];
-    default: capture_.draw(faded); break;  // a plain fade: also 0, 6, 38 to 41 and every unknown number
+    default: capture_.draw(faded); break;  // a plain fade: also 0, 6, 38, 39 and every unknown number
     }
 }
 

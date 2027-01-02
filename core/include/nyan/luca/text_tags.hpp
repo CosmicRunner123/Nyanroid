@@ -40,6 +40,8 @@ struct TextRules {
     bool commaPairs = false;
     // Seven pairs of Latin letters and six of kana that were added or changed (0x140153ce0, 0x1401597d0).
     bool laterPairs = false;
+    // KOUSAI_TOSHI.exe: another table for kana, and three Latin pairs more (0x1401325f0, 0x14012cb00).
+    bool ownKana = false;
     // Size 47 is in the lists.
     bool size47 = false;
     // Nothing between two U+2014, as between two U+2015.
@@ -61,6 +63,20 @@ struct TextRules {
     bool quoteOnlyFirst = false;
     // A closing bracket is counted when it is put into the line, not whenever it is read.
     bool quoteClosesOnOutput = false;
+    // HarmoniaFHD.exe 0x14015fb10, 0x14016bfa0: a comma gives way like any other mark, and as much as a full stop, and is
+    // as wide as one; elsewhere it has 0.85 of its size.
+    bool commaIsStop = false;
+    // HarmoniaFHD.exe 0x14015fb10: the sum of what a line can give counts what a space behind ! or ? keeps, not what it gives.
+    bool totalCountsKept = false;
+    // KOUSAI_TOSHI.exe 0x1401a0490: brackets have widths of their own where they are cut, and the last character of a
+    // line counts as a place where the line can be drawn apart.
+    bool ownBrackets = false, lastGlyphCounts = false, firstDashCounts = false;
+    // There a line is spread to the room it had when it was filled, not to the text's width.
+    bool spreadsToOwnRoom = false;
+    bool minusInAlign = false;  // there $A(...) may have a minus before its third number
+    // There too: a text that goes on behind ! or ? gets its space in Chinese as well, and a closing mark at the end of a
+    // line needs half its own width, not half the size of the letters, and only marks as wide as the letters give way.
+    bool spaceInChineseToo = false, markNeedsHalfWidth = false;
     // A comma that is the only one to give way gives way with the others.
     bool loneCommaGives = false;
     // A wrapped line that got no character is gone on with, even when it has a width.
@@ -119,7 +135,10 @@ struct TextRules {
     bool early = false;
 
     static TextRules kanon();
+    static TextRules harmonia();
     static TextRules cartagra();
+    static TextRules snowGlobe();
+    static TextRules kousaiToshi();
     static TextRules lunaria();
     static TextRules air();
     static TextRules summerPockets();
@@ -167,7 +186,7 @@ bool isFullAlnum(char32_t c);
 int lineStartLevel(char32_t c, const TextRules& rules = {});
 
 // 1 for characters that may not end a line (Kanon.exe table 0x14108e170).
-int lineEndLevel(char32_t c);
+int lineEndLevel(char32_t c, const TextRules& rules = {});
 
 // True when Shift-JIS has the character with a two-byte code above 0x829A, which leaves out symbols and full-width
 // digits and letters. (Kanon.exe asks its table 0x140593b60.)

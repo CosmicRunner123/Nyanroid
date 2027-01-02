@@ -2069,7 +2069,7 @@ bool ScriptCommands::sceneCommand(Context& c) {
             if (centreY == 0x7ffc) centreY = static_cast<int>(engine_.files->value(FileKind::Images, image_value::kHeight, id));
             if (centreY == 0x7ffb) centreY = static_cast<int>(engine_.files->value(FileKind::Images, image_value::kHeight, id) / 2);
         }
-        const int delay = in.i16(), easing = in.s8(), live = in.s8(), centreMode = in.s8(kUnset);
+        const int delay = in.i16(), easing = in.s8(), live = in.s8(), centreMode = in.s8(engine_.images->rules.zoomCentresFromOne ? 1 : kUnset);
         scale(c, group, index, frames, x, y, thereAndBack, mode, centreX, centreY, delay, easing, live, centreMode);
         return true;
     }

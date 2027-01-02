@@ -84,7 +84,7 @@ OptionsPage::Row& OptionsPage::placeRow(Row& row) {
 }
 
 // Where the choices begin, as every maker below works it out for itself.
-int OptionsPage::namesEnd() const { return nameWidth + layout.columnGap + layout.viewLeft; }
+int OptionsPage::namesEnd() const { return nameWidth + columnGap + layout.viewLeft + moreLeft; }
 
 // Kanon.exe 0x14004d600, CARTAGRA.exe 0x140058030, LUNARiA.exe 0x14004df20, AIR.exe 0x14004d880.
 OptionsPage::Row& OptionsPage::addChoices(const TextLooks& nameLook, const TextLooks& choiceLook, const Texts& name, const Texts& help, int count,

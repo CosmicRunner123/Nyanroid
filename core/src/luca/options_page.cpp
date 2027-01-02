@@ -11,7 +11,7 @@ namespace nyan::luca {
 namespace {
 
 // What the system sounds stand for on a page.
-constexpr int kBackSound = 2, kMoveSound = 3, kValueSound = 6;
+constexpr int kMoveSound = 3, kValueSound = 6;
 constexpr int kVoiceChosen = 0x14, kVoiceVolume = 0x15;
 constexpr int kBarArea = 0xcd;
 
@@ -53,11 +53,23 @@ void OptionsLayout::place(int screenWidth, int screenHeight) {
 OptionsPageRules optionsPageRulesFor(LucaGame game) {
     OptionsPageRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:
+            // HarmoniaFHD.exe: the step 0x14003e810, the drawing 0x1400454b0, the slider 0x14004fce0, compared with Kanon.exe's
+            rules.knobTakesTap = false;
+            rules.showsLastRow = false;
+            rules.opensWithoutRows = true;
+            rules.drawnChoiceBox = true;  // 0x14004b0e0
+            rules.fixedBarEnds = true;
+            break;
         case LucaGame::Kanon:
             rules.knobTakesTap = false;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:
+            // planetarian_SnowGlobe.exe: the step 0x1400414b0, the drawing 0x140048f20, the slider 0x140053200, compared with AIR.exe's
+            rules.stillMouseIsQuiet = true;
+            rules.opensWithoutRows = true;
+            rules.drawnChoiceBox = true;
+            break;
         case LucaGame::Air:
             rules.stillMouseIsQuiet = true;
             break;
@@ -66,7 +78,7 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
             rules.opensWithoutRows = true;  // Data: slot 3 (0x140081a90) is as long as CARTAGRA.exe's, 695 bytes; Kanon.exe's has 996
             rules.drawnChoiceBox = true;   // guess: its sheet's plate is one flat colour with round corners
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x140075810, 0x14007cdf0, 0x14007c6f0, compared with CARTAGRA.exe's
         case LucaGame::Cartagra:
             rules.opensWithoutRows = true;
             rules.rollsByTime = true;
@@ -105,7 +117,8 @@ OptionsPageRules optionsPageRulesFor(LucaGame game) {
 
 // Kanon.exe 0x14003ec10.
 OptionsPage::OptionsPage(Services& services, Host& host, const OptionsLayout& placed)
-    : hints(services), layout(placed), nameWidth(placed.nameWidth), choicesWidth(placed.choicesWidth),
+    : hints(services), layout(placed), nameWidth(placed.nameWidth), choicesWidth(placed.choicesWidth), columnGap(placed.columnGap), boxHeight(placed.look.boxHeight),
+      boxRadius(placed.look.boxRadius),
       rowHeight(placed.rowHeight), rowGap(placed.rowGap), nextY(placed.viewTop), arrowLeft(services), arrowRight(services),
       icons(services), services_(services), host_(host) {
     rules = optionsPageRulesFor(services.game);
@@ -156,7 +169,7 @@ void OptionsPage::prepareDraw() {
     rowAreasExact_.unlink();
     for (const auto& row : rows_) {
         if (row->hidden()) continue;
-        const float width = number(nameWidth + layout.columnGap), left = number(layout.viewLeft);
+        const float width = number(nameWidth + columnGap), left = number(layout.viewLeft + moreLeft);
         rowAreas_.add(row->index, {left, number(row->y - rowGap), width, number(row->height + rowGap)});
         rowAreasExact_.add(row->index, {left, number(row->y), width, number(row->height)});
     }
@@ -200,6 +213,11 @@ void OptionsPage::light(int units) { selectedSince = services_.motion.time - sta
 
 void OptionsPage::sound(int id) {
     if (services_.sound != nullptr) services_.sound->system().play({.id = id});
+}
+
+// The sound of whatever opens (SoundRules::openSound).
+void OptionsPage::openingSound() {
+    if (services_.sound != nullptr) sound(services_.sound->rules().openSound);
 }
 
 // Kanon.exe 0x14003e9b0.
@@ -564,7 +582,7 @@ void OptionsPage::followMouse() {
     const Mouse& mouse = services_.input->mouse;
     const OptionsLayout& l = layout;
     const auto overRows = [&](float x, float y) {
-        return number(l.viewLeft) <= x && x < number((extraWidth - insetRight) + choicesWidth + nameWidth + l.columnGap) &&
+        return number(l.viewLeft) <= x && x < number((extraWidth - insetRight) + choicesWidth + nameWidth + columnGap) &&
                number(l.viewTop) <= y && y < number((l.viewTop - insetBottom) + l.outerHeight);
     };
     const auto select = [&](int index) {
@@ -1004,7 +1022,7 @@ void OptionsPage::askForDefaults() {
     asked = true;
     for (const auto& row : rows_) *row->value = row->before;
     host_.settingsChanged();
-    if (!hints.pressed(kDefaults)) sound(kBackSound);
+    if (!hints.pressed(kDefaults)) openingSound();
     if (host_.askForDefaults()) {
         // Kanon.exe 0x140093890: whatever lies among the settings gets what it was at the first start.
         const Options& start = host_.startValues();
@@ -1033,7 +1051,7 @@ void OptionsPage::help() {
     if (host_.hasHelp()) {
         helpOpen = true;
         busy = true;
-        if (!hints.pressed(kHelp)) sound(kBackSound);
+        if (!hints.pressed(kHelp)) openingSound();
         host_.openHelp(helpPage[0]);
         busy = false;
     } else if (selected >= 0 && !rules.pageHasActions) {

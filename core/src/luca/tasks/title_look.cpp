@@ -5,6 +5,7 @@
 #include "nyan/luca/engine.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/image_list.hpp"
+#include "nyan/luca/save_stream.hpp"
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/script_file.hpp"
 #include "nyan/luca/script_vm.hpp"
@@ -43,6 +44,17 @@ void TitleLook::forgetPlace() {
 void TitleLook::setPlace(int page, int item) {
     title_.place.page = page;
     title_.place.item = item;
+}
+
+void TitleLook::writePlace(SaveWriter& out) {
+    ItemSelect& list = title_.list;
+    out.u8(static_cast<uint32_t>(list.page));
+    out.u8(static_cast<uint32_t>(list.pages.empty() ? -1 : list.cursorItem()));
+}
+
+void TitleLook::readPlace(SaveReader& in) {
+    const int page = in.i8();
+    setPlace(page, in.i8());
 }
 
 void TitleLook::coverReady() {
@@ -94,7 +106,7 @@ ItemSelect::Item& TitleLook::add(ItemSelect::Page& page, const Image* sheet, con
 
 std::unique_ptr<TitleLook> titleLookFor(TitleMenu& title) {
     switch (title.engine().game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return kousaiTitleLook(title);
         case LucaGame::Cartagra: return cartagraTitleLook(title);
         case LucaGame::Lunaria: return lunariaTitleLook(title);
         case LucaGame::SnowGlobe: return planetTitleLook(title);

@@ -73,8 +73,26 @@ struct SkipEndRules {
     // CARTAGRA.exe: it is there for the fastest skip mode, too. A click ends them only after the frame's tasks have run, and may open
     // the system menu then; it doesn't count on a button of the message window, nor over a choice of the game's own.
     bool clickEndsLater = false;
+    // HarmoniaFHD.exe 0x1402a1300 and KOUSAI_TOSHI.exe 0x1402f2c40: the second block is not there. planetarian_SnowGlobe.exe
+    // 0x1402bfad0: only a flick to the side or one of the two jumps ends the mode that is asked for.
+    enum class Asked { AnyKey, Jumps, Never } askedEnds = Asked::AnyKey;
 
     static SkipEndRules kanon() { return {}; }
+    static SkipEndRules harmonia() {
+        SkipEndRules rules;
+        rules.askedEnds = Asked::Never;
+        return rules;
+    }
+    static SkipEndRules snowGlobe() {
+        SkipEndRules rules = lunaria();
+        rules.askedEnds = Asked::Jumps;
+        return rules;
+    }
+    static SkipEndRules kousaiToshi() {
+        SkipEndRules rules = lunaria();
+        rules.askedEnds = Asked::Never;
+        return rules;
+    }
     // LITBUS_WIN32.exe 0x507970, 0x5089c0 to 0x508ab9: the actions 5 and 7, and it has no second block: its key switches skipping on
     // at once.
     static SkipEndRules littleBusters() { return {false, false, {Action::SkipSwitch, Action::RewindSwitch}, false, {}, false}; }
@@ -91,12 +109,13 @@ struct SkipEndRules {
 
 SkipEndRules skipEndRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return SkipEndRules::kousaiToshi();
+        case LucaGame::Harmonia: return SkipEndRules::harmonia();
         case LucaGame::Cartagra: return SkipEndRules::cartagra();
         case LucaGame::SummerPocketsRB: return SkipEndRules::cartagra();  // not checked in SummerPocketsRB.exe
         case LucaGame::Lunaria: return SkipEndRules::lunaria();
         case LucaGame::Loopers: return SkipEndRules::lunaria();  // not checked in LOOPERS.exe. guess: the nearest in age
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return SkipEndRules::snowGlobe();
         case LucaGame::Air: return SkipEndRules::air();
         case LucaGame::LittleBusters: return SkipEndRules::littleBusters();
         default: return SkipEndRules::kanon();
@@ -120,29 +139,15 @@ std::shared_ptr<ScriptLibrary> openScripts(const GameFiles& files) {
 
 MotionRules motionRulesOf(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return MotionRules::kousaiToshi();
         case LucaGame::Cartagra: return MotionRules::cartagra();
         case LucaGame::SummerPocketsRB: return MotionRules::summerPockets();
         case LucaGame::Lunaria: return MotionRules::lunaria();
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return MotionRules::snowGlobe();
         case LucaGame::Air: return MotionRules::air();
         case LucaGame::Loopers: return MotionRules::loopers();
         case LucaGame::LittleBusters: return MotionRules::littleBusters();
-        default: return MotionRules::kanon();
-    }
-}
-
-ScriptDialect dialectFor(LucaGame game) {
-    switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
-        case LucaGame::Cartagra: return ScriptDialect::cartagra();
-        case LucaGame::SummerPocketsRB: return ScriptDialect::summerPockets();
-        case LucaGame::Lunaria: return ScriptDialect::lunaria();
-        case LucaGame::SnowGlobe:  // UNREAD
-        case LucaGame::Air: return ScriptDialect::air();
-        case LucaGame::Loopers: return ScriptDialect::loopers();
-        case LucaGame::LittleBusters: return ScriptDialect::littleBusters();
-        default: return ScriptDialect::kanon();
+        default: return MotionRules::kanon();  // HarmoniaFHD.exe 0x1402d4f80, 0x140140900, 0x140150b50 too
     }
 }
 
@@ -372,8 +377,16 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
         return (s.set.saveLoad && s.set.saveLoad->startedWithParents()) || (s.set.messageLog && s.set.messageLog->startedWithParents());
     };
     // CARTAGRA.exe 0x1401b43f0 to 0x1401b446d.
-    sound->vibrates = [&rumble = *s.rumble] {
-        if (!rumble.running()) rumble.start(10, 0, 0, 0, true, false);
+    sound->vibrates = [this, &rumble = *s.rumble, byVariables = sound->rules().voiceVibratesByVariables](bool voice, bool gain) {
+        int delay = 0, length = 0;
+        if (voice && byVariables) {  // KOUSAI_TOSHI.exe 0x140192b68 to 0x140192cb0
+            Context& context = script().context();
+            delay = static_cast<int>(context.read(30026)) * 60 / 1000;
+            length = static_cast<int>(context.read(30027)) * 60 / 1000;
+            context.write(30026, 0);
+            context.write(30027, 0);
+        }
+        if (gain && !rumble.running()) rumble.start(std::max(length, 10), 0, 0, delay, true, false);
     };
     // Kanon.exe's cDefine puts it into 0x1414ee778.
     GuideButtons::widthHook() = exe && identifyExe(*exe).knownBuild ? GuideButtons::widthHookOf(game, *exe) : GuideButtons::WidthHook{};
@@ -430,7 +443,7 @@ Engine::Engine(EngineSetup setup) : state_(std::make_unique<State>(*this)) {
     std::shared_ptr<ScriptLibrary> scripts = openScripts(*files);
     VariableCounts counts;
     if (const std::optional<int> id = files->find(FileKind::Scripts, "_varnum")) counts = VariableCounts::parseFor(game, files->read(FileKind::Scripts, *id));
-    s.machine = std::make_unique<ScriptMachine>(std::move(scripts), dialectFor(game), counts, *s.commands, width, height);
+    s.machine = std::make_unique<ScriptMachine>(std::move(scripts), ScriptDialect::forGame(game), counts, *s.commands, width, height);
     s.machine->boot();
     std::vector<std::u16string> namesWithoutFile;
     if (systemDataRulesFor(game).defaultNames) {
@@ -574,6 +587,15 @@ void Engine::State::endSkipByInput() {
         if (skipEnd.fastestRewind) marks.fastestRewind = false;
         useTap();
         useKeys(skipEnd.runningUses, skipEnd.usesDecideAndCancel ? bit(Key::Decide) | bit(Key::Cancel) : 0);
+    }
+    if (skipEnd.askedEnds == SkipEndRules::Asked::Never) return;
+    if (skipEnd.askedEnds == SkipEndRules::Asked::Jumps) {
+        if (marks.skipAsked && (pointers.flicksRight() || pointers.flicksLeft() || keys.isPressed(Action::JumpForward) ||
+                                keys.isPressed(Action::JumpBackward))) {
+            marks.skipAsked = false;
+            useTap();
+        }
+        return;
     }
     if (!marks.skipAsked && !(skipEnd.clickEndsLater && marks.fastestSkip)) return;
     // Only while the message window or the script has the input (Kanon.exe 0x1400c74f0 of each).

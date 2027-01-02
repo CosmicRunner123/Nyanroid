@@ -296,7 +296,7 @@ constexpr int kTwoFingersRow = 4;     // of the page Touch: the row the hint for
 // Pad B, Escape and X (0x4000800004000).
 constexpr uint64_t kClose = bits(Key::Cancel, Key::Escape, Key::X);
 
-constexpr ExeTexts at(uint32_t japanese, uint32_t english, uint32_t chinese) { return {japanese, english, chinese}; }
+constexpr ExeTexts at(uint32_t japanese, uint32_t english, uint32_t chinese) { return exeTexts(japanese, english, chinese); }
 
 Services& checked(Engine& engine) {
     if (!engine.tasks) fail("Luca System: the options without a task list");
@@ -346,7 +346,7 @@ void rulesOfKanonAndAir(OptionsMenuRules& r) {
     r.noteNarrower = 0;
     r.noteTextNarrower = 28;
     r.noteSize = {27, 27, 27};
-    r.noteLineSpacing = 7;
+    r.noteLineSpacing = {7, 7, 7};
     r.noteTextColour = 0xff000000;
     r.notePad = 12;
     r.noteGap = 7;
@@ -365,7 +365,9 @@ void rulesOfKanonAndAir(OptionsMenuRules& r) {
 OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
     OptionsMenuRules r;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: optionsMenuRulesOfHarmonia(r); break;
+        case LucaGame::SnowGlobe: optionsMenuRulesOfSnowGlobe(r); break;
+        case LucaGame::KousaiToshi: optionsMenuRulesOfKousai(r); break;
         case LucaGame::Kanon:
             rulesOfKanonAndAir(r);
             r.look = lookOfKanon;
@@ -396,7 +398,6 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.otherWindowEnd = at(0x49b0a0, 0x49b0c0, 0x49b0a0);
             r.complete = true;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rulesOfKanonAndAir(r);
             r.look = lookOfAir;
@@ -443,7 +444,6 @@ OptionsMenuRules optionsMenuRulesFor(LucaGame game) {
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfLunaria(layout, list, foot); };
             optionsMenuRulesOfLunaria(r);
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:
             r.look = [](OptionsLayout& layout, ItemSelect::OptionsLook& list, int, int foot) { lookOfCartagra(layout, list, foot); };
             optionsMenuRulesOfCartagra(r);
@@ -502,15 +502,19 @@ void OptionsMenu::furnish(ItemSelect& list) {
     list.makeOptionsPage = [this] { return std::make_unique<OptionsPage>(engine_, *host_, layout_); };
 }
 
+std::string exeString(const ExeImage& exe, uint32_t where) {
+    const bool own = (where & OptionWords::kOwn) != 0;
+    return exe.string((kBase + (where & ~OptionWords::kOwn)) | (own ? ExeImage::kHere : 0));
+}
+
 OptionsPage::Texts OptionsMenu::words(const ExeTexts& where) const {
     OptionsPage::Texts texts;
-    const std::array<uint32_t, 3> places{where.japanese, where.english, where.chinese};
-    for (size_t l = 0; l < places.size(); ++l)
-        if (places[l] != 0) texts[l] = utf8ToUtf16(engine_.exe->string(kBase + places[l]));
+    for (size_t l = 0; l < texts.size(); ++l)
+        if (where.at[l] != 0) texts[l] = utf8ToUtf16(exeString(*engine_.exe, where.at[l]));
     return texts;
 }
 
-std::string OptionsMenu::pictureName(uint32_t where) const { return engine_.exe->string(kBase + where); }
+std::string OptionsMenu::pictureName(uint32_t where) const { return exeString(*engine_.exe, where); }
 
 bool OptionsMenu::helpOpen() const {
     for (const auto& page : list_.optionsPages)
@@ -551,6 +555,7 @@ void OptionsMenu::init() {
     }
 
     if (rules.knob != 0) setCartagraDrawing();
+    if (rules.namePicture != 0) setKousaiDrawing();
 
     if (rules.childLanguageList) tasks().add(engine_.languageList(), "task::LanguageList");
     // Those the engine has (tasks/registry.cpp): CARTAGRA.exe 0x140365f80 has the first in place of the list of languages;
@@ -600,7 +605,7 @@ void OptionsMenu::onStart() {
     tasks().findActive();
     // (The exe reads the clock here and does nothing with it.)
     openPictures();
-    noteWidth_ = layout_.viewWidth - width * rules.noteNarrower / 0x500;  // LUNARiA.exe 0x1402ffb4b: 20 of 1280
+    noteWidth_ = rules.noteWidth != 0 ? rules.noteWidth : layout_.viewWidth - width * rules.noteNarrower / 0x500;  // LUNARiA.exe 0x1402ffb4b: 20 of 1280
 
     furnish(list_);
     makeBasicPage();
@@ -617,6 +622,21 @@ void OptionsMenu::onStart() {
     hints_.setUp(GuideButtons::kRight, true);
     hints_.add(kCloseHint, bit(Key::X), engine_.dialog().fixedText(FixedText::HintClose));
     if (rules.hintColour != 0) hints_.setColours(rules.hintColour, rules.hintColour);  // LUNARiA.exe 0x14021bbb0
+    if (rules.hintColours[0] != 0) hints_.setColours(rules.hintColours[0], rules.hintColours[1]);
+    if (rules.hintText[0] != 0) hints_.setTextColours(rules.hintText, rules.hintGreyText);
+    if (rules.closeHintWidest) {  // HarmoniaFHD.exe 0x1402e91a0, its end
+        const auto texts = engine_.dialog().fixedText(FixedText::HintClose);
+        int widest = 0;
+        for (int l = 0; l < languageCount(engine_.game); ++l) {
+            const int size = engine_.style->guide.size[static_cast<size_t>(l)];
+            const TextFont* font = engine_.fonts->find(size, l);
+            if (font != nullptr)
+                widest = std::max(widest, size + engine_.fonts->width(*font, static_cast<float>(size), texts[static_cast<size_t>(l)], l));
+        }
+        std::array<int, kMostLanguages> widths{};
+        widths.fill(widest);
+        hints_.setWidths(kCloseHint, widths);
+    }
     // The pages' own hints get the colours of this row (0x14021fd80, written out).
     for (const auto& page : list_.optionsPages) page->hints.copyColours(hints_);
 
@@ -648,18 +668,29 @@ void OptionsMenu::openPictures() {
         sample_.window.open(find(rules.sampleWindow));
         sample_.window.setPlace2(0, -1);
     }
+    if (rules.sampleWindowNumbers[0] != 0) sample_.window.open(rules.sampleWindowNumbers[0]);
+    if (rules.sampleWindowNumbers[1] != 0) sample_.windowOver.open(rules.sampleWindowNumbers[1]);
     if (Image* picture = rules.previewNumber != 0 ? pictures_.open(rules.previewNumber) : pictures_.open(longStepName(rules.preview))) picturePreview_ = pictures_.track(*picture);
 
     if (Image* picture = rules.backgroundName != 0 ? pictures_.open(pictureName(rules.backgroundName)) : pictures_.open(rules.background)) {
         background_ = pictures_.track(*picture);
         picture->show();
-        if (rules.backgroundName != 0) picture->setSize(width, height);  // CARTAGRA.exe 0x14016dfb0
+        // CARTAGRA.exe 0x14016dfb0, planetarian_SnowGlobe.exe 0x140118e60
+        if (rules.backgroundName != 0 || engine_.game == LucaGame::SnowGlobe) picture->setSize(width, height);
     }
     if (rules.allTabs != 0) {
         if (Image* picture = pictures_.open(rules.allTabs)) tabsShown_ = pictures_.track(*picture);
     }
+    if (rules.strip != 0) {
+        if (Image* picture = pictures_.open(rules.strip)) strip_ = pictures_.track(*picture), picture->hide();
+    }
+    if (rules.namePicture != 0) {
+        if (Image* picture = pictures_.open(rules.namePicture)) namePicture_ = pictures_.track(*picture), picture->hide();
+    }
     if (rules.tabs[0] != 0) {
         openTabsOfCartagra();
+    } else if (rules.tabsOver[0] == 0) {
+        // KOUSAI_TOSHI.exe's are written
     } else if (Image* picture = pictures_.open(rules.tabsOver[0])) {
         tabsOver_[0] = pictures_.track(*picture);
     }
@@ -667,6 +698,11 @@ void OptionsMenu::openPictures() {
         if (Image* picture = pictures_.open(rules.tabsPressed)) tabsPressed_ = pictures_.track(*picture);
     }
     if (tabsShown_) tabsShown_->show();
+    if (tabsShown_ && rules.tabsStart.w != 0) {
+        ImageRef& start = pictures_.add(*tabsShown_);
+        start.setSource(rules.tabsStart.x, rules.tabsStart.y, rules.tabsStart.w, rules.tabsStart.h);
+        start.show();
+    }
 
     layout_.place(width, height);  // 0x14003eaf0, which also forgets that a voice was tried (0x140583aac)
     for (const auto& page : list_.optionsPages) page->voiceTried = false;
@@ -679,6 +715,7 @@ void OptionsMenu::openPictures() {
 // the row of all tabs is one picture behind them. CARTAGRA.exe 0x1403641a0 has pictures of the tabs alone, at rest and shown,
 // for each language.
 void OptionsMenu::addTabs() {
+    if (rules.textTabs.size != 0) return addTextTabs();
     const bool ownPictures = rules.tabs[0] != 0;
     const Image* pressed = tabsPressed_.get();
     for (int language = 0; language < languageCount(engine_.game); ++language) {
@@ -715,6 +752,7 @@ void OptionsMenu::placeTurnButtons() {
         placeTurnButtonsOfCartagra();
         return;
     }
+    if (rules.turn == OptionsMenuRules::Turn::OwnPictures) return placeTurnPictures();
     const bool inMargin = rules.turn == OptionsMenuRules::Turn::InMargin;
     if (inMargin) placeTurnButtonsInMargin();
     std::vector<ItemSelect::ItemSource> buttons(2);
@@ -750,6 +788,8 @@ int OptionsMenu::shownTab() const {
 
 // Kanon.exe 0x14030ecd0, AIR.exe 0x140302100, LUNARiA.exe 0x14030dc30 (the same); CARTAGRA.exe 0x1403725b0 puts no grey over it.
 void OptionsMenu::drawTab(ItemSelect::Item& item) {
+    if (rules.textTabs.size != 0) return drawTextTab(item);
+    const bool pressedWhenTouched = rules.tabHover == OptionsMenuRules::TabHover::PressedWhenTouched;
     // Kanon.exe 0x140062070, CARTAGRA.exe 0x1400b4b90. A tab belongs to no page; only CARTAGRA.exe has tabs with a picture at rest,
     // and asks for that.
     const auto strength = [&] {
@@ -765,7 +805,12 @@ void OptionsMenu::drawTab(ItemSelect::Item& item) {
         item.over->draw(0xff);
         return;
     }
+    if (pressedWhenTouched && item.touched) {
+        if (item.pressed != nullptr) item.pressed->draw(0xff);
+        return;
+    }
     if (item.normal != nullptr) item.normal->draw(strength());
+    if (pressedWhenTouched) return;
     // Under the mouse, while the screen stands where it belongs, it is the light one with grey over it.
     const Input& input = *engine_.input;
     if (input.device != Device::Mouse) return;
@@ -774,6 +819,10 @@ void OptionsMenu::drawTab(ItemSelect::Item& item) {
         return;
     if (!hasFocus() || slide_.mover == nullptr) return;
     if (slide_.mover->y[static_cast<size_t>(slide_.pair)].value() != 0.0f) return;
+    if (rules.tabHover == OptionsMenuRules::TabHover::PressedUnderMouse) {
+        if (item.pressed != nullptr) item.pressed->draw(0xff);
+        return;
+    }
     if (item.over == nullptr) return;  // the exe would crash
     if (!rules.tabsStayDark) item.over->params.color2 = 0x80dcdcdc;
     item.over->draw(0xff);
@@ -894,6 +943,7 @@ void OptionsMenu::draw(DrawStep step) {
                                 utf8ToUtf16(pictureName(rules.plainTitle)));
         }
     }
+    drawStripSides();
     hints_.draw(0xff);
     listLook_.frame = sheet_.texture;  // 0x140bf2b60 is the sheet itself
     list_.draw(0xff);
@@ -910,7 +960,7 @@ void OptionsMenu::resetFields() {
 void OptionsMenu::expectLetters() {
     const int language = static_cast<int>(engine_.language);
     const auto expect = [&](const OptionRow::Letters& letters) {
-        if (const int size = language == 1 ? letters.englishSize : letters.size; size != 0) engine_.fonts->find(size, language);
+        if (const int size = textLooks(letters)[static_cast<size_t>(language)].size; size != 0) engine_.fonts->find(size, language);
     };
     for (const OptionRow& row : optionsTabRows(engine_.game, OptionsTab::Basic).rows) expect(row.nameLetters), expect(row.choiceLetters);
     engine_.fonts->find(rules.noteSize[static_cast<size_t>(language < int(kMostLanguages) ? language : 0)], language);
@@ -926,15 +976,16 @@ void OptionsMenu::setUpNote(LanguageTexts& note, int lines) {
         text.create(noteWidth_ - rules.noteTextNarrower, lines, engine_.style->keptLines * lines, lines);
         text.baseSize = rules.noteSize[static_cast<size_t>(l)];
         text.baseSpacing = 0;
-        text.lineSpacing = rules.noteLineSpacing;
+        text.lineSpacing = rules.noteLineSpacing[static_cast<size_t>(l)];
         text.baseColour = rules.noteTextColour;
     }
 }
 
-// In Kanon.exe 0x140305410, three times: the box is as high as the text in the current language, and the widest of the
-// three languages stands in its middle.
+// In Kanon.exe 0x140305410, three times: the box is as high as the text in the current language, and the widest of all
+// languages stands in its middle.
 void OptionsMenu::drawNote(OptionsPage& page, LanguageTexts& note, const OptionsPagesRules::NoteBox& how) {
-    const int widest = std::max({0, note[0].widest, note[1].widest, note[2].widest});
+    int widest = 0;
+    for (int l = 0; l < languageCount(engine_.game); ++l) widest = std::max(widest, note[l].widest);
     Text& text = note.current();
     drawNoteBox(page, text, text.textHeight(), widest, how);
 }

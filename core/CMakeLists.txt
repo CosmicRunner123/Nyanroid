@@ -289,6 +289,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/edit_box.cpp
   src/luca/tasks/eff_noise.cpp
   src/luca/tasks/harmonia_effects.cpp
+  src/luca/tasks/kousai_effects.cpp
     src/luca/tasks/planet_effects.cpp
   src/luca/tasks/harmonia_end_roll.cpp
   src/luca/tasks/end_roll900.cpp
@@ -402,6 +403,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/message_buttons.cpp
   src/luca/tasks/message_log.cpp
   src/luca/tasks/message_log_lines.cpp
+  src/luca/tasks/message_log_marked.cpp
   src/luca/tasks/message_log_wide.cpp
   src/luca/tasks/message_look.cpp
   src/luca/tasks/message_look_cartagra.cpp
@@ -428,11 +430,13 @@ add_library(nyan_core STATIC
   src/luca/tasks/options_menu.cpp
   src/luca/tasks/options_menu_cartagra.cpp
   src/luca/tasks/options_menu_lunaria.cpp
+  src/luca/tasks/options_menu_newer.cpp
   src/luca/tasks/options_menu_pages.cpp
   src/luca/tasks/page_render.cpp
   src/luca/tasks/registry.cpp
   src/luca/tasks/run_marks.cpp
   src/luca/tasks/save_data_man.cpp
+  src/luca/tasks/nine_cells.cpp
   src/luca/tasks/save_load.cpp
   src/luca/tasks/save_load_draw.cpp
   src/luca/tasks/save_load_early.cpp
@@ -461,6 +465,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/title_look_cartagra.cpp
   src/luca/tasks/title_look_data.cpp
   src/luca/tasks/title_look_harmonia.cpp
+  src/luca/tasks/title_look_kousai.cpp
   src/luca/tasks/title_look_kanon.cpp
   src/luca/tasks/title_look_lunaria.cpp
   src/luca/tasks/title_look_planet.cpp

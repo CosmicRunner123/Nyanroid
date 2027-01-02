@@ -90,7 +90,13 @@ struct SaveLoadRules {
     uint64_t numbersName = 0, saveArrowsName = 0, loadArrowsName = 0;
     int saveArrows = 0, loadArrows = 0;  // LOOPERS.exe: the arrows' numbers, as its plain data has no names for them
     // How the page is drawn, see save_load_draw.cpp.
-    enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers, LittleBusters, Harmonia, SnowGlobe } look = Look::Kanon;
+    enum class Look { Kanon, Air, Lunaria, Cartagra, SummerPockets, Loopers, LittleBusters, Harmonia, SnowGlobe, Kousai } look = Look::Kanon;
+
+    // KOUSAI_TOSHI.exe 0x1403ac9a0, 0x1403ac6d0: one place a row, with its picture, its date and its words side by side. An item is the
+    // whole row (0 = as large as the save's picture), and the picture stands so far from its corner.
+    int itemWidth = 0, itemHeight = 0;
+    int pictureX = 0, pictureY = 0;
+    int headHeight = 0;  // what the middle of the buttons that turn the pages goes by; 0 = worked out from the head's text
 
     int quick() const { return places + 1; }
     int perPage() const { return columns * rows; }
@@ -276,6 +282,11 @@ private:
     void drawCell(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // 0x1401cccb0
     void drawEmptyCells(ItemSelect::Page& page);  // 0x1401ca060
     void drawBroken(int left, int top);
+    void drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor);  // KOUSAI_TOSHI.exe 0x1403afe80
+    void drawChosenPicture(const ItemSelect::Item& item);              // KOUSAI_TOSHI.exe 0x140365450
+    void setRowTexts();                                                // KOUSAI_TOSHI.exe 0x1403651d0
+    void drawSides();                                                  // in KOUSAI_TOSHI.exe 0x1403b2ad0
+    bool rows() const { return rules_.look == SaveLoadRules::Look::Kousai; }
     void drawHead(int x);                         // 0x140311d10, no function in CARTAGRA.exe, 0x140310da0, 0x140311380
     void drawInfo(int number, bool known);        // 0x140310ae0, 0x140375dc0, 0x14030fdd0, 0x140310270
     void placeMemo();                             // the end of CARTAGRA.exe 0x140374570
@@ -319,6 +330,9 @@ private:
     PicturePointer<Image> cellFrame_;             // +0x7f48: or a picture for every place that is known
     PicturePointer<Image> broken_;                // +0x7f80
     std::unique_ptr<Early> early_;                // what only LITBUS_WIN32.exe has
+    PicturePointer<Image> row_, rowNumbers_, rowQuick_, plate_;  // KOUSAI_TOSHI.exe +0x5368, +0x5330, +0x53a0, +0x5138
+    RenderPicture sides_;                         // KOUSAI_TOSHI.exe +0x9b18: the page as it stood when it had come, for what lies beside the rows
+    bool hasSides_ = false;                       // KOUSAI_TOSHI.exe +0x9b14
     PicturePointer<Image> lightBox_;              // SaveLoadRules::lightBoxPicture
     PicturePointer<Image> numbers_;               // +0x7fb8: on the marks
     PicturePointer<Image> growing_;               // +0x7ff0: the picture of a new save, shrinking into its place

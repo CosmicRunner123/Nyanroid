@@ -193,7 +193,7 @@ void SystemMenu::onStart() {
     if (rules_.stopsRunningAtStart) engine_.script().stopSkippingForPage();  // CARTAGRA.exe 0x14037d1f0
     takesInput = true;
     tasks().findActive();
-    playOpenSound();
+    engine_.sound->playSystem(engine_.sound->rules().openSound);
     // The exe also sets +0xda4, which nothing is known to read.
     shown_ = false;
     engine_.script().marks.finishText = 0;  // 0x140583b10

@@ -23,7 +23,8 @@ struct LenientReader {
 }  // namespace
 
 // Kanon.exe 0x1400f1710, CARTAGRA.exe 0x140149740 (the same).
-FontInfo::FontInfo(ByteSpan data, bool early) {
+FontInfo::FontInfo(ByteSpan data, Form form) {
+    const bool early = form == Form::Early;
     if (data.size() < (early ? 6u : 8u)) fail("Font info: the header is missing");
     LenientReader in{data};
     size_ = in.u16();
@@ -34,9 +35,15 @@ FontInfo::FontInfo(ByteSpan data, bool early) {
     // The exe cuts wider advances down to this.
     const int widest = early ? size_ + 1 : size_ + (size_ * 4 + 0x11) / 0x23;
     for (FontGlyph& g : glyphs_) {
+        if (form == Form::Sixteenths) {
+            g.advance = static_cast<int16_t>(in.u16());
+            g.bearing = static_cast<int16_t>(in.u16());
+            g.shift = static_cast<int16_t>(in.u16());
+            continue;
+        }
         g.bearing = static_cast<int8_t>(in.u8());
         g.advance = static_cast<int8_t>(in.u8());
-        if (widest < g.advance) g.advance = static_cast<int8_t>(widest);
+        if (widest < g.advance) g.advance = static_cast<int16_t>(widest);
         g.shift = static_cast<int8_t>(in.u8());
     }
     map_.resize(0x10000);

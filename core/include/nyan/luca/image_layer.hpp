@@ -78,6 +78,13 @@ struct ImageRules {
     // whose picture it shows (Kanon.exe 0x1401264c0).
     bool refLetsGo = false;
 
+    // SCALE's numbers for where the centre is begin with Zoom::InPlace, the others follow (KOUSAI_TOSHI.exe 0x140155830); else with
+    // Zoom::BeforeTurn.
+    bool zoomCentresFromOne = false;
+    // A layer that was zoomed wider than the screen is cut to the screen's width at once, when full layers cut
+    // (KOUSAI_TOSHI.exe 0x1401793e0).
+    bool zoomedLayersCut = false;
+
     // Pictures and layers of an engine that counts in whole frames, before the ones above got faders in their positions: they
     // move, are placed, cut and scaled in a way of their own (LITBUS_WIN32.exe; layer_early.cpp, image_early.cpp).
     bool early = false;
@@ -88,6 +95,9 @@ struct ImageRules {
     static ImageRules lunaria();
     static ImageRules littleBusters();
     static ImageRules kousaiToshi();
+    static ImageRules snowGlobe();
+    // A Zoom::Centre from the number SCALE and the scene's records have for it.
+    int zoomCentre(int number) const { return !zoomCentresFromOne ? number : number == 0 ? 3 : number - 1; }
 };
 // See image_layer.cpp for what was compared and what is taken from a sister game.
 ImageRules imageRulesFor(LucaGame game);

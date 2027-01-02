@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "nyan/luca/config_file.hpp"
+#include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/image.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/params.hpp"
@@ -41,6 +42,11 @@ struct AppRules {
     static AppRules cartagra() { return {0x1405077a8, true, true}; }
     static AppRules lunaria() { return {0x140493288, false, false}; }
     static AppRules air() { return {0x14048fe90, false, false}; }
+    // HarmoniaFHD.exe 0x1402b6b00, 0x1402b8e20; planetarian_SnowGlobe.exe 0x1402dcc20, 0x1402de4c0; KOUSAI_TOSHI.exe 0x140310190, 0x140311a80.
+    // The last two have more fades of CARTAGRA.exe's kind (0x140532d40; 0x14059dcb0, 0x14059dd40), which nothing in them ever starts.
+    static AppRules harmonia() { return {ExeImage::kHere | 0x14047f268, false, false}; }
+    static AppRules snowGlobe() { return {ExeImage::kHere | 0x1404a3ee8, false, false}; }
+    static AppRules kousai() { return {ExeImage::kHere | 0x140503de8, false, false}; }
     // Not checked in SummerPocketsRB.exe: its startup log has Options under SystemMenu, as Kanon.exe; guess: no extra fades.
     static AppRules summerPockets() { return {}; }
     // Not checked in LOOPERS.exe. guess: LUNARiA.exe's.

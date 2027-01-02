@@ -16,6 +16,7 @@
 
 namespace nyan::luca {
 
+class Context;
 class Engine;
 class Image;
 class ImageList;
@@ -39,6 +40,9 @@ struct ImageLinkedRules {
     bool swapEndsOpen = true;
     // scriptCommand() reads the place and does nothing more: no files are queued. CARTAGRA.exe 0x140275eb0 alone.
     bool onlyReadsPlace = false;
+    // KOUSAI_TOSHI.exe 0x14024d880 to 0x14024e290: in a jump a task counts as open once the script has started it, a task whose place another
+    // one takes stays until the next picture, and what the state says (startedInState) decides whether rebuild() goes on with it.
+    bool newest = false;
 };
 ImageLinkedRules imageLinkedRulesFor(LucaGame game);
 
@@ -65,10 +69,15 @@ public:
     // 76 (77 in the others): the record at group, index is emptied or gets another picture. Kanon.exe 0x140211400,
     // CARTAGRA.exe 0x140276600, LUNARiA.exe 0x14020dc90.
     void onLayersSwapped(int group, int index) override;
+    // 48: KOUSAI_TOSHI.exe 0x14024e1d0
+    void onWipeDone() override;
     // 80: CARTAGRA.exe 0x140275eb0; the others have Task's
     void scriptCommand(ScriptVm& script) override;
 
 protected:
+    // What readPlace() does with a place; for a task that chooses its own.
+    bool putAt(Context& context, int group, int index, int order);
+
     // For INIT: a value the task keeps with the script. Scripts know it by the task's name, a dot and the text at `name` in the exe.
     // CARTAGRA.exe 0x1403cc9d0, LUNARiA.exe 0x14035c0c0.
     std::unique_ptr<TaskValue> keepValue(uint64_t name);
@@ -84,9 +93,12 @@ private:
     // Kanon.exe 0x14015e490, CARTAGRA.exe 0x1401bb5c0, LUNARiA.exe 0x1401599f0.
     void takePlace(int group, int index, int order);
     void forgetSavedPlace();
+    // KOUSAI_TOSHI.exe 0x14024e290.
+    bool isOpen();
     void openHidden();
 
     ImageLinkedRules placeRules_;
+    bool placeTaken_ = false;  // KOUSAI_TOSHI.exe +0xd7d: it goes with the next picture
 };
 
 }  // namespace nyan::luca

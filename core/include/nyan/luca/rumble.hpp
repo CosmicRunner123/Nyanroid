@@ -21,11 +21,18 @@ struct RumbleRules {
     // Kanon.exe 0x140286000 counts whole frames until the motors stop, the others the frame's units (LUNARiA.exe, AIR.exe,
     // CARTAGRA.exe 0x1402e8fb0).
     bool countsFrames = false;
+    // One can start later: CARTAGRA.exe 0x1402e9db0, planetarian_SnowGlobe.exe 0x140290160.
+    bool startsLater = false;
+    // A shake begins anew whatever runs, always without a length, and goes on under the system menu; so does any other, even one
+    // with as many loops. CARTAGRA.exe 0x1401b0e40, 0x1401b13d0, planetarian_SnowGlobe.exe 0x14015cf10, 0x14015d480 (where such
+    // a shake is felt for one frame, as it is not endless).
+    bool shakesBeginAnew = false;
 
     static RumbleRules kanon() { return {false, true}; }
     static RumbleRules lunaria() { return {false, false}; }
     static RumbleRules air() { return {false, false}; }
-    static RumbleRules cartagra() { return {true, false}; }
+    static RumbleRules cartagra() { return {true, false, true, true}; }
+    static RumbleRules snowGlobe() { return {false, false, true, true}; }
 };
 RumbleRules rumbleRulesFor(LucaGame game);
 

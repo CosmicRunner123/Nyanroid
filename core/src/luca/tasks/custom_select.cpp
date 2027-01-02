@@ -33,7 +33,6 @@ namespace nyan::luca {
 
 namespace {
 
-constexpr int kOpenSound = 2;             // of the system's sounds
 constexpr int kDecidedSound = 4;
 constexpr int kRefusedSound = 5;
 constexpr float kSwipeBack = 100.0f;      // pixels: 0x1404a57c0, and -100.0 at 0x1404a5a28
@@ -468,7 +467,7 @@ void CustomSelect::askToJump(FixedText text, bool fromLeft) {
     if (rules_.questionEndsSkipMode) engine_.script().marks.skipAsked = false;
     dialog.ask(Dialog::kQuestion, dialog.fixedText(text), -1, 0);
     dialog.slideX = static_cast<float>(fromLeft ? -width : width);
-    playSound(kOpenSound);
+    playSound(engine_.sound->rules().openSound);
     waitWhileOpen(dialog, false);
 }
 
@@ -540,7 +539,7 @@ CustomSelect::Turn CustomSelect::menus() {
     }
     if (keys.isPressedAlone(Action::ButtonHelp)) {
         input.pointers.use(0);
-        playSound(kOpenSound);
+        playSound(engine_.sound->rules().openSound);
         engine_.stage().openManual();
         if (const Task* manual = engine_.findTask("task::Manual")) waitWhileOpen(*manual, false);
     }
@@ -551,7 +550,7 @@ CustomSelect::Turn CustomSelect::menus() {
         if (!rules_.logSeesFlick) input.pointers.use(0);
         if (!engine_.messageLog().startedWithParents() && !tasks.anyTask(TaskRule::NoLog)) {
             const bool withKey = !keys.isPressed(bit(Key::PadY)) && !input.pointers.flicksDown();
-            if (engine_.messageLog().open(withKey)) playSound(kOpenSound);
+            if (engine_.messageLog().open(withKey)) playSound(engine_.sound->rules().openSound);
             input.pointers.use(0);
             waitWhileOpen(engine_.messageLog(), true);
             return Turn::FromTheTop;
@@ -579,7 +578,7 @@ void CustomSelect::quickLoad() {
     }
     const int found = engine_.saveDataMan().quickLoad();  // 0x14121f060
     if (found == 1) {
-        playSound(kOpenSound);
+        playSound(engine_.sound->rules().openSound);
         engine_.saveLoad().startWithMode(SaveLoad::kQuickLoad);
         return;
     }

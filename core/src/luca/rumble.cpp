@@ -6,10 +6,10 @@ namespace nyan::luca {
 
 RumbleRules rumbleRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // KOUSAI_TOSHI.exe 0x1402c3280, 0x1402c33b0, 0x14018f520, 0x1402f2c40
         case LucaGame::Cartagra: return RumbleRules::cartagra();
         case LucaGame::Lunaria: return RumbleRules::lunaria();
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return RumbleRules::snowGlobe();
         case LucaGame::Air: return RumbleRules::air();
         case LucaGame::Loopers: return RumbleRules::lunaria();        // not checked in LOOPERS.exe
         case LucaGame::SummerPocketsRB: return RumbleRules::air();
@@ -52,7 +52,7 @@ void PadRumble::begin(int frames, int loops, int pause, int delay, bool endless,
     endless_ = endless;
     loops_ = loops;
     pause_ = pause;
-    delay_ = rules_.endless ? static_cast<float>(delay) : 0.0f;
+    delay_ = rules_.startsLater ? static_cast<float>(delay) : 0.0f;
     left_ = static_cast<double>(static_cast<int>(length_));
     leftEndless_ = rules_.endless && endless;
     ++users_;
@@ -61,7 +61,7 @@ void PadRumble::begin(int frames, int loops, int pause, int delay, bool endless,
 void PadRumble::start(int frames, int loops, int pause, int delay, bool underMenu, bool keepSame) {
     if (setting == 0) return;
     if (state_ != 0) {
-        if (keepSame && !rules_.endless && loops_ == loops) {
+        if (keepSame && !rules_.shakesBeginAnew && loops_ == loops) {
             ++users_;
             return;
         }
@@ -82,17 +82,15 @@ void PadRumble::stop() {
 
 void PadRumble::startShake(int frames) {
     if (setting == 0) return;
-    // CARTAGRA.exe 0x1401b0e40, 0x1401b13d0 begin anew whatever runs, always without a length, and go on under the system
-    // menu (+0x09 = 1).
-    if (rules_.endless) frames = 0;
+    if (rules_.shakesBeginAnew) frames = 0;
     if (state_ != 0) {
-        if (!rules_.endless && loops_ == 0) {
+        if (!rules_.shakesBeginAnew && loops_ == 0) {
             ++users_;
             return;
         }
         stop();
     }
-    begin(frames, 0, std::max(frames, 0), 0, frames == 0, rules_.endless);
+    begin(frames, 0, std::max(frames, 0), 0, frames == 0, rules_.shakesBeginAnew);
 }
 
 void PadRumble::startList(int frames) {

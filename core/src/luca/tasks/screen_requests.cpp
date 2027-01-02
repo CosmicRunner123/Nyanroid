@@ -453,7 +453,7 @@ void Screen::scale(int group, int index, int inFrames, float x, float y, int the
     const MotionFrame& motion = engine_.motion;
     if (thereAndBack != 0) {
         Zoom& zoom = group < 0 ? layer(index).scale : picture(group, index).scale;
-        if (centreMode != kUnset) zoom.centreMode = centreMode;
+        if (centreMode != kUnset) zoom.centreMode = engine_.images->rules.zoomCentre(centreMode);
         zoom.set(motion, engine_.motionRules, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
                  thereAndBack != 0, mode);
         return;
@@ -462,7 +462,7 @@ void Screen::scale(int group, int index, int inFrames, float x, float y, int the
     if (layerNow || (live && transition.running)) {
         if (group < 0) {
             for (Layer* l : {&layer(index), &oldLayer(index)}) {
-                if (centreMode != kUnset) l->scale.centreMode = centreMode;
+                if (centreMode != kUnset) l->scale.centreMode = engine_.images->rules.zoomCentre(centreMode);
                 l->scale.set(motion, engine_.motionRules, x, y, static_cast<float>(centreX), static_cast<float>(centreY), inFrames, startDelay, easing,
                              false, mode);
             }

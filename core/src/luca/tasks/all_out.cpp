@@ -9,6 +9,7 @@
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/fiber.hpp"
 #include "nyan/luca/image.hpp"
+#include "nyan/luca/script_file.hpp"
 #include "nyan/luca/sound_player.hpp"
 #include "nyan/luca/tasks/message_win.hpp"
 #include "nyan/luca/tasks/screen.hpp"
@@ -24,18 +25,20 @@ constexpr int kBlack = 65001;
 AllOutRules allOutRulesFor(LucaGame game) {
     AllOutRules rules;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
         case LucaGame::Cartagra:  // 0x1403c4550
         case LucaGame::SummerPocketsRB:  // guess: as in CARTAGRA.exe, whose slots are as long; not checked in SummerPocketsRB.exe
             rules.endsSoundsAfter = true;
             break;
         case LucaGame::Lunaria:  // 0x1403545e0
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:      // 0x140356c30
         case LucaGame::Loopers:  // guess: as in LUNARiA.exe, not checked in LOOPERS.exe
             rules.groups = 9;
             break;
-        default: break;
+        case LucaGame::SnowGlobe:  // 0x140367f90
+            rules.alwaysFades = true;
+            rules.soundsGoOnIn = ExeImage::kHere | 0x1404a6538;
+            break;
+        default: break;  // KOUSAI_TOSHI.exe has AllFadeOut
     }
     return rules;
 }
@@ -82,10 +85,17 @@ bool AllOut::allDarkAndStill() {
     return !engine_.sound->music().busy();
 }
 
+bool AllOut::soundsGoOn() {
+    if (rules_.soundsGoOnIn == 0 || !engine_.exe || !identifyExe(*engine_.exe).knownBuild) return false;
+    const ScriptVm& script = engine_.script().context();
+    return script.script() && script.script()->name().starts_with(engine_.exe->string(rules_.soundsGoOnIn));
+}
+
 void AllOut::fadeSounds() {
     SoundPlayer& sound = *engine_.sound;
-    if (sound.music().busy()) engine_.scriptSounds().stopMusic(frames_, false);
-    for (int channel = 0; channel < SoundPlayer::kEffects; ++channel) {
+    const bool goOn = soundsGoOn();
+    if (!goOn && sound.music().busy()) engine_.scriptSounds().stopMusic(frames_, false);
+    for (int channel = 0; channel < SoundPlayer::kEffects && !goOn; ++channel) {
         if (sound.effect(channel).busy()) sound.effect(channel).fadeOut(frames_);
     }
     if (engine_.options->keepVoice != 0) return;
@@ -109,7 +119,7 @@ void AllOut::endSounds() {
 }
 
 void AllOut::main() {
-    if (!allDarkAndStill()) {
+    if (rules_.alwaysFades || !allDarkAndStill()) {
         alpha_.put(255);
         alpha_.rise(frames_, engine_.motionRules);
         fadeSounds();

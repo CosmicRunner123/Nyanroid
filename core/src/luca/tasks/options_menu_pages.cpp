@@ -64,7 +64,9 @@ int rowOf(const OptionsPage& page, const int* setting) {
 OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
     OptionsPagesRules r;
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia: optionsPagesRulesOfHarmonia(r); break;
+        case LucaGame::SnowGlobe: optionsPagesRulesOfSnowGlobe(r); break;
+        case LucaGame::KousaiToshi: optionsPagesRulesOfKousai(r); break;
         case LucaGame::Cartagra:
             // CARTAGRA.exe 0x14036c920, 0x14036fd20, 0x140370e10
             r.englishHigher = true;
@@ -78,8 +80,8 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             r.englishVoiceNarrower = 30;
             r.sampleUp = 22;
             r.languageRows = false;
-            r.mouseNotes = {{{0x50bda0, 0x50bd40, 0x50bf10}, {0x50be50, 0x50bff0, 0x50bf80}}};
-            r.windowSizeNote = {0x50c300, 0x50c1e0, 0x50c4e0};
+            r.mouseNotes = {exeTexts(0x50bda0, 0x50bd40, 0x50bf10), exeTexts(0x50be50, 0x50bff0, 0x50bf80)};
+            r.windowSizeNote = exeTexts(0x50c300, 0x50c1e0, 0x50c4e0);
             r.versionWords = 0x50c0d8;
             r.versionColour = 0xffffffff;
             break;
@@ -104,8 +106,8 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
                 r.facePicture = 0x441020;
                 r.faceSize = 96;
                 r.facesAcross = 10;
-                r.mouseNotes = {{{0x441720, 0x4416c0, 0x441890}, {0x4417d0, 0x441970, 0x441900}}};
-                r.windowSizeNote = {0x4425a0, 0x442820, 0x442700};
+                r.mouseNotes = {exeTexts(0x441720, 0x4416c0, 0x441890), exeTexts(0x4417d0, 0x441970, 0x441900)};
+                r.windowSizeNote = exeTexts(0x4425a0, 0x442820, 0x442700);
                 r.versionWords = 0x440060;
                 r.versionColour = 0xffffffff;  // guess: its page is dark, and black can't be read there
                 break;
@@ -116,11 +118,10 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             r.facePicture = 0x497a10;
             r.voiceNameWidth = 600;
             r.voiceChoicesWidth = 1104;
-            r.mouseNotes = {{{0x499e80, 0x499fc0, 0x499f50}, {0x49a0a0, 0x49a020, 0x49a170}}};
-            r.windowSizeNote = {0x49a330, 0x49a5b0, 0x49a490};
+            r.mouseNotes = {exeTexts(0x499e80, 0x499fc0, 0x499f50), exeTexts(0x49a0a0, 0x49a020, 0x49a170)};
+            r.windowSizeNote = exeTexts(0x49a330, 0x49a5b0, 0x49a490);
             r.versionWords = 0x49a228;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             r.noteColour = 0xfffaf0e1;
             r.systemNoteNarrower = 0x12;
@@ -128,11 +129,10 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             // AIR.exe 0x140309850
             r.facePicture = 0x493db0;
             r.faceSize = 74;
-            r.mouseNotes = {{{0x494420, 0x494560, 0x4944f0}, {0x494640, 0x4945c0, 0x494710}}};
-            r.windowSizeNote = {0x4948d0, 0x494b50, 0x494a30};
+            r.mouseNotes = {exeTexts(0x494420, 0x494560, 0x4944f0), exeTexts(0x494640, 0x4945c0, 0x494710)};
+            r.windowSizeNote = exeTexts(0x4948d0, 0x494b50, 0x494a30);
             r.versionWords = 0x4947c8;
             break;
-        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
         case LucaGame::SummerPocketsRB:
         case LucaGame::LittleBusters:  // not used: it has its own page, early_config_win.hpp
@@ -144,8 +144,8 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             if (game == LucaGame::SummerPocketsRB) {
                 // The words: Data. The rest is a guess, Kanon.exe's; not checked in SummerPocketsRB.exe
                 r.noteColour = 0xa0f5f5aa;  // Data: 0x1406dd2a8 for LUNARiA.exe's 0x1404802b8 and Kanon.exe's 0x140483aa8
-                r.mouseNotes = {{{0x6fb370, 0x6fb310, 0x6fb4e0}, {0x6fb420, 0x6fb5c0, 0x6fb550}}};
-                r.windowSizeNote = {0x6fb8c0, 0x6fb7a0, 0x6fba10};
+                r.mouseNotes = {exeTexts(0x6fb370, 0x6fb310, 0x6fb4e0), exeTexts(0x6fb420, 0x6fb5c0, 0x6fb550)};
+                r.windowSizeNote = exeTexts(0x6fb8c0, 0x6fb7a0, 0x6fba10);
                 r.versionWords = 0x6fb668;
                 r.facePicture = 0x6f3208;  // eighteen in a row, 111 high
                 r.faceSize = 111;
@@ -154,8 +154,8 @@ OptionsPagesRules optionsPagesRulesFor(LucaGame game) {
             // Kanon.exe 0x14030a0c0
             r.facePicture = 0x49b988;
             r.faceOfRow = {0, 1, 2, 3, 4, 6, 8, 5, 7, 9, 10, 11, 12, 14, 13};  // 0x14049cd90
-            r.mouseNotes = {{{0x49c050, 0x49bff0, 0x49c1c0}, {0x49c100, 0x49c2a0, 0x49c230}}};
-            r.windowSizeNote = {0x49c5a0, 0x49c480, 0x49c6f0};
+            r.mouseNotes = {exeTexts(0x49c050, 0x49bff0, 0x49c1c0), exeTexts(0x49c100, 0x49c2a0, 0x49c230)};
+            r.windowSizeNote = exeTexts(0x49c5a0, 0x49c480, 0x49c6f0);
             r.versionWords = 0x49c348;
             break;
     }
@@ -180,6 +180,13 @@ OptionsPage& OptionsMenu::makePage(OptionsTab tab, const std::function<void(Opti
                                    const std::function<void(OptionsPage&, size_t row)>& afterRow) {
     const OptionsTabRows& rows = optionsTabRows(engine_.game, tab);
     OptionsPage& page = list_.addOptionsPage(optionWords(*engine_.exe, rows.name));
+    if (pagesRules.pageNameWidth != 0 && tab != OptionsTab::Voice) {
+        page.nameWidth = pagesRules.pageNameWidth;
+        page.moreLeft += pagesRules.pageMoreLeft;
+        page.columnGap += pagesRules.pageMoreGap;
+    }
+    const std::array<int, 2>& back = tab == OptionsTab::Voice ? pagesRules.voiceBack : pagesRules.pageBack;
+    page.backX = back[0], page.backY = back[1];
     if (prepare) prepare(page);
     if (!afterRow) {
         addOptionRows(page, rows, *engine_.exe, options(), languageWords());
@@ -257,7 +264,7 @@ OptionsMenu::NotePlace OptionsMenu::notePlace(const OptionsPagesRules& rules, co
     at.x = (frame.viewWidth - frame.noteWidth) / 2 + frame.left;
     at.y = frame.gap + frame.nextY - how.up;
     at.height = height + frame.padding * 2 + how.taller;
-    at.textX = (frame.noteWidth - textWidth) / 2 + at.x;
+    at.textX = how.atPage ? frame.left : (frame.noteWidth - textWidth) / 2 + at.x;
     at.textY = frame.padding + at.y + how.textDown;
     if (english) {
         at.textY += how.englishDown;
@@ -298,9 +305,11 @@ void OptionsMenu::drawSample(ItemSelect::Page& page, int neighbour) {
     if (slides && list_.page == beside) return;  // that one draws it
     const bool seen = slides && (list_.slideX.elapsed != 0.0f || list_.slideNeighbour.elapsed != 0.0f);
     int x = page.options->extraWidth;
-    if (seen && list_.target == beside && list_.page == page.index) x = layout_.viewLeft;
+    if (seen && list_.target == beside && list_.page == page.index) x = layout_.viewLeft + page.options->moreLeft;
     const int y = layout_.viewHeight - sample_.height() + layout_.viewTop - pagesRules.sampleUp;
-    sample_.draw(x + (layout_.viewWidth - sample_.width()) / 2, y);
+    // KOUSAI_TOSHI.exe 0x140361dc0: in the middle of the screen, its rows begin at 152 there.
+    const int from = pagesRules.pageNameWidth != 0 ? width - 152 * 2 : layout_.viewWidth;
+    sample_.draw(x + (from - sample_.width()) / 2, y);
 }
 
 // ---- Sound --------------------------------------------------------------------------------------------------------------
@@ -324,7 +333,7 @@ std::vector<OptionsDrawing::Cut> optionsVoiceFaces(const OptionsPagesRules& r, c
         const auto character = static_cast<size_t>(voices[row].character);
         const std::vector<std::string>& names = table.characters[character].names;
         const auto special = std::find_if(r.faces.begin(), r.faces.end(), [&](const OptionsPagesRules::Face& f) {
-            return !names.empty() && toLowerAscii(names[0]) == toLowerAscii(exe.string(kBase + f.tableName));
+            return !names.empty() && toLowerAscii(names[0]) == toLowerAscii(exeString(exe, f.tableName));
         });
         int column = voices[row].character, line = 0;
         if (special == r.faces.end()) {
@@ -333,6 +342,7 @@ std::vector<OptionsDrawing::Cut> optionsVoiceFaces(const OptionsPagesRules& r, c
             column = special->unknown;
         }
         if (row < r.faceOfRow.size()) column = r.faceOfRow[row];
+        if (character + 1 == table.characters.size()) column += r.lastVoiceFace;
         if (r.facesMayStand && pictureStands) {
             std::swap(column, line);
         } else if (r.facesAcross != 0 && column >= r.facesAcross) {
@@ -352,6 +362,8 @@ void OptionsMenu::makeVoicePage() {
         p.insetRight = value264dc_;
         if (r.voiceNameWidth != 0) p.nameWidth = r.voiceNameWidth;
         if (r.voiceChoicesWidth != 0) p.choicesWidth = r.voiceChoicesWidth;
+        if (r.voiceRowHeight != 0) p.rowHeight = r.voiceRowHeight;
+        if (r.voiceRowGap >= 0) p.rowGap = r.voiceRowGap;
         p.nameNarrower[1] = r.englishVoiceNarrower;
     });
     const OptionsPage::TextLooks look = textLooks(voiceLetters(engine_.game));
@@ -387,7 +399,7 @@ void OptionsMenu::makeVoicePage() {
     if (r.facePicture == 0) return;
 
     Image& picture = page.icons;
-    if (const std::optional<int> id = engine_.files->find(FileKind::Images, engine_.exe->string(kBase + r.facePicture))) picture.open(*id);
+    if (const std::optional<int> id = engine_.files->find(FileKind::Images, exeString(*engine_.exe, r.facePicture))) picture.open(*id);
     if (picture.stateNow() == -1) {
         picture.open(kPlainPicture);
         picture.color.fill(kNoFace);
@@ -414,7 +426,10 @@ void OptionsMenu::makeKeyboardPage() {
 
 // Kanon.exe 0x14030b5b0, CARTAGRA.exe 0x14036eaa0, LUNARiA.exe 0x14030a070, AIR.exe 0x14030ac30
 void OptionsMenu::makeMousePage() {
-    OptionsPage& page = makePage(OptionsTab::Mouse, [this](OptionsPage& p) { p.rowHeight = smallRowHeight_; });
+    OptionsPage& page = makePage(OptionsTab::Mouse, [this](OptionsPage& p) {
+        p.rowHeight = smallRowHeight_;
+        if (pagesRules.mouseBoxHeight != 0) p.boxHeight = pagesRules.mouseBoxHeight, p.boxRadius = pagesRules.mouseBoxRadius;
+    });
     page.addHint(OptionsPage::kHelp);
     page.addHint(OptionsPage::kDefaults);
     if (pagesRules.languageRows) openLanguages(page, &options().bothButtons, 1);
@@ -433,8 +448,9 @@ void OptionsMenu::drawMouseNotes(OptionsPage& page) {
     if (page.selected == rowOf(page, &options().gestures)) note = &mouseNotes_[0];
     else if (page.selected == rowOf(page, &options().bothButtons)) note = &mouseNotes_[1];
     if (note == nullptr || page.empty()) return;
-    // In the middle stands the widest of the three languages; and the box has always the height of the first note.
-    const int widest = std::max({0, (*note)[0].widest, (*note)[1].widest, (*note)[2].widest});
+    // In the middle stands the widest of all languages; and the box has always the height of the first note.
+    int widest = 0;
+    for (int l = 0; l < languageCount(engine_.game); ++l) widest = std::max(widest, (*note)[l].widest);
     drawNoteBox(page, note->current(), mouseNotes_[0].current().textHeight(), widest, pagesRules.mouseNote);
 }
 
@@ -450,9 +466,9 @@ void OptionsMenu::makeSystemPage() {
         systemNote_[l].create(noteWidth_ - pagesRules.systemNoteNarrower, lines, engine_.style->keptLines * lines, lines);
     }
     LanguageStrings texts;
-    const std::array<uint32_t, 3> at{pagesRules.windowSizeNote.japanese, pagesRules.windowSizeNote.english, pagesRules.windowSizeNote.chinese};
+    const auto& at = pagesRules.windowSizeNote.at;
     for (size_t l = 0; l < at.size(); ++l)
-        if (at[l] != 0) texts[l] = utf8ToUtf16(withNumbers(engine_.exe->string(kBase + at[l]), engine_.width, engine_.height));
+        if (at[l] != 0) texts[l] = utf8ToUtf16(withNumbers(exeString(*engine_.exe, at[l]), engine_.width, engine_.height));
     systemNote_.setTexts(texts);
     page.onDraw = [this](OptionsPage& p) { drawSystemNotes(p); };
 }
@@ -468,12 +484,12 @@ void OptionsMenu::drawSystemNotes(OptionsPage& page) {
     // The version of the game: the one of its exe (0x1416401a8).
     const std::string version = engine_.exe->version().fileText();
     if (version.empty() || pagesRules.versionWords == 0) return;
-    const std::u16string line = utf8ToUtf16(engine_.exe->string(kBase + pagesRules.versionWords) + version);
+    const std::u16string line = utf8ToUtf16(exeString(*engine_.exe, pagesRules.versionWords) + version);
     const int size = engine_.style->guide.size[0];
     StringLook look = StringLook::plain(static_cast<float>(size), pagesRules.versionColour);
     look.spaceWidth = 12;
     drawTexts(*engine_.fonts, static_cast<float>((layout_.viewWidth - noteWidth_) / 2 + page.extraWidth),
-              static_cast<float>(layout_.viewHeight - size + layout_.viewTop), look, {line, line, line});
+              static_cast<float>(layout_.viewHeight - size + layout_.viewTop), look, {line, line, line, line, line});
 }
 
 // ---- the input ----------------------------------------------------------------------------------------------------------

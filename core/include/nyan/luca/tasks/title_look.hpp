@@ -15,6 +15,8 @@
 namespace nyan::luca {
 
 class Engine;
+class SaveReader;  // save_stream.hpp
+class SaveWriter;
 class StartEffect;
 class TitleMenu;
 
@@ -49,6 +51,9 @@ public:
     virtual void keepPlace();
     virtual void forgetPlace();
     virtual void setPlace(int page, int item);
+    // The same in a save whose scene was started from a page of the title: the page of the list, and its item.
+    virtual void writePlace(SaveWriter& out);
+    virtual void readPlace(SaveReader& in);
 
     // ---- the opening, in MAIN's order
     virtual void mainBegins() {}
@@ -75,8 +80,12 @@ public:
     virtual void deciding() {}
     // The title makes room for what was chosen: keeps its picture and isn't drawn any more.
     virtual void makeRoom(const ItemSelect::Choice& choice);
+    // The list has nothing more to wait for. false: what was chosen only turned it, and the title goes on.
+    virtual bool leavesFor(const ItemSelect::Choice& /*choice*/) { return true; }
     // A page has just been started.
     virtual void pageOpened(const Task& /*page*/) {}
+    // MAIN stands behind the page that was opened, and will wait until it is closed.
+    virtual void pageSlidesIn(FiberTask& /*page*/) {}
     // Everything goes dark, or white, and the music out; the scenario begins behind it. Waits until that is done.
     virtual void leaveForScenario() = 0;
     // The colour a scenario begins with if the entry doesn't say another one: a picture number, 65000 white, 65001 black.
@@ -123,6 +132,7 @@ std::unique_ptr<TitleLook> lunariaTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> airTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> planetTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> harmoniaTitleLook(TitleMenu& title);
+std::unique_ptr<TitleLook> kousaiTitleLook(TitleMenu& title);
 // Put together from the title pictures in the archives and Kanon.exe's steps (title_look_data.cpp): these exes can't be read.
 std::unique_ptr<TitleLook> loopersTitleLook(TitleMenu& title);
 std::unique_ptr<TitleLook> summerPocketsTitleLook(TitleMenu& title);

@@ -1066,7 +1066,7 @@ void Script::showLayerRecord(int index) {
         zoom.x = r.scaleX, zoom.y = r.scaleY;
         zoom.fromCentreX = zoom.centreX = static_cast<float>(world.toScreenX(static_cast<int>(r.scaleCentreX)));
         zoom.fromCentreY = zoom.centreY = static_cast<float>(world.toScreenY(static_cast<int>(r.scaleCentreY)));
-        zoom.centreMode = static_cast<int16_t>(r.centreMode & 0xf);
+        zoom.centreMode = static_cast<int16_t>(world.rules.zoomCentre(r.centreMode & 0xf));
     }
     // SCALE mode 2, breathing: of the first motion alone.
     if (kindOf(a.kind) == 5) layer.askZoom(framesOf(a.frames), a.x, a.y, 2, a.a, a.b, 0, slotOf(a.kind), kUnset);

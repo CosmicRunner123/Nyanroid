@@ -189,16 +189,84 @@ void rulesOfCartagra(MessageLogRules& r) {
     w.jumpBox = {0x80808080, 0x40808080, 0x80808080, 0x40808080};
     w.wordDown = 0, w.keyDown = 0, w.padDown = -2;
 }
+// HarmoniaFHD.exe: INIT 0x140032390, START 0x140032570, slot 1 0x140032cc0, main 0x140032d40, the page 0x140337c30 to 0x1403397f0. All
+// but the page is Kanon.exe's.
+void rulesOfHarmonia(MessageLogRules& r) {
+    r.paperName = ExeImage::kHere | 0x140487408;
+    r.barName = ExeImage::kHere | 0x140487430;
+    r.speakerName = ExeImage::kHere | 0x140487420;
+    r.boxColour = 0xffffc850, r.titleColour = 0xffffffff;
+    r.marginAbove = false;
+    r.languageWaitsForFlash = false;
+    r.textShift = -61;
+    r.touchX = 193, r.touchWidth = 1461;
+    MessageLogWidePage& w = r.wide.emplace();
+    w.chosenDesign = MessageLogWidePage::Chosen::Harmonia;
+    w.speakerX = -90, w.speakerY = -9;
+    w.speakerOther = 0x80ffffff;
+    w.thumb = 0xffc39605;
+    w.hints.box = {0xffc39605, 0xffc39605};
+    w.hints.text = {0xffffffff, 0xffffffff, 0};
+    w.hints.greyBox = {0xc39605, 0xc39605};
+    w.hints.greyText = {0x28ffffff, 0x28ffffff, 0};
+    w.playHintAtLeft = w.closeHintWidest = true;
+    w.strip = {0xffa56414, 0xff965000};  // 0x140338b8f
+    w.returnable = 0x8cc39605;  // 0x140338c50
+    w.others = 0xc39605, w.othersAlpha = {0x87, 100};
+    w.sounding = 0xffc39605;
+}
+// planetarian_SnowGlobe.exe: INIT 0x140034f60, START 0x140035130, slot 1 0x140035980, main 0x140035a10, the page 0x1403601f0 to
+// 0x140361906. All but the page is AIR.exe's and LUNARiA.exe's.
+void rulesOfSnowGlobe(MessageLogRules& r) {
+    r.paperName = ExeImage::kHere | 0x1404ae950;
+    r.barName = ExeImage::kHere | 0x1404ae968;
+    r.speakerName = ExeImage::kHere | 0x1404a3e60;
+    r.boxColour = 0xffffc850, r.titleColour = 0xffffffff;
+    r.marginAbove = false;
+    r.textShift = -4;
+    MessageLogWidePage& w = r.wide.emplace();
+    w.chosenDesign = MessageLogWidePage::Chosen::SnowGlobe;
+    w.speakerCell = 40;
+    w.speakerX = -60, w.speakerY = -4;
+    w.thumb = 0xffe6a000, w.groove = 0xe1e1e1;
+    w.hintColours = {0xffe6a000, 0xffa07800};
+    w.hints.text = {0xffffffff, 0xffffffff, 0};
+    w.hints.greyBox = {0xe6a000, 0xa07800};
+    w.hints.greyText = {0x28ffffff, 0x28ffffff, 0};
+    w.barShift = {0, 0, 0x40, 0, 0};  // 0x140360c38
+    w.strip = {0xff795234, 0xff6f4834};
+    w.returnable = 0x64de9068;  // 0x140360d10
+    w.others = 0xde9068, w.othersAlpha = {0x64, 0x64};
+    w.sounding = 0x78dea028;
+}
+// KOUSAI_TOSHI.exe: INIT 0x140068c50, START 0x140068e00, main 0x1400695e0, the page 0x1403a6bb0 to 0x1403a7deb. All but the page is
+// CARTAGRA.exe's.
+void rulesOfKousai(MessageLogRules& r) {
+    rulesOfCartagra(r);
+    r.wide.reset();
+    r.topMargin = 90;
+    r.paperName = ExeImage::kHere | 0x14050ed88;
+    r.barName = r.speakerName = 0;
+    MessageLogMarkedPage& m = r.marked.emplace();
+    m.voiceNames = {ExeImage::kHere | 0x14050edd0, ExeImage::kHere | 0x14050ede8, ExeImage::kHere | 0x14050eda0};
+    m.jumpNames = {ExeImage::kHere | 0x14050edb8, ExeImage::kHere | 0x14050ee00, ExeImage::kHere | 0x14050ee18};
+    m.voiceX = -108, m.jumpX = -196, m.markY = -6;
+    m.thumb = 0xfff4cc82;
+    m.hints.box = {0x32000000, 0x32000000};
+    m.hints.text = {0xffffffff, 0xffffffff, 0};
+    m.hints.greyText = {0x28ffffff, 0x28ffffff, 0};
+    m.frame = 0xffc49a00;
+}
 }  // namespace
 
 MessageLogRules messageLogRulesFor(LucaGame game) {
     MessageLogRules r;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: rulesOfHarmonia(r); break;
         case LucaGame::Kanon: rulesOfKanon(r); break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: rulesOfSnowGlobe(r); break;
         case LucaGame::Air: rulesOfAir(r); break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: rulesOfKousai(r); break;
         case LucaGame::Cartagra: rulesOfCartagra(r); break;
         case LucaGame::Lunaria: rulesOfLunaria(r); break;
         case LucaGame::Loopers: rulesOfLoopers(r); break;
@@ -228,6 +296,7 @@ MessageLog::MessageLog(Engine& engine)
     // (The exe also sets +0xdba, as in the system menu; nothing reads it.)
     holdsFrames_ = pageRules_.holdsFrames;  // +0x38b4
     touchX_ = touchWidth_ = -1;             // +0x38c0
+    if (pageRules_.marked) marked_ = std::make_unique<Marked>(engine);
     guide_ = engine.style->guide;           // +0xc78 to +0xd30, Kanon.exe 0x1400c4690
 }
 
@@ -236,7 +305,7 @@ MessageLog::~MessageLog() = default;
 
 int MessageLog::language() const {
     const int now = static_cast<int>(engine_.language);
-    return now < 3 ? now : 0;
+    return now < languageCount(engine_.game) ? now : 0;
 }
 
 // Slot 11, Kanon.exe 0x140032fe0. (The exe also makes its thread's function, lock and stack size here, and sets +0x386c,
@@ -251,7 +320,9 @@ void MessageLog::init() {
     // +0xd2c, which the game's style gives every task: prepareDraw() reads it. Kanon.exe and AIR.exe change it, too.
     topInset_ = pageRules_.marginAbove ? margin : engine_.style->taskD2c;
     markWidth_ = (width * 0xa8) / 0x500;
-    topMargin_ = (width * 7) / 0x500;
+    textShift_ = pageRules_.textShift;
+    touchX_ = pageRules_.touchX, touchWidth_ = pageRules_.touchWidth;
+    topMargin_ = pageRules_.topMargin != 0 ? pageRules_.topMargin : (width * 7) / 0x500;
 }
 
 // Kanon.exe 0x140033130.
@@ -813,7 +884,7 @@ void MessageLog::main() {
             if (!back) {
                 back = ((keys.held & ~(kSticks | bit(Key::PadX))) == 0 && keys.isPressed(bit(Key::PadX))) ||
                        keys.codePressed(Keys::kCodeEnter) || hintPressed(kHintBack) ||
-                       (pointers.tapped() && pointerInChosenBox()) ||
+                       (pointers.tapped() && (pointerInChosenBox() || pointerOnJumpMark())) ||
                        (input.mouse.left.doubleClicked && !input.mouse.left.used && !input.mouse.lastWasRight);
             }
             if (back) {
@@ -858,6 +929,7 @@ void MessageLog::main() {
                     keys.use(keys.held & bit(Key::Decide));
                 } else {
                     bool asks = true;
+                    if (pointers.tapped() && pointerOnJumpMark()) builderAsked_ = 1;  // the mark shows it
                     if (pointers.tapped() && pointerInChosenBox()) {
                         // The entry's box shows the tap first: the drawing counts it down (0x14034fe60).
                         builderAsked_ = 1;
@@ -1279,11 +1351,11 @@ void MessageLog::followMouse(int left, int columnWidth) {
     if (!(0.0f <= chosenLine_)) return;
     chosenToEntryStart();
     chosenAt_ = engine_.clock->counter() - kPulseChosen;
-    if (static_cast<float>(left) <= mx || pointerOnMark()) {
+    if (static_cast<float>(left) <= mx || pointerOnMark() || pointerOnJumpMark()) {
         mouseOn_ = 2;
         const bool onText = !(mx < static_cast<float>(left) || static_cast<float>(columnWidth + left) <= mx) &&
                             !(my < static_cast<float>((gap - above) + text_.y)) && !(static_cast<float>(above + text_.y + text_.height) <= my);
-        if (onText || pointerOnMark()) mouseOn_ = 1;
+        if (onText || pointerOnMark() || pointerOnJumpMark()) mouseOn_ = 1;
     }
 }
 
@@ -1324,6 +1396,7 @@ void MessageLog::prepareDraw() {
     }
     pageAlpha_.look(engine_.motion, engine_.motionRules);
     if (pageAlpha_.busy() && closing_ == 0) engine_.app().captureAsked = 2;  // 0x140593b4e
+    if (marked_) keepScene();
 }
 
 // Slot 17, Kanon.exe 0x140038590: while the page fades, it is drawn over the scene's picture into one of its own.
@@ -1359,6 +1432,7 @@ void MessageLog::openNamed(Image& image, uint64_t name) {
 // Kanon.exe 0x14034ee30, AIR.exe 0x14034e590: the page's pictures, its text and its hints.
 void MessageLog::setUpPage() {
     if (pageRules_.wide) return setUpWidePage(*pageRules_.wide);
+    if (pageRules_.marked) return setUpMarkedPage(*pageRules_.marked);
     const Style& style = *engine_.style;
     lineSpacing_ = {style.lineSpacing[0], style.lineSpacing[1], style.lineSpacing[0]};
     above_[0] = (width * 10) / 0x500;
@@ -1422,12 +1496,18 @@ void MessageLog::setUpLines(int visibleLines) {
 void MessageLog::addHints() {
     hints_.setUp(GuideButtons::kLeft, true);
     hints2_.setUp(GuideButtons::kRight);
-    if (engine_.exe && identifyExe(*engine_.exe).knownBuild) {
+    GuideButtons& playRow = pageRules_.wide && pageRules_.wide->playHintAtLeft ? hints_ : hints2_;
+    if (pageRules_.marked && engine_.exe && identifyExe(*engine_.exe).knownBuild) {
+        // KOUSAI_TOSHI.exe 0x1403a6bb0 puts what the chosen entry can do at the left.
         hints2_.add(kHintClose, uint64_t{0x4000}, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
-        hints2_.add(kHintPlay, uint64_t{0x2000}, fixedText(*engine_.exe, FixedText::HintPlayVoice));
+        hints_.add(kHintBack, uint64_t{0x1000}, fixedText(*engine_.exe, FixedText::HintJump), kSoundBack, -1);
+        hints_.add(kHintPlay, uint64_t{0x2000}, fixedText(*engine_.exe, FixedText::HintPlayVoice));
+    } else if (engine_.exe && identifyExe(*engine_.exe).knownBuild) {
+        hints2_.add(kHintClose, uint64_t{0x4000}, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
+        playRow.add(kHintPlay, uint64_t{0x2000}, fixedText(*engine_.exe, FixedText::HintPlayVoice));
     } else {
         hints2_.add(kHintClose, uint64_t{0x4000}, GuideButtons::Texts{}, 0, -1);
-        hints2_.add(kHintPlay, uint64_t{0x2000}, GuideButtons::Texts{});
+        playRow.add(kHintPlay, uint64_t{0x2000}, GuideButtons::Texts{});
     }
 }
 
@@ -1438,6 +1518,7 @@ void MessageLog::drawPage() {
     }
     if (!pageOpen_) return;
     if (pageRules_.wide) return drawWidePage(*pageRules_.wide);
+    if (marked_) return drawMarkedPage();
     Canvas& canvas = *engine_.canvas;
     paper_.setPlace(0, pageY_);
     paper_.drawRect();

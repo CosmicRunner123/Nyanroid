@@ -791,7 +791,7 @@ void channelTests() {
         // A sound with a gain above 0 makes the pad vibrate as it starts, in CARTAGRA.exe only.
         Table t(vibrates ? SoundRules::cartagra() : SoundRules::air());
         int times = 0;
-        t.player.vibrates = [&] { ++times; };
+        t.player.vibrates = [&](bool, bool) { ++times; };
         t.run(t.player.effect(0), 200001);
         CHECK_EQ(times, 0);
         CHECK(t.player.effect(1).play({.id = 200002, .gain = 0.5f}));
