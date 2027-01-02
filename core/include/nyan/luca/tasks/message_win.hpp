@@ -69,6 +69,11 @@ struct MessageWinRules {
     // The sign "skip" is there as soon as skip mode is asked for, whoever has the keys. CARTAGRA.exe 0x14023d2b0; Kanon.exe
     // 0x1401d9190, LUNARiA.exe 0x1401d6810 and AIR.exe 0x1401de7b0 ask first whether something is being skipped.
     bool skipAskedShowsFirst = false;
+    // Skip mode that is asked for while nothing can be skipped shows the sign "skip", too. Not in HarmoniaFHD.exe 0x1401d31d0 and
+    // KOUSAI_TOSHI.exe 0x140212270.
+    bool skipAskedHasSign = true;
+    // A swipe shows the sign "skip" whoever has the keys. Not in HarmoniaFHD.exe 0x1401d31d0.
+    bool swipeSignWithoutFocus = true;
     // The time between the steps of a swipe falls by a sine and not by a parabola. CARTAGRA.exe 0x1402308f0.
     bool swipeStepsBySine = false;
     // The picture with the shortcut menu's strips, 0 = the game has none. CARTAGRA.exe 0x1403bf790: 0xf879.
@@ -97,9 +102,20 @@ struct MessageWinRules {
     bool jumpKeepsSkipAsked = false;
     // "Back to the chapter" is offered only if variable 30003 has its bit 2. AIR.exe 0x1401dd180.
     bool backToChapterByVariable = false;
+    // No question for a jump while a task keeps the menus shut, and "next choice" needs the window on show (textReady()).
+    // HarmoniaFHD.exe 0x1401d0c70.
+    bool noMenusNoJumps = false;
+    bool jumpForwardNeedsWindow = false;
     // Variables 26010 and 26043 refuse the log and the system menu; 26037 lets the menu open inside a block. CARTAGRA.exe
     // 0x14023ad60.
     bool menusByVariables = false;
+    // While a message stands 26010 refuses the log and 26005, the quick save's, the system menu. planetarian_SnowGlobe.exe
+    // 0x1401dc740 only there.
+    bool standingMenusByVariables = false;
+    // The look for an empty text asks variable 26019, and a message's end notes that a film comes next (26017). Not in
+    // HarmoniaFHD.exe 0x1401d1e50.
+    bool emptyTextAsksDialogs = true;
+    bool notesMovie = true;
     // The empty closing message of a block needs the mark "wait" for the sign "go on". CARTAGRA.exe 0x140241ad0, AIR.exe
     // 0x1401e2890.
     bool endNeedsWait = false;
@@ -128,10 +144,14 @@ struct MessageWinRules {
     float textAheadUpTo = std::numeric_limits<float>::infinity();
     // The name stands left of the text (the text is vertical) and not above it. CARTAGRA.exe 0x14023daa0.
     bool nameStandsBeside = false;
+    int32_t nameLeft = 0;  // the name begins so far left of the text. KOUSAI_TOSHI.exe 0x140212a40: 43
     int32_t nameGap = -5;
     int32_t nameGapEnglish = -8;  // between name and text, English; LUNARiA.exe 0x1401d7080: -7
     // A message ends run modes by CARTAGRA.exe's rules (its modes 4 and 5, the texts read at once). 0x140240110.
     bool messageEndsRunModes = false;
+    // A block that ends without a wait puts the undo step that is kept ready on the list, and the state that waits to be saved
+    // learns the text on show. Not in HarmoniaFHD.exe 0x1401d5cf0.
+    bool startKeepsUndo = true;
     // At the end of the layout a run mode shows a page whole only if something is on show that is still typed; else the run mode
     // and its marks stay as they are. CARTAGRA.exe 0x140236b8e; the other three ask, too, and pass over the answer.
     bool hurryNeedsTyping = false;

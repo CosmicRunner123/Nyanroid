@@ -50,7 +50,6 @@ bool onShow(const Image& image) {
 MessageWinRules messageWinRulesFor(LucaGame game) {
     MessageWinRules rules;
     switch (game) {
-    case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon:
         rules.backKeyEndsRunMode = true;
         break;
@@ -75,7 +74,41 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
             rules.nameGap = -14, rules.nameGapEnglish = -17;  // fitted: the English one from the game's own manual, the name in the small box
         }
         break;
-    case LucaGame::SnowGlobe:  // UNREAD
+    case LucaGame::Harmonia:
+        // Kanon.exe's nearly everywhere, without the key that ends a run mode.
+        rules.readTextsOn = 0;
+        rules.jumpKeepsSkipAsked = true;       // 0x1401d1a50, 0x1401d1c50
+        rules.nameGap = rules.nameGapEnglish = -3;  // 0x1401d3990
+        rules.noMenusNoJumps = true;
+        rules.jumpForwardNeedsWindow = true;
+        rules.skipAskedHasSign = false;
+        rules.swipeSignWithoutFocus = false;
+        rules.emptyTextAsksDialogs = false;
+        rules.notesMovie = false;
+        rules.startKeepsUndo = false;
+        break;
+    case LucaGame::SnowGlobe:
+        // Between LUNARiA.exe and CARTAGRA.exe: the jumps and signs are the first one's, the run modes the other one's.
+        rules.fastKeysStopJumps = true;
+        rules.fastestModes = true;
+        rules.readTextsOn = 0;
+        rules.jumpKeepsSkipAsked = true;       // 0x1401e3960, 0x1401e3b60
+        rules.nameGapEnglish = -4;
+        rules.endNeedsWait = true;             // 0x1401e9800
+        rules.typingSpeedUnset = true;         // 0x1401e3d30
+        rules.typingSpeedFromZero = true;      // 0x1401dc0f0
+        rules.languageRestartsPages = true;
+        rules.messageEndsRunModes = true;      // 0x1401e7c30
+        rules.runModesKnowWaits = true;        // 0x1401dc740, as the next ones
+        rules.goesOnWithVoice = true;
+        rules.scrollWaitsForTyping = true;
+        rules.voiceDropsWhenHurrying = true;
+        rules.heldYOpensLogAbove = true;
+        rules.goOnEndsAutoMode = true;
+        rules.standingMenusByVariables = true;
+        rules.faceMaskByScript = true;         // 0x1401e92a0
+        rules.facesInScenarioLayer = true;
+        break;
     case LucaGame::Air:
         rules.backToChapterByVariable = true;
         rules.fastKeysStopJumps = true;
@@ -86,7 +119,7 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
         rules.blockEndLooksAhead = true;
         rules.endNeedsWait = true;
         break;
-    case LucaGame::KousaiToshi:  // UNREAD
+    case LucaGame::KousaiToshi:
     case LucaGame::Cartagra:
     case LucaGame::SummerPocketsRB:  // not checked in SummerPocketsRB.exe: CARTAGRA.exe's, as everywhere in the script's part
         rules.fastKeysStopJumps = true;
@@ -126,8 +159,19 @@ MessageWinRules messageWinRulesFor(LucaGame game) {
     default:
         break;
     }
-    rules.secondStaysOpen = game == LucaGame::KousaiToshi;
-    if (game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi) rules.readTextsOn = 0;
+    if (game == LucaGame::KousaiToshi) {
+        rules.secondStaysOpen = true;
+        rules.readTextsOn = 0;
+        // 0x140212a40: the text is not vertical, and the name stands above it.
+        rules.nameStandsBeside = false;
+        rules.nameLeft = 43;
+        rules.nameGapEnglish = -17;
+        rules.jumpHasOwnText = false;       // 0x1402109e0
+        rules.savingNeedsRest = false;      // 0x140208840
+        rules.skipAskedShowsFirst = false;  // 0x140212270
+        rules.skipAskedHasSign = false;
+        rules.shortcutPicture = 0;
+    }
     return rules;
 }
 
@@ -190,6 +234,7 @@ void MessageWin::askToJump() {
 
     if (windowHidden()) return;
     if (following().closes) return;
+    if (rules_.noMenusNoJumps && engine_.tasks->anyTask(TaskRule::NoMenus)) return;
     if (rules_.backKeyEndsRunMode) {
         if (keys.isPressed(Action::JumpBackward)) script.noteRunModeOver();
     }
@@ -243,7 +288,7 @@ void MessageWin::askToJump() {
     }
     if (marks_.mayBeSaved != 0 && !marks_.skipping && !engine_.tasks->anyTask(TaskRule::NoSaving) &&
         script.variable(kVarRunsBehindDialogs) == 0 && scrollIdle() && question == kNoQuestion && !quiet && !script.mayShorten() &&
-        endsIn == 0 && !(rules_.backNeedsWait && endsWithoutWait()) &&
+        endsIn == 0 && !(rules_.backNeedsWait && endsWithoutWait()) && (!rules_.jumpForwardNeedsWindow || textReady()) &&
         ((flickCounts() && ((options.swipeReversed == 0 && input.pointers.flicksRight()) ||
                             (options.swipeReversed == 1 && input.pointers.flicksLeft()))) ||
          keys.isPressed(Action::JumpForward) || asked.jumpForward != 0 ||
@@ -502,7 +547,7 @@ void MessageWin::endMessage() {
         engine_.tasks->forEach([](Task& task) { task.onNewLine(); });
         pageRestored = false;  // not in Kanon.exe: CARTAGRA.exe +0x666f4, LUNARiA.exe +0x3c988, AIR.exe +0x46b70
     }
-    if (script.movieComesNext()) script.setVariable(kVarMovieNext, 1);
+    if (rules_.notesMovie && script.movieComesNext()) script.setVariable(kVarMovieNext, 1);
 }
 
 }  // namespace nyan::luca

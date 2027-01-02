@@ -37,14 +37,26 @@ bool sameWord(std::u16string_view shown, std::string_view word) {
 LookRules lookRulesFor(LucaGame game) {
     LookRules r;
     switch (game) {
-    case LucaGame::Harmonia:  // UNREAD
+    case LucaGame::Harmonia:  // 0x140339c70, 0x14033b1b0
+        r.rubyOverhang = 70;
+        r.arrowsCentred = true;
+        r.arrowsByLanguage = true;
+        r.arrowsDown = {0x98, 0x98, 0x98};
+        r.pageRightLetters = 4.5;
+        break;
+    case LucaGame::SnowGlobe:  // 0x140363640, 0x140364860
+        r.rubyOverhang = 70;
+        r.marksRestored = true;
+        r.arrowsX = 0xaa;
+        r.arrowsDown = {0x13, 0xf, 0xf, 0x13, 0x13};
+        r.pageSizes = true;
+        break;
     case LucaGame::Kanon:
         r.arrowsDown = {0x31, 0x31, 0x31};
         r.plates = 4;
         r.signTurns = true;
         r.beside = 166;
         break;
-    case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air:
         r.rubyOverhang = 70;
         r.marksRestored = true;
@@ -101,6 +113,8 @@ size_t CommonMessageLook::language() const { return static_cast<size_t>(engine_.
 
 bool CommonMessageLook::commandsRunThrough() { return engine_.script().maySkipCommands() || engine_.script().marks.swipe != 0; }
 
+size_t CommonMessageLook::tableLanguage() const { return language() < static_cast<size_t>(languageCount(engine_.game)) ? language() : 0; }
+
 void CommonMessageLook::openArrows(int skip, int rewind) {
     skipArrows_.open(skip, true);
     rewindArrows_.open(rewind, true);
@@ -138,7 +152,7 @@ void CommonMessageLook::applyTextOptions() {
     Script& script = engine_.script();
     const Style& style = *engine_.style;
     Text& first = win_.texts[0];
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < languageCount(engine_.game); ++i) {
         const size_t l = static_cast<size_t>(i);
         Text& text = win_.texts[i];
         text.emptyLineHeight = 0;
@@ -159,14 +173,17 @@ void CommonMessageLook::applyTextOptions() {
             text.indent = text.nameWidth = 0;
             text.setShadow(0, 0, 0);
             text.centred = script.variable(kVarCentred) != 0;
+            if (rules_.pageRightLetters != 0) text.rightWidth = text.width;
             continue;
         }
         text.nameBeside = style.pageNameInOwnLine;
         text.separateName = false;
+        if (rules_.pageSizes) text.baseSize = style.pageTextSize[l], text.baseSpacing = style.pageLetterSpacing[l];
         text.lineSpacing = style.pageLineSpacing[l];
         text.height = text.fullHeight = style.pageTextHeight[l];
-        text.indent = text.nameWidth = first.baseSpacing + first.baseSize;  // the first language's for all (exe)
+        text.indent = text.nameWidth = rules_.pageSizes ? style.value434[l] : first.baseSpacing + first.baseSize;  // the first language's for all (exe)
         text.width = style.pageTextWidth[l];
+        if (rules_.pageRightLetters != 0) text.rightWidth = static_cast<int>(text.width - (text.baseSize + text.baseSpacing) * rules_.pageRightLetters);
         if (const int32_t own = script.variable(kVarPageIndents + i); own != 0) {
             if (own > 0) text.indent = text.nameWidth = (text.baseSize + text.baseSpacing) * own;
         } else if (const int32_t all = script.variable(kVarPageIndents); all > 0) {
@@ -219,7 +236,8 @@ bool CommonMessageLook::drawSwipeSign() {
     const bool rewinds = (engine_.options->dragReversed == 0 ? amount < 0.0f : amount > 0.0f) || amount == 0.0f;
     arrows_.refer(rewinds ? rewindArrows_ : skipArrows_);
     const size_t l = rules_.arrowsByLanguage ? tableLanguage() : 0;
-    arrows_.setPlace(rules_.arrowsX, rules_.arrowsY >= 0 ? rules_.arrowsY : engine_.style->windowTop[l] + rules_.arrowsDown[l]);
+    const int across = rules_.arrowsCentred ? (win_.width - arrows_.canvasWidth() * 4) / 2 : rules_.arrowsX;
+    arrows_.setPlace(across, rules_.arrowsY >= 0 ? rules_.arrowsY : engine_.style->windowTop[l] + rules_.arrowsDown[tableLanguage()]);
     const float width = static_cast<float>(arrows_.canvasWidth());
     arrows_.setSource(0.0f, 0.0f, width, static_cast<float>(arrows_.canvasHeight()));
     arrows_.sourceX = static_cast<float>(std::fmod(static_cast<double>(arrowsBy_), static_cast<double>(arrows_.canvasWidth())));
@@ -242,14 +260,14 @@ bool CommonMessageLook::signsMayShow() {
     return !win_.pageScroll.busy();
 }
 
-void CommonMessageLook::putAtLine(const Text& text, int below, int less) {
+void CommonMessageLook::putAtLine(const Text& text, int below, int less, int lower) {
     for (int line = below - 1; line >= 0; --line) {
         const TextLine& at = text.ring()[static_cast<size_t>(line)];
         if (at.forcedWidth == 0 && at.width == 0) continue;
         const int top = static_cast<int>(static_cast<float>(static_cast<int>(at.top) + at.y));
         const int end = text.lineEnd(line);
-        if (win_.width < end + text.baseSize) atText_.setPlace(text.x, top + text.lineSpacing + text.baseSize);
-        else atText_.setPlace(end - less, top);
+        if (win_.width < end + text.baseSize) atText_.setPlace(text.x, top + text.lineSpacing + text.baseSize + lower);
+        else atText_.setPlace(end - less, top + lower);
         return;
     }
 }

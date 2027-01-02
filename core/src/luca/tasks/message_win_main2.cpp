@@ -158,7 +158,8 @@ bool MessageWin::menusOfStandingMessage(bool back, bool restoring) {
     const auto mayOpen = [&] { return !rules_.blockEndLooksAhead || !endsWithoutWait(); };
 
     // ---- the system menu
-    if (systemMenuAsked() && !back && !engine_.systemMenu().startedWithParents() && !tasks.anyTask(TaskRule::NoMenus) &&
+    const bool menuRefused = rules_.standingMenusByVariables && script.variable(kVarNoQuickSave) != 0;
+    if (!menuRefused && systemMenuAsked() && !back && !engine_.systemMenu().startedWithParents() && !tasks.anyTask(TaskRule::NoMenus) &&
         script.variable(kVarRunsBehindDialogs) == 0 && !restoring && script.rebuildStep == 0 && !m.skipping && !choiceIsTask &&
         mayOpen()) {
         m.skipping = false;
@@ -182,7 +183,8 @@ bool MessageWin::menusOfStandingMessage(bool back, bool restoring) {
     }
 
     // ---- the log
-    const bool logRefused = rules_.menusByVariables && (script.variable(kVarNoLog) != 0 || value29133);
+    const bool logRefused = (rules_.menusByVariables && (script.variable(kVarNoLog) != 0 || value29133)) ||
+                            (rules_.standingMenusByVariables && script.variable(kVarNoLog) != 0);
     if (!logRefused && logAsked() && textReady() && !back && !m.skipping && !tasks.anyTask(TaskRule::NoMenus) &&
         !tasks.anyTask(TaskRule::NoLog) && script.variable(kVarRunsBehindDialogs) == 0 && !choiceIsTask && mayOpen()) {
         if (stands()) {

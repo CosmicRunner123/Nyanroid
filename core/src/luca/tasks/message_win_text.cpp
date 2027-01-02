@@ -266,7 +266,7 @@ MessageWin::Following MessageWin::following(const MessageMarks* start) {
                 skipScope = false;
                 continue;
             }
-            if (skipScope || command == op(Op::CLEAR_UNDO_INFO)) continue;
+            if (skipScope) continue;  // (The exes also pass the number after their last command, which no script has.)
             if (command == op(Op::CLOSE_WINDOW) && from.cont) {
                 out.goesOn = false;
                 out.closes = true;

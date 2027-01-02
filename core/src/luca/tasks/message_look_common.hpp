@@ -27,7 +27,11 @@ struct LookRules {
     int arrowsX = 0xa0;
     bool arrowsByLanguage = false;  // where the window's strip begins is looked up by language (LUNARiA.exe 0x140350690);
                                     // else always the first
-    std::array<int, 3> arrowsDown{};   // from there, by language
+    std::array<int, kMostLanguages> arrowsDown{};  // from there, by language
+    bool arrowsCentred = false;        // the four pictures stand in the middle of the screen, and `arrowsX` isn't asked (HarmoniaFHD.exe 0x14033b1b0)
+    // ---- text over the screen
+    bool pageSizes = false;       // it has sizes, spacing and indent of its own (planetarian_SnowGlobe.exe 0x140363640); else the window's, moved in by a letter
+    double pageRightLetters = 0;  // so many letters are left free at the right of lines that end there (HarmoniaFHD.exe 0x140339c70)
     int arrowsY = -1;                  // 0 or more: always there instead, wherever the window is (CARTAGRA.exe)
     // ---- the buttons beside the text (Kanon.exe and AIR.exe)
     int plates = 0;           // pictures of the window, from 0xfa63 on: none, a name, other plates for some names
@@ -49,8 +53,8 @@ public:
 
 protected:
     size_t language() const;
-    // The exe reads its tables by language with "below 3, else 0".
-    size_t tableLanguage() const { return language() < 3 ? language() : 0; }
+    // The exe reads its tables by language with "below 3 (planetarian_SnowGlobe.exe 5), else 0".
+    size_t tableLanguage() const;
     bool commandsRunThrough();
     // Opens the two pictures. (Numbers from 0xfa00 on are the engine's own pictures, which the exe brings along.)
     void openArrows(int skip, int rewind);
@@ -65,8 +69,8 @@ protected:
     // ---- drawSign(), in the exes' order of questions
     bool signsMayShow();  // false while a page rises or falls
     // The sign behind the last line that has letters, of the lines before `below`; `less`: so much further to the left. If there is no
-    // room, it stands at the start of the next line.
-    void putAtLine(const Text& text, int below, int less);
+    // room, it stands at the start of the next line. `lower`: so much further down.
+    void putAtLine(const Text& text, int below, int less, int lower = 0);
     // The one that fades in and out. (The exes draw it twice.)
     void drawWaiting(int alpha);
     // More than four lines, the last one on show is full or the typing waits, and there are some below: the sign stands in the corner.

@@ -332,7 +332,7 @@ void MessageWin::lookForEmptyText() {
             if (command == op(Op::MESSAGE)) {
                 OperandReader& in = look.operands();
                 in.u16();  // 0x1401affd0
-                if (in.text().bytes.empty() && script.variable(kVarRunsBehindDialogs) == 0) {
+                if (in.text().bytes.empty() && (!rules_.emptyTextAsksDialogs || script.variable(kVarRunsBehindDialogs) == 0)) {
                     if (script.marks.runMode == RunMarks::kNextWhole) script.noteRunModeOver();  // 0x1400a1180
                     script.marks.runMode = RunMarks::kNone;
                     script.marks.emptyTexts = 1;
@@ -488,10 +488,10 @@ void MessageWin::drawSigns() {
         if (skips && !swipeRewinds && !quiet && !(choice.startedWithParents() && !choice.notChoosing()) &&
             !tasks.anyTask(TaskRule::NoSkipping) && question == kNoQuestion && m.runMode != RunMarks::kFinish &&
             optionsSkip(engine_) && !script.jumpedBack && script.variable(kVarNoSigns) == 0) {
-            if (script.startedWithParents() && (script.hasFocus() || ranDuring[1] || swipeSkips)) draw(kSkipSign, 0x3c);
+            if (script.startedWithParents() && (script.hasFocus() || ranDuring[1] || (swipeSkips && rules_.swipeSignWithoutFocus))) draw(kSkipSign, 0x3c);
             return;
         }
-        if (m.skipAsked) {
+        if (m.skipAsked && rules_.skipAskedHasSign) {
             draw(kSkipSign, 0x3c);
             return;
         }
@@ -681,7 +681,7 @@ void MessageWin::drawOpenWindow(bool faces) {
             name.top = static_cast<float>(textY);
         } else {
             const int gap = language == 1 ? rules_.nameGapEnglish : rules_.nameGap;
-            name.x = static_cast<int16_t>(textX);
+            name.x = static_cast<int16_t>(textX - rules_.nameLeft);
             name.top = static_cast<float>(gap - style.lineSpacing[table] - style.textSize[table] + textY);
         }
         name.language = static_cast<int8_t>(language);
@@ -792,7 +792,7 @@ void MessageWin::prepareText() {
     // The text covers the screen from now on, or doesn't any more, in a state that is put back: nothing of the old one stays.
     const int32_t mode = script.variable(kVarNoHistory);
     if (((pageMode == 0 && mode != 0) || (pageMode == 1 && mode == 0)) && script.restoringOrLoaded()) {
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < languageCount(engine_.game); ++i) {
             texts[i].clear();
             TextLayout::resetLine(names[static_cast<size_t>(i)]);  // 0x140175b10
             names[static_cast<size_t>(i)].height = static_cast<int16_t>(engine_.style->textSize[0]);  // as in textsOff()
@@ -800,7 +800,7 @@ void MessageWin::prepareText() {
         nameShown = 0;
     }
     pageMode = mode;
-    for (int i = 0; i < 3; ++i) texts[i].fullScreen = mode != 0;
+    for (int i = 0; i < languageCount(engine_.game); ++i) texts[i].fullScreen = mode != 0;
     if (script.marks.windowBusy < 0) {
         script.marks.windowBusy = 0;
         autoSince = engine_.clock->counter();
@@ -884,10 +884,10 @@ void MessageWin::show(const std::array<std::u16string, kMostLanguages>& given) {
     }
     held = 1;
     if (rules_.messageEndsRunModes && allTyped && script.mayShorten() && said.wait && said.finish) markBlockRead();
-    if (!said.wait && said.finish && context.undoPending != 0) script.pushUndo();
+    if (rules_.startKeepsUndo && !said.wait && said.finish && context.undoPending != 0) script.pushUndo();
     if (state != kNew) takeFaces();
     // The state that waits to be saved goes along (0x1414dd0f8).
-    if (pageMode != 0 && !said.finish && !closingFollows && context.shown.index + 1 < ShownBlock::kTexts && script.stateReady)
+    if (rules_.startKeepsUndo && pageMode != 0 && !said.finish && !closingFollows && context.shown.index + 1 < ShownBlock::kTexts && script.stateReady)
         script.toSave.shown.index = context.shown.windowFrom + 1;
 }
 

@@ -13,12 +13,12 @@ MessageLook::MessageLook(MessageWin& window, Engine& engine) : faceMask(engine, 
 
 std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine) {
     switch (engine.game) {
-    case LucaGame::Harmonia:  // UNREAD
+    case LucaGame::Harmonia: return harmoniaMessageLook(window, engine);
     case LucaGame::Kanon: return kanonMessageLook(window, engine);
     case LucaGame::KousaiToshi: return kousaiMessageLook(window, engine);
     case LucaGame::Cartagra: return cartagraMessageLook(window, engine);
     case LucaGame::Lunaria: return lunariaMessageLook(window, engine);
-    case LucaGame::SnowGlobe:  // UNREAD
+    case LucaGame::SnowGlobe: return snowGlobeMessageLook(window, engine);
     case LucaGame::Air: return airMessageLook(window, engine);
     // Neither is checked in its exe, whose code can't be read: message_look_kanon.cpp and message_look_loopers.cpp say what they rest on.
     case LucaGame::SummerPocketsRB: return kanonMessageLook(window, engine);

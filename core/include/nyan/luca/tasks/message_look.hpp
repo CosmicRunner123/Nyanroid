@@ -69,6 +69,8 @@ std::unique_ptr<MessageLook> makeMessageLook(MessageWin& window, Engine& engine)
 std::unique_ptr<MessageLook> kanonMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> cartagraMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> kousaiMessageLook(MessageWin& window, Engine& engine);
+std::unique_ptr<MessageLook> harmoniaMessageLook(MessageWin& window, Engine& engine);
+std::unique_ptr<MessageLook> snowGlobeMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> lunariaMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> loopersMessageLook(MessageWin& window, Engine& engine);
 std::unique_ptr<MessageLook> airMessageLook(MessageWin& window, Engine& engine);
