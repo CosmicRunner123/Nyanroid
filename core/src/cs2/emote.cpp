@@ -680,7 +680,19 @@ struct EmoteModel::Walk {
                     const float w = way(0);
                     turns = true, x = mix(x, nxt.x, w), y = mix(y, nxt.y, w), fz = mix(fz, nxt.z, w);
                 }
-                if (cur->hasAngle || nxt.hasAngle) turns = true, angle = mix(angle, nxt.angle, way(1));
+                if (cur->hasAngle || nxt.hasAngle) {
+                    turns = true;
+                    if (angle != nxt.angle) {
+                        // The short way round, then back into a turn (0x1002b8f0; Amakano 2's 0x10031500):
+                        // models write small turns either way as 356 and 4.
+                        float to = nxt.angle;
+                        if (to - angle > 180.0f) to -= 360.0f;
+                        else if (angle - to > 180.0f) to += 360.0f;
+                        angle = mix(angle, to, way(1));
+                        if (angle < 0.0f) angle += 360.0f;
+                        else if (angle >= 360.0f) angle -= 360.0f;
+                    }
+                }
                 if (shaped || nxt.shaped) {
                     shaped = true;
                     const float z = way(2), s = way(3);

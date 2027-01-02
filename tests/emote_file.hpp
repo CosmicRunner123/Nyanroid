@@ -226,6 +226,7 @@ inline std::string emoteModel(int red) {
 //            `plain`, the same place, which takes all
 //   ghost    unseen and 500 away, but passed over: `kept` under it is at 0, 40
 //   eased    from 0 to 100 over `way` 0..10 along a curve that is a quarter of the way at the half
+//   nod      turned from 350 degrees to 10 over `way` 0..10, and on to 190
 //   window   a clip of 32 x 32 about 200, 0; `seen` under it
 //   white    a mask, unseen itself; under `lid` (masked by it, and by nothing of another showing) `iris`
 //   hole     a cut-out with `lash` under it
@@ -250,6 +251,8 @@ inline std::string oldEmoteModel(bool bare) {
     const Psb kept = layer("kept", 0, {key(0, 2, at(0, 40, "skin", "s"))});
     const Psb ghost = layer("ghost", 0, {key(0, 2, at(500, 0, "skin", "s", {{"opa", 0}}))}, {kept}, {{"inheritMask", 0x1fc | 0x400000}});
     const Psb eased = layer("eased", 0, {key(0, 3, at(0, 0, "skin", "s", {{"ccc", 0}})), key(10, 2, at(100, 0, "skin", "s"))}, {}, {{"parameterize", 0}});
+    const Psb nod = layer("nod", 0, {key(0, 3, at(0, 0, "skin", "s", {{"angle", 350}})), key(10, 3, at(0, 0, "skin", "s", {{"angle", 10}})),
+                                     key(20, 2, at(0, 0, "skin", "s", {{"angle", 190}}))}, {}, {{"parameterize", 0}});
     const Psb seen = layer("seen", 0, {key(0, 2, at(10, 0, "skin", "s"))});
     const Psb window = layer("window", 7, {key(0, 2, at(200, 0))}, {seen});
     const Psb lash = layer("lash", 0, {key(0, 2, at(0, 0, "skin", "s"))});
@@ -261,7 +264,7 @@ inline std::string oldEmoteModel(bool bare) {
     const Psb tail = layer("tail", 3, {key(0, 2, at(0, -90, "one", "wag"))});
     const Psb tip = layer("tip", 0, {key(0, 3, at(0, 0, "skin", "s")), key(20, 2, at(40, 0, "skin", "s"))});
     const Psb other = layer("other", 0, {key(0, 2, at(0, 0, "coat", "s"))});
-    const Psb way = Object{{"id", "way"}, {"rangeBegin", 0}, {"rangeEnd", 10}, {"division", 10}};
+    const Psb way = Object{{"id", "way"}, {"rangeBegin", 0}, {"rangeEnd", 20}, {"division", 20}};
     auto source = [](int resource, const char* type, int size) {
         const Object icon{{"left", 0}, {"top", 0}, {"width", 16}, {"height", 16}, {"originX", 8}, {"originY", 8}};
         return Psb(Object{{"icon", Object{{"s", icon}}},
@@ -274,7 +277,7 @@ inline std::string oldEmoteModel(bool bare) {
                           {"easing", List{List{Object{{"x", List{0, 0.5, 1}}, {"y", List{0, 0.25, 1}}, {"p", List{0, 0, 0}}}}}},
                           {"object",
                            Object{{"one", Object{{"motion", Object{{"base", Object{{"parameter", List{way}},
-                                                                                  {"layer", List{big, ghost, eased, window, hole, left, right, tail}}}},
+                                                                                  {"layer", List{big, ghost, eased, nod, window, hole, left, right, tail}}}},
                                                                    {"eye", Object{{"layer", List{white, lid}}}},
                                                                    {"wag", Object{{"lastTime", 20}, {"loopTime", 0}, {"layer", List{tip}}}}}}}},
                                   {"two", Object{{"motion", Object{{"base", Object{{"layer", List{other}}}}}}}}}}},

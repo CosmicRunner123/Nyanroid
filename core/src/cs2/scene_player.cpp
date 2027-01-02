@@ -1005,6 +1005,16 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
             }
         }
     }
+    // The models are loaded again too (0x571a30), here and now: the copies of a return or the previous choice
+    // share the players that went on since.
+    for (Stage* st : {&pending_, &shown_}) {
+        for (auto& [i, img] : st->layer(Layer::Mpl)) {
+            if (img.emote.empty()) continue;
+            img.emotePlayer.reset(), img.emoteInertia.reset();
+            img.emoteFadeFrom.reset(), img.emoteBefore.reset();
+            img.emoteBeforeFrame = UINT64_MAX;
+        }
+    }
     rereadSways();
     shown_.transition = Transition{};
     shown_.planeFades.clear();
@@ -5631,10 +5641,15 @@ void ScenePlayer::startEmote(StageImage& img, int32_t bank) {
         }
     }
     img.emotePlayer = std::make_shared<EmotePlayer>(model, static_cast<uint32_t>(frame_ * 2654435761u + bank + 1));
-    for (const auto& [name, v] : img.emoteVars) img.emotePlayer->setVariable(name, v * emoteVarScale(img, name));
+    const auto spec = emoteProfiles_.resolve(img.spec);
+    img.emoteShifts.clear();
+    if (spec) {
+        for (const auto& [name, s] : spec->shifts) img.emoteShifts[name] = s.value;
+    }
+    for (const auto& [name, v] : img.emoteVars) img.emotePlayer->setVariable(name, emoteTarget(img, name, v));
     // The idle as a difference timeline (Nekopara 0x571f88, Amakano 0x4d2126: flags 2).
     if (!img.emoteIdle.empty()) img.emotePlayer->playTimeline(img.emoteIdle, EmotePlayer::kTimelineDifference);
-    if (auto r = emoteProfiles_.resolve(img.spec)) img.emotePlayer->setHostBlinks(hostBlinks(*r));
+    if (spec) img.emotePlayer->setHostBlinks(hostBlinks(*spec));
     img.emotePlayer->setBlink(img.emoteBlink);
 }
 
@@ -5692,6 +5707,11 @@ float ScenePlayer::emoteVarScale(const StageImage& img, const std::string& name)
     return it != img.emoteScaleVars.end() ? it->second : img.emoteScaleAll;
 }
 
+float ScenePlayer::emoteTarget(const StageImage& img, const std::string& name, float v) {
+    auto it = img.emoteShifts.find(name);
+    return (it != img.emoteShifts.end() ? v + it->second : v) * emoteVarScale(img, name);
+}
+
 void ScenePlayer::applyBody(StageImage& img, const std::string& digits, bool animate, bool all) {
     if (img.emoteBodyDif.empty()) {
         img.emoteBody = digits;
@@ -5732,7 +5752,7 @@ void ScenePlayer::applyBody(StageImage& img, const std::string& digits, bool ani
             // 0x56d280: the frames over the variable's speed (truncated), the target times its scale.
             const float speed = emoteVarSpeed(img, name);
             const int32_t f = move && speed > 0 ? static_cast<int32_t>(static_cast<float>(frames) / speed) : 0;
-            img.emotePlayer->hostTween(name, v * emoteVarScale(img, name), f, curve);
+            img.emotePlayer->hostTween(name, emoteTarget(img, name, v), f, curve);
         }
     }
     img.emoteBody = merged;
@@ -5954,6 +5974,10 @@ void ScenePlayer::stepEmotes() {
                 // mode 0, like the spec's arguments at a model load).
                 startEmote(img, i);
                 pinLoaded(img);
+                // The springs are built again as well (0x591dc0).
+                if (!img.emoteInertia && img.emotePlayer) {
+                    if (const auto r = emoteProfiles_.resolve(img.spec); r && !r->materials.empty()) img.emoteInertia = std::make_shared<EmoteInertia>(*r);
+                }
             }
             EmotePlayer* p = img.emotePlayer.get();
             if (!img.emoteFading(frame_)) img.emoteFadeFrom.reset();
@@ -5992,7 +6016,7 @@ bool ScenePlayer::stepBank(const StageImage& img, int32_t bank, uint64_t frame, 
     // looping idle alone doesn't count, so they rarely outlive the frame they were sent.
     for (const auto& name : img.emotePinned) {
         if (auto v = img.emoteVars.find(name); v != img.emoteVars.end())
-            p.setVariable(name, v->second * emoteVarScale(img, name));
+            p.setVariable(name, emoteTarget(img, name, v->second));
     }
     const bool through = !img.emotePinned.empty() && !p.animating();
     p.setBlink(img.emoteBlink && emoteSettings_.motion && emoteSettings_.blink);
@@ -6684,7 +6708,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
     img->toneLoaded = img->tone;
     img->emoteIdle = resolved->idle;
     img->emoteBodyDif = resolved->bodyDif;
-    img->emoteVars = std::move(resolved->vars);
+    const auto varsBefore = std::exchange(img->emoteVars, std::move(resolved->vars));  // (the body digits' too)
     img->emoteLipVar = resolved->lipVariable;
     img->emoteLipRest = resolved->lipRest;
     img->emoteLipWeights = resolved->lipWeights;
@@ -6714,15 +6738,40 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
         // The same model with other parts: the variables change at once, or along a changed
         // argument's eased move (types 1-4; the frames over the variable's speed, as for the body
         // digits, 0x56d280).
+        // A changed argument first takes every shift back to 0, linear over 20 frames, then sets the new
+        // spec's with their own moves (0x572640 -> 0x56ded0, 0x56de30); a variable changed as well keeps its
+        // own move. (Nekopara's cs2.exe adds a shift moving alone twice, 0x56e7a0 and 0x56d5bb, but has none to
+        // move. Once is fitted to Witch's Garden's values, most of which twice would take past the eyes' range.)
+        std::map<std::string, EmoteProfiles::Resolved::Shift> shiftMoves;
+        if (oldSpec != what) {
+            for (const auto& [name, v] : img->emoteShifts) {
+                if (v != 0) shiftMoves[name] = {0, 1, 20};
+            }
+            for (const auto& [name, s] : resolved->shifts) shiftMoves[name] = s;
+            img->emoteShifts.clear();
+            for (const auto& [name, s] : resolved->shifts) img->emoteShifts[name] = s.value;
+        }
+        const bool still = fade > 0 || !img->visible || !emoteSettings_.motion || !img->emoteEffects;
+        for (const auto& [name, s] : shiftMoves) {
+            if (specMoves.count(name)) continue;
+            float base = 0;
+            if (auto v = img->emoteVars.find(name); v != img->emoteVars.end()) base = v->second;
+            else if (auto b = varsBefore.find(name); b != varsBefore.end()) base = b->second;
+            const float speed = emoteVarSpeed(*img, name);
+            const bool move = !still && s.type >= 1 && s.type <= 4 && speed > 0;
+            img->emotePlayer->hostTween(name, emoteTarget(*img, name, base),
+                                        move ? static_cast<int32_t>(static_cast<float>(s.frames) / speed) : 0,
+                                        static_cast<uint8_t>(s.type <= 1 ? 0 : s.type - 1));
+        }
         for (const auto& [name, v] : img->emoteVars) {
             auto mv = specMoves.find(name);
             if (mv != specMoves.end() && mv->second.first >= 1 && mv->second.first <= 4 && mv->second.second > 0) {
                 const float speed = emoteVarSpeed(*img, name);
                 const int32_t f = speed > 0 ? static_cast<int32_t>(static_cast<float>(mv->second.second) / speed) : 0;
                 const uint8_t curve = static_cast<uint8_t>(mv->second.first <= 1 ? 0 : mv->second.first - 1);
-                img->emotePlayer->hostTween(name, v * emoteVarScale(*img, name), f, curve);
+                img->emotePlayer->hostTween(name, emoteTarget(*img, name, v), f, curve);
             } else {
-                img->emotePlayer->setVariable(name, v * emoteVarScale(*img, name));
+                img->emotePlayer->setVariable(name, emoteTarget(*img, name, v));
             }
         }
     }

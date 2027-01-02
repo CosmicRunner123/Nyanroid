@@ -349,6 +349,20 @@ std::optional<EmoteProfiles::Resolved> EmoteProfiles::resolve(const std::string&
         return 0;
     };
     for (const Sections* s : chain) {
+        auto* rows = find(s, "pattern_shift");
+        if (!rows) continue;
+        bool on = false;
+        for (const auto& row : *rows) {
+            if (row[0][0] == '%') {
+                const size_t n = static_cast<size_t>(std::max(0, std::atoi(row[0].c_str() + 1)));
+                on = n < args.size() && row.size() >= 2 && row[1] == args[n];
+            } else if (on && row.size() >= 2) {
+                r.shifts[row[0]] = {std::strtof(row[1].c_str(), nullptr), row.size() >= 3 ? typeOf(row[2]) : 0,
+                                    row.size() >= 4 ? std::atoi(row[3].c_str()) : 0};
+            }
+        }
+    }
+    for (const Sections* s : chain) {
         if (auto* rows = find(s, "chain")) {
             for (const auto& row : *rows) {
                 const int32_t n = std::atoi(row[0].c_str());

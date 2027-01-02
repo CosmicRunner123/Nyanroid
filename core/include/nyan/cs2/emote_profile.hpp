@@ -73,6 +73,14 @@ public:
             int32_t pattern = 0, frames = 1, check = 0;
         };
         std::vector<LipStep> lipFlow;
+        // .inc #pattern_shift (cs2.exe 0x58b190), by argument value as #pattern: "<variable> <shift> <type>
+        // <frames>", added to the variable whatever sets it (Witch's Garden's glances, on top of the body
+        // digits' eye directions), and how it gets there.
+        struct Shift {
+            float value = 0;
+            int32_t type = 0, frames = 0;
+        };
+        std::map<std::string, Shift> shifts;
         // .inc #chain: how a change of argument n goes, "n <type> <frames>" (cs2.exe 0x4f1df0, types
         // 0x4ed9b0): fix 0, linear 1, sin_fs 2, sin_sf 3, sin_ss 4, fade 5 (a crossfade), nomove 6.
         std::map<int32_t, std::pair<int32_t, int32_t>> chains;

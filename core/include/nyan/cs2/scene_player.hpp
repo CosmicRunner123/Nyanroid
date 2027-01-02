@@ -671,6 +671,8 @@ private:
     // bank); `all` sets every digit (a new model). The values go into emoteVars as well.
     static float emoteVarSpeed(const StageImage& img, const std::string& name);
     static float emoteVarScale(const StageImage& img, const std::string& name);
+    // What the model gets for a variable of value v: with its shift, times its scale (0x56e7a0).
+    static float emoteTarget(const StageImage& img, const std::string& name, float v);
     void applyBody(StageImage& img, const std::string& digits, bool animate, bool all);
     static std::vector<EmotePlayer::HostBlink> hostBlinks(const EmoteProfiles::Resolved& r);
     void stepEmotes();

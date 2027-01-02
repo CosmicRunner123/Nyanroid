@@ -9823,6 +9823,20 @@ void testOldEmoteModel() {
     CHECK_EQ((boxes("kept") == Boxes{{-8, 32, 8, 48}}), true);
     CHECK_EQ((boxes("eased") == Boxes{{17, -8, 33, 8}}), true);  // 25, not 50
     CHECK_EQ((boxes("other").empty()), true);
+    // An angle goes the short way round: from 350 to 10 through 0. Half a turn goes straight.
+    for (const auto& [way, degrees] : std::vector<std::pair<float, float>>{{0, 350}, {2.5f, 355}, {5, 0}, {7.5f, 5}, {10, 10}, {15, 100}, {20, 190}}) {
+        m->evaluate({{"way", way}}, 0, pose);
+        int seen = 0;
+        for (const auto& d : pose.draws) {
+            if (m->label(d.label) != "nod") continue;
+            ++seen;
+            const float a = degrees * 3.14159265f / 180.0f;
+            const float x = -8 * std::cos(a) + 8 * std::sin(a), y = -8 * std::sin(a) - 8 * std::cos(a);
+            CHECK_EQ((std::fabs(pose.x(d)[0] - x) < 0.01f && std::fabs(pose.y(d)[0] - y) < 0.01f), true);
+        }
+        CHECK_EQ(seen, 1);
+    }
+    m->evaluate({{"way", 5}}, 0, pose);
 
     for (const auto& d : pose.draws) {
         const std::string& label = m->label(d.label);
@@ -10021,6 +10035,73 @@ void testEmoteCommands() {
     fs::remove_all(dir);
 }
 
+// #pattern_shift: what an argument adds to a variable that the body digits set.
+void testEmoteShift() {
+    using namespace nyan::cs2;
+    using T = CstLineType;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("nyan-emote-shift-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto files = testdata::emoteFiles();
+    for (auto& [name, text] : files) {
+        if (name == "who.pfl") text = "#charaname\na x one\nb x two\n#motname\na 0 idle who.dif body.dif\nb 0 idle who.dif body.dif\n";
+        if (name == "who.inc") text = "#dif\n1 eye\n2 arm\n#pattern\n%1 0\neye 0\n%1 1\neye 0\n%1 2\neye 0\n%2 0\narm 0\n%2 1\narm 1\n"
+                                      "#chain\n1 linear 10\n2 fix 0\n#pattern_shift\n%1 1\nsway 20 linear 10\n%1 2\nsway -8 linear 4\n";
+    }
+    files.push_back({"body.dif", "#dif\n1 look\n#pattern\n%1 1 ahead default\nsway 0\n%1 2 left\nsway 10\n#chain\n1 linear 10\n"});
+    std::vector<std::pair<T, std::string>> lines;
+    for (const char* c : {"mpl 0 who,a,0,0", "mpl 0 who,a,1,0", "mpl 0 who,a,1,1", "mpl 0 m2body 2", "mpl 0 who,a,2,1", "mpl 0 who,a,0,1",
+                          "mpl 0 who,b,1,1"}) {
+        lines.push_back({T::Command, c});
+        lines.push_back({T::Message, "."});
+        lines.push_back({T::Input, ""});
+    }
+    files.push_back({"ch.cst", cstFile(lines)});
+    std::ofstream(dir / "scene.int", std::ios::binary) << kifFile(files);
+    std::ofstream(dir / "emotedriver.dll", std::ios::binary) << testdata::emoteLibrary();
+    {
+        nyan::DirectoryGameFolder folder(dir.string());
+        const AssetIndex assets = AssetIndex::load(folder);
+        VarStore vars;
+        ScenePlayer scene(assets, vars);
+        scene.start("ch");
+        const auto sway = [&] { return scene.stage().layer(Layer::Mpl).at(0).emotePlayer->values()["sway"]; };
+        const auto settle = [&] {
+            for (int k = 0; k < 60; ++k) scene.tick();
+            return sway();
+        };
+        CHECK_EQ(settle(), 0.0f);
+        // Where each page ends, and how many frames its move takes: the shift's own; held through another
+        // argument's change; under the body digit's move; to another shift; and back, always 20.
+        std::optional<ScenePlayer::Resume> saved;
+        for (const auto& [to, frames] : std::vector<std::pair<float, int>>{{20, 10}, {20, 0}, {30, 10}, {2, 4}, {10, 20}}) {
+            scene.advance();
+            float last = sway();
+            int moved = 0;
+            for (int k = 0; k < 60; ++k) {
+                scene.tick();
+                moved += sway() != last;
+                last = sway();
+            }
+            CHECK_EQ((std::fabs(last - to) < 1e-3f), true);
+            CHECK_EQ(moved, frames);
+            if (to == 2) saved = scene.capture();
+        }
+        // Another model: there at once.
+        scene.advance();
+        CHECK_EQ(settle(), 30.0f);
+        // A save takes it from the spec.
+        CHECK_EQ(saved.has_value(), true);
+        if (saved) {
+            scene.load(*saved, 0, 0);
+            CHECK_EQ((std::fabs(settle() - 2) < 1e-3f), true);
+        }
+        scene.stop();
+    }
+    fs::remove_all(dir);
+}
+
 // CatSystem2: the exchange of red and blue after the JPEG decoder, in the two forms that the engines
 // have, whatever registers hold the pixel.
 void testJpegColourOrder() {
@@ -10097,6 +10178,7 @@ int main() {
     testOldEmoteModel();
     testOldEmoteSpec();
     testEmoteCommands();
+    testEmoteShift();
     testLoadAhead();
     testFesFileFont();
     testFesWaitTiming();

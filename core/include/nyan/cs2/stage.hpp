@@ -312,6 +312,9 @@ struct StageImage {
     // sender's records and is re-sent each frame (0x56d280; Amakano 0x4cd9d0) until a moved change
     // replaces it. Their values are emoteVars'.
     std::set<std::string> emotePinned;
+    // What the spec's arguments add to variables whatever sets them (EmoteProfiles::Resolved::shifts); emoteVars
+    // are without it. Not saved: read from the spec again.
+    std::map<std::string, float> emoteShifts;
     // An E-mote bank's turn (`mpl <n> rot` / `mrot`), degrees; motions add to it. kcTaskM2Plane takes
     // the plane message's z (0x37 -> 0x574480) and hands it to the player each frame (0x574070,
     // SetRot), which turns the model's root layer (emotedriver 0x1001bb90 -> node 0's angle).
