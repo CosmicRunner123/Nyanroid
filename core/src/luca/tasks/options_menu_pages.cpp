@@ -502,6 +502,14 @@ void OptionsMenu::drawSystemNotes(OptionsPage& page) {
 // them their only values. +0x54 and +0x58 are 0 = nothing for the controller's two triggers (Kanon.exe's table entries
 // 0x1405216f0 and 0x1405216ec, Key::None in the port's list); InputOptions::down is 0, select 1 and stick 0, as they begin there.
 void OptionsMenu::frameStartSecond() {
+    // planetarian_SnowGlobe.exe 0x14031c9ca: the rows for the volumes have settings of their own, and the ones that count follow. Nothing
+    // reads the one of the system sounds (0x140532554), so its row changes nothing there.
+    if (engine_.game == LucaGame::SnowGlobe && options().own.size() > 3) {
+        Options& all = options();
+        all.musicVolume = all.own[1] * 6 / 8;
+        all.effectVolume = all.own[0] * 7 / 5;
+        engine_.sound->hearSecondMusic(all.own[3] != 0);
+    }
     const Options& o = options();
     InputOptions input;
     input.r1 = o.skipKeyToggles;

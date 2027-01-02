@@ -119,6 +119,12 @@ bool Script::askForCommand(Context& walker) {
     const int command = walker.command();
     if (walker.read(kVarReadingAhead) == 0) {
         if (is(command, Op::EX)) return true;
+        if (engine_.game == LucaGame::Harmonia && command == walker.machine().dialect().command(Op::EF_001010)) {  // HarmoniaFHD.exe 0x1402da210
+            const auto [plain, behind] = harmoniaPictures(engine_, walker.operands().i16(0));
+            engine_.screen().queuePicture(plain);
+            engine_.screen().queuePicture(behind);
+            return true;
+        }
         if (walker.runOwn()) return true;
     }
     if (rules().early && earlyAskForCommand(walker)) return true;

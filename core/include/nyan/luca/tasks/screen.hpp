@@ -244,6 +244,7 @@ public:
     void fadeForEver(int group, int index, int frames, int from, int to, int pause);         // 0x4b94e0
     void swingForEver(int index, int periods, int from, int to, int sine);                   // 0x4b9700
     void pendEarly(int index, int frames, int count, int x, int y, int z, bool keep);        // 0x4b90c0
+    void fullQuakeNow(int percent, int frames, int runs, int centreX, int centreY, float vibration);  // in HarmoniaFHD.exe 0x1402d9ad0
     void fullQuake(int percent, int frames, int runs, int centreX, int centreY);             // in 0x5164a0
     // For the next change of the picture. Nothing of it is seen before that.
     void askSepiaTone(const SepiaTone& tone) { sepiaAsked = true, nextSepia = tone; }  // LUNARiA.exe 0x1401ed5d0, CARTAGRA.exe 0x140254d20

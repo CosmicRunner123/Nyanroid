@@ -42,6 +42,7 @@ enum class Op : int {
     // Its COUNTER_WAIT is another command than the common one, with other operands.
     LOG_PAUSE = 256, SCRIPTLINE = 257, COUNTER_SET = 258, OWN_COUNTER_WAIT = 259,
     AUTOMODE_WAIT = 277,   // Only in KOUSAI_TOSHI.exe, number 137: goes on once the automatic mode lets it
+    EF_001010 = 278,       // HarmoniaFHD.exe's own, 0x1402d9ad0: two pictures found by a number in their names
     HAIKEI_SET = 260,  // AIR.exe's own, 0x1402f7520: takes the picture on show as the background
     // Only in LITBUS_WIN32.exe, with numbers of our own.
     TALKNAME_SET = 261, BTFUNC = 262, BATTLE = 263, KOEP = 264, BT_ACCESSORY_SELECT = 265, UNDO_CLEAR = 266, PTFUNC = 267,

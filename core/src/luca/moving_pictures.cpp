@@ -52,10 +52,11 @@ constexpr uint32_t kWhite = 0xffffffff;
 }  // namespace
 
 MovieRateRule movieRateRuleFor(LucaGame game) {
-    // Kanon.exe is the only one of the four exes that can be read that takes 30. SummerPocketsRB.exe holds the constant the
+    // Kanon.exe and HarmoniaFHD.exe (0x1402984bb) take 30, the others that can be read don't (planetarian_SnowGlobe.exe 0x1402b273d,
+    // KOUSAI_TOSHI.exe 0x1402e60fd as LUNARiA.exe). SummerPocketsRB.exe holds the constant the
     // others need for their rule and Kanon.exe does not have (not checked in SummerPocketsRB.exe); LOOPERS.exe is taken to
     // be as LUNARiA.exe, its nearest neighbour (not checked in LOOPERS.exe; its movies play at 30 by either rule).
-    return game == LucaGame::Kanon ? MovieRateRule::Thirty : MovieRateRule::FrameDuration;
+    return game == LucaGame::Kanon || game == LucaGame::Harmonia ? MovieRateRule::Thirty : MovieRateRule::FrameDuration;
 }
 
 // ---- Reader: packets to pictures ------------------------------------------------------------------------------------

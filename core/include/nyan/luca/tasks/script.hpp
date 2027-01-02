@@ -236,6 +236,8 @@ struct ScriptRules {
 };
 // LOOPERS.exe gets LUNARiA.exe's and SummerPocketsRB.exe CARTAGRA.exe's: guesses, their code can't be read.
 ScriptRules scriptRulesFor(LucaGame game);
+// HarmoniaFHD.exe's EF_001010: the pictures of a number, the plain one and the one behind it. 0x1402da990
+std::pair<int, int> harmoniaPictures(Engine& engine, int number);
 
 // Kanon.exe 0x14015a960, CARTAGRA.exe 0x1401b76c0, LUNARiA.exe 0x140155a70, AIR.exe 0x14015b4e0: a text of the main context's
 // script was read. As ReadFlags::isRead(), but -2 stands for the main context's text number and -1, which that is in a script
@@ -376,6 +378,7 @@ public:
 
     // The game's own commands: 0x1402f8800 / 0x14035bcd0 (U 0x1402e4b40, A 0x1402f7520 with HAIKEI_SET). False: it is none.
     bool ownCommand(Context& c);
+    bool harmoniaCommand(Context& c);  // HarmoniaFHD.exe 0x1402d9ad0
 
     // The commands, by their number in the script (script.md 13.10; sound.md for the sounds). Cases of the big switch.
     void startupBegins(Context& c);        // 26

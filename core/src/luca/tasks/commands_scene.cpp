@@ -192,6 +192,7 @@ bool ScriptCommands::ownCommand(Context& c) {
         }
         return false;
     }
+    if (engine_.game == LucaGame::Harmonia) return harmoniaCommand(c);
     if (c.command() != static_cast<int>(Op::HAIKEI_SET)) return false;
 
     constexpr int32_t kVarBackground = 8002, kVarBackgroundKept = 8001;
@@ -230,6 +231,49 @@ bool ScriptCommands::ownCommand(Context& c) {
     if (screen.picture(0, 0).picture != number && show()) forget = true;
     if (forget) c.write(kVarBackground, 0);
     return true;
+}
+
+// HarmoniaFHD.exe's own commands, 0x1402d9ad0. True: the command is done.
+bool ScriptCommands::harmoniaCommand(Context& c) {
+    Script& s = script();
+    Screen& screen = engine_.screen();
+    const int command = c.machine().dialect().commands;
+    if (c.command() == static_cast<int>(Op::CLOSE_WINDOW)) {
+        // At one line of one script no more saving from here on; the command itself goes on. The script's name is in the exe.
+        constexpr uint64_t kScript = ExeImage::kHere | 0x14047fab8;
+        constexpr uint64_t kLine = ExeImage::kHere | 0x1402d9f05;  // in the code: 0x1402d9eff
+        constexpr int32_t kVarNoSaving = 26007;
+        const ExeImage& exe = *engine_.exe;
+        if (c.isMain() && identifyExe(exe).knownBuild && c.line == exe.i32(kLine) &&
+            c.machine().scripts().nameOf(c.scriptNumber()) == exe.string(kScript)) {
+            c.write(kVarNoSaving, 1);
+        }
+        return false;
+    }
+    if (c.command() == command) {  // EF_001010: the picture of a number, and on top of it the one with a letter more
+        if (!c.isMain()) return true;
+        const auto [plain, behind] = harmoniaPictures(engine_, c.operands().i16(0));
+        // Both files are in memory first. 0x1401e7a50, 0x1401e7b40
+        if (!s.jumping() && !(screen.fileThere(plain) && screen.fileThere(behind))) {
+            screen.askForPicture(plain);
+            screen.askForPicture(behind);
+            c.repeat();
+            return true;
+        }
+        loadPicture(c, 3, 0, behind, 0, 0, 0.0f, 0.0f, 0, false);
+        loadPicture(c, 3, 1, plain, 0, 0, 0.0f, 0.0f, 0, false);
+        return true;
+    }
+    if (c.command() == command + 1) {  // FULLQUAKE_ZOOM: layer 0 grows and shrinks, at once
+        OperandReader& in = c.operands();
+        const int32_t percent = in.i16(), frames = in.i16();
+        in.s8();
+        const int32_t runs = in.s8(), x = in.i16(), y = in.i16();
+        const float vibration = in.f32();
+        if (!s.jumping() && !s.maySkipScene()) screen.fullQuakeNow(percent, frames, runs, x, y, vibration);
+        return true;
+    }
+    return false;
 }
 
 // 53 INIT. Kanon.exe 0x140197f60, CARTAGRA.exe 0x1401f8ba0, LUNARiA.exe 0x140193f40, AIR.exe 0x1401996e0: the same but for the
@@ -1405,6 +1449,16 @@ std::string dateName(const std::string& format, int32_t number) {
     return format.substr(0, at) + digits + format.substr(at + 4);
 }
 }  // namespace
+
+// HarmoniaFHD.exe 0x1402da990: a number's two pictures. Their names are formats in the player's exe; -1 for one that isn't there.
+std::pair<int, int> harmoniaPictures(Engine& engine, int number) {
+    constexpr uint64_t kPlain = ExeImage::kHere | 0x14047faa0, kBehind = ExeImage::kHere | 0x14047fae0;
+    if (!identifyExe(*engine.exe).knownBuild) fail("Luca System: this build of HarmoniaFHD.exe is not known, a picture's name can't be found");
+    const auto find = [&](uint64_t format) {
+        return engine.files->find(FileKind::Images, dateName(engine.exe->string(format), number)).value_or(-1);
+    };
+    return {find(kPlain), find(kBehind)};
+}
 
 // DRAW and WIPE: the records take what was said since the last one, and the screen begins to change. Kanon.exe 0x140198630,
 // CARTAGRA.exe 0x1401f9180, LUNARiA.exe 0x140194610, AIR.exe 0x140199cd0. Kanon.exe's and AIR.exe's were read line by line; the others'

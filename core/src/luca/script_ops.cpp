@@ -42,6 +42,7 @@ std::string_view commandName(int op) {
     if (op == static_cast<int>(Op::OWN_COUNTER_WAIT)) return "COUNTER_WAIT";
     if (op == static_cast<int>(Op::HAIKEI_SET)) return "HAIKEI_SET";
     if (op == static_cast<int>(Op::AUTOMODE_WAIT)) return "AUTOMODE_WAIT";
+    if (op == static_cast<int>(Op::EF_001010)) return "EF_001010";
     static constexpr std::array<std::string_view, 16> kEarly = {
         "TALKNAME_SET", "BTFUNC", "BATTLE", "KOEP", "BT_ACCESSORY_SELECT", "UNDO_CLEAR", "PTFUNC", "PT", "GMFUNC", "GM",
         "DEL_CALLSTACK", "FULLQUAKE_ZOOM", "LBFUNC", "LBBG", "SAYAVOICETEXT", "UNKNOWN",
@@ -202,6 +203,7 @@ ScriptDialect ScriptDialect::harmonia() {
     // HarmoniaFHD.exe, command table 0x140452de0 and the switch 0x140189e40
     ScriptDialect d = kanon();
     d.stopOneDelay = false;
+    d.own = {Op::EF_001010, Op::FULLQUAKE_ZOOM};
     return d;
 }
 
@@ -1033,6 +1035,15 @@ DecodedOperands decodeOperands(const ScriptInstruction& in, const ScriptDialect&
             } else {
                 l.half("vibration");
             }
+            break;
+
+        // ---- HarmoniaFHD.exe's own, 0x1402d9ad0
+        case Op::EF_001010: l.i16("number"); break;
+        case Op::FULLQUAKE_ZOOM:
+            for (const char* name : {"percent", "frames"}) l.i16(name);
+            for (const char* name : {"(not used)", "runs"}) l.s8(name);
+            for (const char* name : {"centre x", "centre y"}) l.i16(name);
+            l.f32("vibration");
             break;
 
         // ---- sound

@@ -1025,4 +1025,13 @@ void Screen::customMove(int group, int index, int id, int64_t data, bool reset, 
     }
 }
 
+// FULLQUAKE_ZOOM: both pictures of a change that runs get it. HarmoniaFHD.exe 0x1402d9be0.
+void Screen::fullQuakeNow(int percent, int inFrames, int runs, int centreX, int centreY, float vibration) {
+    const auto set = [&](Layer& l) {
+        l.scale.setQuake(inFrames, static_cast<float>(percent) / 100.0f, runs, runs, static_cast<float>(centreX), static_cast<float>(centreY), vibration);
+    };
+    set(layer(0));
+    if (transition.running && updates) set(oldLayer(0));  // 0x141497018, 0x141497019
+}
+
 }  // namespace nyan::luca

@@ -391,7 +391,8 @@ void Movie::prepareSounds() {
 bool Movie::open() {
     SoundMixer* mixer = engine_.host ? dynamic_cast<SoundMixer*>(&engine_.host->soundOutput()) : nullptr;
     auto player = std::make_unique<MoviePlayer>(*engine_.clock, mixer, movieRulesFor(engine_.game));
-    const std::string path = engine_.files->moviePath(command_.name, engine_.language, engine_.options->lowResolutionMovies == 1);
+    const std::string path = engine_.files->moviePath(command_.name, engine_.language, engine_.options->lowResolutionMovies == 1,
+                                                      engine_.game == LucaGame::SnowGlobe && engine_.options->own.size() > 3 && engine_.options->own[3] != 0);
     std::shared_ptr<const RandomAccessFile> file = engine_.files->folder().open(path);
     if (!file || !player->open(std::move(file))) return false;
     player_ = std::move(player);

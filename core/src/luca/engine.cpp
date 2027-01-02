@@ -275,7 +275,8 @@ void Engine::State::readParams() {
             if (number < static_cast<unsigned>(count)) into[number] = volume.quarterDb;
         }
     };
-    volumes("_music_adjust", 100000, 1000, settings.musicQuarterDb);
+    // planetarian_SnowGlobe.exe has room for 2000, its second music too (0x1405258bc to 0x1405277fc).
+    volumes("_music_adjust", 100000, e.game == LucaGame::SnowGlobe ? 2000 : 1000, settings.musicQuarterDb);
     volumes("_se_adjust", 200000, gameFiles->rules().effectIds, settings.effectQuarterDb);
     const Bytes movies = table("_movie_adjust");
     TableReader reader(movies);

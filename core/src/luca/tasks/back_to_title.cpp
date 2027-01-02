@@ -24,7 +24,8 @@ Services& checked(Services& services) {
 BackToTitleRules backToTitleRulesFor(LucaGame game) {
     BackToTitleRules rules;
     // LOOPERS.exe and SummerPocketsRB.exe: guess, as in Kanon.exe (their code can't be read).
-    if (game == LucaGame::Cartagra) rules.pageVariable = EngineVar{30021};
+    // KOUSAI_TOSHI.exe 0x140200bf0 asks for it as well.
+    if (game == LucaGame::Cartagra || game == LucaGame::KousaiToshi) rules.pageVariable = EngineVar{30021};
     // LITBUS_WIN32.exe 0x49d280; it writes the system data on a PC only (0x801c54 == 3).
     if (game == LucaGame::LittleBusters) rules.endsFades = false;
     return rules;

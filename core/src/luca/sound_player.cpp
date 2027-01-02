@@ -136,8 +136,17 @@ void VolumeFade::update(float step) {
 
 // ------------------------------------------------------------------------------------------------------ SoundChannel
 
+SoundChannel* SoundChannel::second() const {
+    return player_.rules_.secondMusic && this == &player_.music() ? &player_.channels_[SoundPlayer::kSecondMusic] : nullptr;
+}
+
 bool SoundChannel::play(const Request& asked) {
     Request request = asked;
+    if (SoundChannel* other = second(); other && other->holds(asked.id + 1000)) {
+        request.id += 1000;
+        other->play(request);
+        request.id = asked.id;
+    }
     if (follows_ == Volume::System) request.id = player_.systemNumber(asked.id);
     if (!player_.files_.find(archives_, request.id)) {
         if (request.id != 0 && player_.missing) player_.missing(request.id);
@@ -147,7 +156,14 @@ bool SoundChannel::play(const Request& asked) {
     return this->request(request, 0);
 }
 
-bool SoundChannel::crossFade(const Request& request) { return this->request(request, 60); }
+bool SoundChannel::crossFade(const Request& request) {
+    if (SoundChannel* other = second(); other && other->holds(request.id + 1000)) {
+        Request same = request;
+        same.id += 1000;
+        other->request(same, 60);
+    }
+    return this->request(request, 60);
+}
 
 // LITBUS_WIN32.exe 0x46b4a0 and, with a cross fade, 0x46b790.
 bool SoundChannel::replayedEarly(bool crossFade) {
@@ -245,6 +261,7 @@ void SoundChannel::setGap() {
 }
 
 void SoundChannel::stop(int frames) {
+    if (SoundChannel* other = second()) other->stop(frames);
     if (player_.rules_.early) {
         // LITBUS_WIN32.exe 0x46ba90. A sound that was asked for in place of the one that plays still comes.
         0 < frames && state_ == 11 ? fadeOut(frames, 0) : haltEarly();
@@ -263,6 +280,7 @@ void SoundChannel::stop(int frames) {
 }
 
 void SoundChannel::fadeOut(int frames, int delay) {
+    if (SoundChannel* other = second()) other->fadeOut(frames, delay);
     if (player_.rules_.early && delay <= 0) {  // LITBUS_WIN32.exe 0x46bb60, which knows no delay
         if (frames < 1 || state_ != 11) {
             haltEarly();
@@ -294,6 +312,7 @@ void SoundChannel::fadeOut(int frames, int delay) {
 }
 
 void SoundChannel::fadeOutStop(int frames, int delay) {
+    if (SoundChannel* other = second()) other->fadeOutStop(frames, delay);
     if (player_.rules_.early && delay == 0) {  // LITBUS_WIN32.exe 0x46bc70: 8 frames, whatever the caller says
         if (state_ != 0 && state_ <= 10) {
             haltEarly();
@@ -349,18 +368,21 @@ void SoundChannel::haltEarly() {
 }
 
 void SoundChannel::cancelFadeOut() {
+    if (SoundChannel* other = second()) other->cancelFadeOut();
     for (Codec& c : codecs_) {
         if (c.state != 0) codecCancelFade(c);
     }
 }
 
 void SoundChannel::keepFadingOut() {
+    if (SoundChannel* other = second()) other->keepFadingOut();
     for (Codec& c : codecs_) {
         if (c.state != 0) codecKeepFading(c);
     }
 }
 
 void SoundChannel::endFade(int ms) {
+    if (SoundChannel* other = second()) other->endFade(ms);
     for (Codec& c : codecs_) {
         if (c.state == 0 || c.stop != 2) continue;
         if (static_cast<double>(ms) < static_cast<double>(c.stopLength) - c.stopTimer.elapsed(player_.frame_.now)) {
@@ -371,6 +393,7 @@ void SoundChannel::endFade(int ms) {
 }
 
 void SoundChannel::endCrossFade() {
+    if (SoundChannel* other = second()) other->endCrossFade();
     if (!someFadingOut()) return;
     for (Codec& c : codecs_) {
         if (c.state == 0) continue;
@@ -512,7 +535,7 @@ void SoundChannel::updateLevel() {
     if (!(0.0f <= level)) level = 0;
     if (all != SoundSettings::kFull) level = level * static_cast<float>(all) * kPerFull;
     level = level * static_cast<float>(s.master) * kPerFull;
-    level_ = lastLevel_ = level;
+    level_ = lastLevel_ = level * share;
 }
 
 // LITBUS_WIN32.exe 0x46bf00. The script's volume is a whole number up to 255 there; whoever divided it by 255 gets it back.
@@ -942,12 +965,23 @@ SoundPlayer::SoundPlayer(SoundFiles& files, SoundOutput& output, const SoundRule
     for (int i = 0; i < kVoices + 2; ++i) add({Archive::Voice}, Volume::Voices, 0);
     add({Archive::System}, Volume::System, 4);
     add({Archive::System}, Volume::System, 2);  // CARTAGRA.exe 0x140fe32f0, see system2()
+    if (rules.secondMusic) add({Archive::Music}, Volume::Music, 0);
 }
 
 int SoundPlayer::systemNumber(int id) const {
     const auto& numbers = rules_.systemNumbers;
     const int own = 0 < id && id < static_cast<int>(numbers.size()) ? numbers[static_cast<size_t>(id)] : 0;
     return own != 0 ? own : id;
+}
+
+// planetarian_SnowGlobe.exe 0x14031ca2d: the second form is a little louder than its files, 10 to the power of 0.0325.
+void SoundPlayer::hearSecondMusic(bool second) {
+    if (!rules_.secondMusic) return;
+    music().share = second ? 0.0f : 1.0f;
+    channels_[kSecondMusic].share = second ? std::pow(10.0f, 0.0325f) : 0.0f;
+    // Both go by the same record of the script (0x140ff8fa8, 0x140ff9628) and the same volume of the music page.
+    channels_[kSecondMusic].follow(music().followed());
+    channels_[kSecondMusic].ownVolume = music().ownVolume;
 }
 
 // CARTAGRA.exe 0x1400f4ec0.

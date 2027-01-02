@@ -264,7 +264,8 @@ SelectWin::SelectWin(Engine& engine)
     : Task(*engine.tasks), engine_(engine), rules_(selectWinRulesFor(engine.game)), list_(engine), bar_(engine), pictures_(engine) {
     rule(TaskRule::Selection) = true;      // +0xda7, which MAIN sets again
     rule(TaskRule::KeepsAutoMode) = true;  // +0xdb8
-    if (engine.game == LucaGame::Cartagra) skippingGoesOn = true;  // 0x140277195
+    // CARTAGRA.exe 0x140277195, KOUSAI_TOSHI.exe 0x1416ccd1f.
+    if (engine.game == LucaGame::Cartagra || engine.game == LucaGame::KousaiToshi) skippingGoesOn = true;
     textSize = {35, 35, 35};
     textSpacing = {1, 0, 1};
     ink = {0xffffffff, 0, 0xff000000};

@@ -162,6 +162,10 @@ struct SoundRules {
     // KOUSAI_TOSHI.exe 0x140192b68: a voice's gain makes the pad vibrate by the script variables 30026 (how long it waits) and 30027
     // (how long it runs, 0: as with any other sound), in ms. Every voice that starts leaves 0 in both.
     bool voiceVibratesByVariables = false;
+    // planetarian_SnowGlobe.exe has every piece of music in a second form, under a number 1000 higher, and a channel for those
+    // (0x140ff9580). It is started and ended together with the first one (0x1400a0f80, 0x1400a1370, 0x1400a1510, 0x1400a17f0), and the
+    // setting says which of the two is heard (0x14031c9c4).
+    bool secondMusic = false;
 
     static SoundRules kanon() { return {}; }
     // Otherwise as Kanon.exe: 0x140155020, 0x140155190, 0x1401b5f00.
@@ -171,7 +175,11 @@ struct SoundRules {
         return rules;
     }
     // planetarian_SnowGlobe.exe 0x1401619b0, 0x140161b70, 0x140161f30, 0x1401c6230, 0x14015fb80.
-    static SoundRules snowGlobe() { return {true, false, true, true, false, false, false}; }
+    static SoundRules snowGlobe() {
+        SoundRules rules{true, false, true, true, false, false, false};
+        rules.secondMusic = true;
+        return rules;
+    }
     // KOUSAI_TOSHI.exe 0x140194130, 0x1401942f0, 0x1401946d0 as CARTAGRA.exe's, but for the pad and the numbers: each one is from the
     // same place as CARTAGRA.exe's (0x1400d2020 in 0x140050270, 0x1400695e0, 0x1401f7f20, 0x14024f1f0, 0x140271f50, 0x1402f2c40).
     // Data: a keyword's sound has its name.
@@ -367,6 +375,7 @@ public:
     // LITBUS_WIN32.exe +0x74 points to a character's volume: the one that a voice follows whose file names no character
     // (0x46bf00). Only the page of the options that lets them be heard sets another one than the first (0x512a4b).
     int voiceOf = 0;
+    float share = 1.0f;  // one more factor: SoundRules::secondMusic, planetarian_SnowGlobe.exe +0x468
 
 private:
     friend class SoundPlayer;
@@ -415,6 +424,9 @@ private:
         double outAtStop = 0;  // SoundRules::stopSinksWithFade: how far fade A was then
         bool fadesOut() const { return out < 0 || out == 2 || stop < 0 || stop == 2; }
     };
+
+    // What the music's channel is told is told to the channel of the second form as well.
+    SoundChannel* second() const;
 
     SoundChannel(SoundPlayer& player, std::vector<SoundArchive> archives, Volume volume, int atOnce)
         : player_(player), archives_(std::move(archives)), follows_(volume), atOnce_(atOnce) {}
@@ -519,12 +531,15 @@ public:
     // A menu's sound as CARTAGRA.exe plays it, 0x1400f4ec0(id, volume): on the second channel if the system sounds' table 7
     // has 1 for it (0x1401284f0; no archive of the game sets it), else on the first; mode -1. With the other exes' files
     // table 7 is empty, and this is system().play().
+    // SoundRules::secondMusic: the second form of the music is heard, not the first.
+    void hearSecondMusic(bool second);
     bool playSystem(int id, float volume = 1.0f);
     int systemNumber(int id) const;  // SoundRules::systemNumbers
 
 private:
     friend class SoundChannel;
     friend class ScriptSounds;
+    static constexpr size_t kSecondMusic = kEffects + 1 + kVoices + 4;
 
     SoundFiles& files_;
     SoundOutput& output_;
