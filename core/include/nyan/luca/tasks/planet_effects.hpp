@@ -53,6 +53,7 @@ public:
     void prepareDraw() override;                // 3: 0x140370900
     void main() override;                       // 12: 0x140370590
     void draw(DrawStep step) override;          // 18: 0x140370980
+    void drawAt(float x, float y);              // 0x1403709a0: wanted by others | CGGallery
     void resetFields() override;                // 26: 0x140370a80
     void listFiles(FileList& files) override;   // 31: 0x140370580
 
@@ -88,6 +89,8 @@ public:
     void prepareDraw() override;                        // 3: 0x140371a50
     void main() override;                               // 12: 0x140371950
     void draw(DrawStep step) override;                  // 18: 0x140371eb0
+    void drawAt(float x, float y);                      // 0x140371ec0: wanted by others | CGGallery
+    void startFading();                                 // as the gallery starts it: by itself, with mode 1
     void resetFields() override;                        // 26: 0x140371fa0
     void listFiles(FileList& files) override;           // 31: 0x140371910
     void startFromScript(ScriptVm& script) override;    // 38: 0x140371920: the place, then i16: 1 = the flakes fade in

@@ -71,19 +71,40 @@ std::string filledIn(const std::string& format, std::initializer_list<int> numbe
 CGGalleryRules cgGalleryRulesFor(const Services& services) {
     if (!services.exe || !identifyExe(*services.exe).knownBuild) return {};
     CGGalleryRules r;
+    using NumberIn = CGGalleryRules::Flat::NumberIn;
     const auto names = [&r](uint64_t black, uint64_t white, uint64_t sideways, uint64_t upDown, uint64_t thumb, uint64_t ofSet) {
         r.patternBlackName = black, r.patternWhiteName = white, r.markSidewaysName = sideways, r.markUpDownName = upDown;
         r.thumbName = thumb, r.thumbOfSetName = ofSet;
     };
     switch (services.game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x14006baf0, 0x14006a960
+            names(ExeImage::kHere | 0x14046f920, ExeImage::kHere | 0x14046f938, ExeImage::kHere | 0x14046f950, ExeImage::kHere | 0x14046f978,
+                  ExeImage::kHere | 0x14046f8e8, ExeImage::kHere | 0x14046f8c8);
+            r.specialPictureName = ExeImage::kHere | 0x14046f99c;
+            r.mainKnown = r.listsThumbs = r.languageWaitsForPages = true;
+            r.viewerScreens = 1;
+            r.trophy = 11;
+            r.flat = {true, 0, 3, 2, 554, 312, 594, 358, 89, 225, 0x59, 0x230, {{{500, 112, 100, 62}, {0, 112, 50, 62}}}, NumberIn::Frame};
+            r.hintColours = {0xff65728a, 0xff64738c};
+            r.wideCloseHint = true;
+            r.musicSound = 4;
+            break;
         case LucaGame::Kanon:
             names(0x140486728, 0x140486740, 0x140486758, 0x140486780, 0x1404866f0, 0x1404866d0);
             r.specialPictureName = 0x1404867a4;
             r.mainKnown = true;
             r.files = {kTitles, kFrame, kBackground, kCells, kStrip, kNumbers};
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x140070e20, 0x1400701a0
+            names(ExeImage::kHere | 0x1404908d8, ExeImage::kHere | 0x1404908f0, ExeImage::kHere | 0x140490908, ExeImage::kHere | 0x140490930,
+                  ExeImage::kHere | 0x140490880, ExeImage::kHere | 0x140490860);
+            r.specialPictureName = ExeImage::kHere | 0x140490954;
+            r.mainKnown = r.listsThumbs = r.languageWaitsForPages = true;
+            r.viewerScreens = 1;
+            r.trophy = 10;
+            r.flat = {true, 1, 4, 3, 280, 158, 292, 170, 62, 116, 0, 0x276, {{{0, 26, 65, 42}, {65, 26, 54, 42}}}, NumberIn::Pattern};
+            r.snow = true;
+            break;
         case LucaGame::Air:
             names(0x14047e880, 0x14047e898, 0x14047e8b0, 0x14047e8d8, 0x14047e848, 0x14047e828);
             r.files = {60001, 60002, 60003, 60004, 60005, 60006, 60007, 60008};  // 0x14006d530
@@ -107,11 +128,21 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             // 0x14006d0e0.
             r.specialPictureName = 0x1404837bc;
             r.mainKnown = true;
-            r.flat = {true, 1, 3, 2, 554, 312, 594, 358, 89, 225, 81, 560, {{{0, 39, 98, 62}, {98, 39, 82, 62}}}, true};
-            r.hintColour = 0xffd7462d;
+            r.flat = {true, 1, 3, 2, 554, 312, 594, 358, 89, 225, 81, 560, {{{0, 39, 98, 62}, {98, 39, 82, 62}}}, NumberIn::Pattern};
+            r.hintColours = {0xffd7462d, 0xffd7462d};
             r.films = {{0x1404836a0, 1.059f, kBlack, kBlack, 30}, {0x1404836dc, 1.059f, kBlack, kWhite, 30}};
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1400a18e0, 0x1400a0b80
+            names(ExeImage::kHere | 0x1404f0f68, ExeImage::kHere | 0x1404f0f80, ExeImage::kHere | 0x1404f0f98, ExeImage::kHere | 0x1404f0fc0,
+                  ExeImage::kHere | 0x1404f0eb8, ExeImage::kHere | 0x1404f0e98);
+            r.specialPictureName = ExeImage::kHere | 0x1404f0fe4;
+            r.mainKnown = r.viewerKeepsLanguage = r.listsThumbs = r.languageWaitsForPages = true;
+            r.viewerScreens = 1;
+            r.trophy = 0;
+            r.flat = {true, 0, 3, 2, 430, 242, 0x227, 0x156, 0xc2, 0xf1, 0, 0, {{{0, 39, 98, 62}, {98, 39, 82, 62}}}, NumberIn::Pattern};
+            r.hintTexts = {0xff000000, 0x3c000000};
+            r.films = {{ExeImage::kHere | 0x1404f0ed0, 1.0f, kBlack, kBlack, 30}, {ExeImage::kHere | 0x1404f0f18, 1.0f, kWhite, kBlack, 30}};
+            break;
         case LucaGame::Cartagra:
             names(0x1404f5668, 0x1404f5680, 0x1404f5698, 0x1404f56c0, 0x1404f5630, 0x1404f5610);
             r.files = {60020};
@@ -121,7 +152,7 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             r.specialPictureName = 0x1404f56e4;
             r.mainKnown = r.viewerKeepsLanguage = r.givesLastPictures = true;
             r.trophy = 0;
-            r.flat = {true, 0, 5, 3, 301, 169, 351, 241, 107, 240, 101, 565, {{{34, 679, 84, 62}, {118, 679, 34, 62}}}, false};
+            r.flat = {true, 0, 5, 3, 301, 169, 351, 241, 107, 240, 101, 565, {{{34, 679, 84, 62}, {118, 679, 34, 62}}}, NumberIn::List};
             break;
         case LucaGame::Loopers:  // guess: LUNARiA.exe's page. Data: its pictures, which have the same cells. Not checked in LOOPERS.exe
             r.namesByTable = true;
@@ -129,8 +160,8 @@ CGGalleryRules cgGalleryRulesFor(const Services& services) {
             r.listsThumbs = r.languageWaitsForPages = true;
             r.viewerScreens = 1;
             r.mainKnown = true;
-            r.flat = {true, 1, 3, 2, 512, 288, 552, 334, 152, 235, 81, 560, {{{330, 1362, 98, 62}, {428, 1362, 82, 62}}}, false};
-            r.hintColour = 0xff9600e6;
+            r.flat = {true, 1, 3, 2, 512, 288, 552, 334, 152, 235, 81, 560, {{{330, 1362, 98, 62}, {428, 1362, 82, 62}}}, NumberIn::List};
+            r.hintColours = {0xff9600e6, 0xff9600e6};
             break;
         case LucaGame::SummerPocketsRB:  // guess: Kanon.exe's page. Data: names and pictures. Not checked in SummerPocketsRB.exe
             names(0x1406e13a0, 0x1406e13b8, 0x1406e13d0, 0x1406e13f8, 0x1406e1328, 0x1406e1308);
@@ -221,6 +252,7 @@ int CGGallery::unseenOfPage(int page) const {
 void CGGallery::init() {
     tasks().registerTask(scroll_, "EvScroll");
     tasks().add(engine_.bgmSelect(), "task::BGMSelect");
+    if (galleryRules_.snow) findSnow();
     const CgGallery& table = engine_.galleryTable();
     if (table.pages.size() > static_cast<size_t>(kMaxPages)) fail("Luca System: the gallery has too many pages");
     for (int page = 0; page < static_cast<int>(table.pages.size()); ++page) totals_[static_cast<size_t>(page)] = picturesOfPage(table, page);
@@ -377,6 +409,13 @@ void CGGallery::openCommonPictures() {
     }
     markSideways_ = tracked(thumbPictures_, openMark(thumbPictures_, galleryRules_.markSidewaysName, galleryRules_.markPictures[0]));
     markUpDown_ = tracked(thumbPictures_, openMark(thumbPictures_, galleryRules_.markUpDownName, galleryRules_.markPictures[1]));
+    if (!pageRules_.fades) return;
+    copy_ = thumbPictures_.track(thumbPictures_.add());
+    for (size_t i = 0; i < copyA_.size(); ++i) {
+        copyA_[i] = thumbPictures_.track(thumbPictures_.add());
+        copyB_[i] = thumbPictures_.track(thumbPictures_.add());
+        sheets_[i] = tracked(thumbPictures_, thumbPictures_.open(60001 + static_cast<int>(i)));
+    }
 }
 
 // The words are the ones the dialog's task keeps: 0x1410366b0, 0x141036030, 0x1410361b0; AIR.exe 0x14108d390, 0x14108cc40,
@@ -385,10 +424,15 @@ void CGGallery::addHints() {
     const GuideButtons::Texts music = fixedText(*engine_.exe, FixedText::HintMusic);
     look_.hints[ExtraLook::kLeft].add(kMusicHint, kMusicKey, music, 4, -1);
     look_.hints[ExtraLook::kRight].add(kBackHint, kBackKey, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
-    if (galleryRules_.hintColour != 0) {
-        look_.hints[ExtraLook::kLeft].setColours(galleryRules_.hintColour, galleryRules_.hintColour);
+    if (galleryRules_.hintColours[0] != 0) {
+        look_.hints[ExtraLook::kLeft].setColours(galleryRules_.hintColours[0], galleryRules_.hintColours[1]);
         look_.hints[ExtraLook::kRight].copyColours(look_.hints[ExtraLook::kLeft]);
     }
+    if (const auto [text, grey] = galleryRules_.hintTexts; text != 0) {
+        look_.hints[ExtraLook::kLeft].setTextColours({text, text, 0}, {grey, grey, 0});
+        look_.hints[ExtraLook::kRight].copyColours(look_.hints[ExtraLook::kLeft]);
+    }
+    if (galleryRules_.wideCloseHint) look_.widen(look_.hints[ExtraLook::kRight], kBackHint, fixedText(*engine_.exe, FixedText::HintClose));
     if (galleryRules_.flat.on) return;
     look_.hints[ExtraLook::kLeftBelow].add(kMusicHint, kMusicKey, music, 4, -1);
     look_.hints[ExtraLook::kRightBelow].add(kBackHint, kBackKey, fixedText(*engine_.exe, FixedText::HintBack2), 0, -1);
@@ -424,7 +468,7 @@ bool CGGallery::backAsked(GuideButtons& first, GuideButtons* second) {
 void CGGallery::chooseMusic() {
     list_.restarts = true;
     if (engine_.input->keys.isPressed(kMusicKey) || engine_.input->pointers.flicksUp()) {
-        play(kCloseSound);
+        play(galleryRules_.musicSound);
     }
     engine_.bgmSelect().open(music_);  // 0x1401bc260
     while (engine_.bgmSelect().startedWithParents()) {
@@ -725,6 +769,7 @@ void CGGallery::turnTo(int picture, int side) {
 }
 
 bool CGGallery::view(int tab, int slot) {
+    if (pageRules_.fades) return viewFading(tab, slot);
     const CgGallery& table = engine_.galleryTable();
     const auto isSeen = [this](int picture) { return seen(picture); };
     const auto pictureOf = [&](int number) { return galleryPicture(table, tab + firstPage_, slot, number, isSeen); };
@@ -758,7 +803,7 @@ bool CGGallery::view(int tab, int slot) {
         captureView();
         slide_.slideDeeper(width * 32 / 1280);
     }
-    while (slide_.step(!scroll_.dragging())) {
+    while (!leaves_ && slide_.step(!scroll_.dragging())) {
         Fiber::yield();
         pointers.use(0);
     }
@@ -768,7 +813,7 @@ bool CGGallery::view(int tab, int slot) {
         if (viewed_) viewed_->prepareDraw();
         scroll_.zoomByStick = true;
         scroll_.waits = false;
-        if (slide_.step(true)) {
+        if (!leaves_ && slide_.step(true)) {
             scroll_.waits = true;
             stopFifthPlace();
             captureView();
@@ -826,7 +871,10 @@ bool CGGallery::view(int tab, int slot) {
 
         // 0x1400721e7. A tall picture has to be at its top before a flick down closes it.
         const bool mayFlickAway = (scroll_.scrolls() & 2) == 0 || (scroll_.y() == 0.0f && !scroll_.dragging());
-        if (!engine_.input->keys.isPressed(kBackKeys) && !(mayFlickAway && pointers.flicksDown()) && !engine_.input->mouse.right.clicked()) continue;
+        if (!engine_.input->keys.isPressed(kBackKeys) && !(mayFlickAway && pointers.flicksDown()) && !engine_.input->mouse.right.clicked() &&
+            !leaves_) {
+            continue;
+        }
         stopFifthPlace();
         if (engine_.input->device == Device::Mouse) {
             if (ItemSelect::Page* const page = list_.pageAt(list_.page)) {
@@ -843,6 +891,7 @@ bool CGGallery::view(int tab, int slot) {
     captureView();
     Fiber::yield();
     for (Image* const one : viewerPictures()) one->drop();
+    endSnow();
     scroll_.end();
     pointers.use(0);
     // The files that were asked for have to be there before they can be let go. (The port's loader gives a file back once its
@@ -895,7 +944,9 @@ void CGGallery::openFlatPictures() {
     look_.open(pictures_, galleryRules_.flat.page);
     openSeenPictures(basePictures_, pictures_);
     pattern_ = tracked(pictures_, openMark(pictures_, galleryRules_.patternBlackName, 0));
-    const Image* const sheet = galleryRules_.flat.numberInPattern ? pattern_.get() : look_.list.get();
+    using NumberIn = CGGalleryRules::Flat::NumberIn;
+    const NumberIn in = galleryRules_.flat.numberIn;
+    const Image* const sheet = in == NumberIn::Pattern ? pattern_.get() : in == NumberIn::Frame ? look_.frame.get() : look_.list.get();
     for (size_t i = 0; i < galleryRules_.flat.number.size(); ++i) {
         framePieces_[i] = sheet ? pictures_.track(pictures_.add(*sheet)) : PicturePointer<ImageRef>();
         const std::array<int, 4>& cut = galleryRules_.flat.number[i];
@@ -945,7 +996,7 @@ void CGGallery::giveLastPictures() {
     for (int page = 0; page < pages_; ++page) unseens_[static_cast<size_t>(page)] = unseenOfPage(page);
 }
 
-// LUNARiA.exe alone: a place of the gallery that plays a film.
+// LUNARiA.exe and KOUSAI_TOSHI.exe (0x1400a18e0): a place of the gallery that plays a film.
 void CGGallery::playFilm(int number) {
     if (number >= static_cast<int>(galleryRules_.films.size())) fail("Luca System: the gallery has a film the exe doesn't know");
     const CGGalleryRules::Film& film = galleryRules_.films[static_cast<size_t>(number)];

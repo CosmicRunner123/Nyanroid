@@ -41,11 +41,52 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
     // Names can only be looked up in the build that was read; in another one no picture has a rule of its own.
     const bool known = services.exe && identifyExe(*services.exe).knownBuild;
     switch (services.game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x1400703d0, 0x140072850, 0x140073970
+            rules.viewerLevel = 2;
+            rules.hintsBelowAlways = true;
+            rules.seenOfTab = false;
+            rules.seenX = 0, rules.seenGroup = -2;
+            rules.placesFromMiddle = rules.placesFromMiddleDown = true;
+            rules.number = {0x52, 100, 50, 0xa8, 0x44, 0xda, 0x76, 0x44};
+            rules.music = -2;
+            rules.thumb.wholeBack = {60004, -7, -7};
+            rules.thumb.wholeGlow = {60005, -7, -7};
+            rules.thumb.fills = {{0x32, 0xeab464, 2, true}};
+            rules.thumb.width = 554, rules.thumb.height = 312;
+            rules.thumb.digitSheet = -2;
+            rules.thumb.digit = {0, 65, 30, 38};
+            rules.thumb.digitsX = 0x1c5, rules.thumb.digitsY = 0x106;
+            rules.thumb.step = rules.thumb.stepAfterStroke = 0x1e;
+            rules.thumb.sidewaysX = 5, rules.thumb.sidewaysWithBothX = 20, rules.thumb.sidewaysY = -5;
+            rules.thumb.upDownX = -6, rules.thumb.upDownY = 5;
+            rules.thumb.marksGrow = true;
+            if (!known) break;
+            rules.scrolling = {{Name{ExeImage::kHere | 0x14046fa10}, 1}, {Name{ExeImage::kHere | 0x14046fa18}, 2}, {Name{ExeImage::kHere | 0x14046fa20}, 3}};
+            rules.places = {{.name = Name{ExeImage::kHere | 0x14046fa00, true}, .y = -30, .still = true}};
+            break;
         case LucaGame::Kanon:
             if (known) rules.scrolling = {{Name{0x140486808}, 1}, {Name{0x140486810}, 2}, {Name{0x140486818}, 3}};
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x1400a6c70, 0x1400a9310, 0x1400aa6c0
+            rules.viewerLevel = 2;
+            rules.hintsBelowAlways = true;
+            rules.seenOfTab = false;
+            rules.seenX = 0, rules.seenGroup = -2;
+            rules.number = {0x52, 0x62, 0x35, 0xa9, 0x47, 0xde, 0x7c, 0x47};
+            rules.music = 100020;  // 0x1400aa950
+            rules.fades = rules.anchorAside = true;
+            rules.onBlack = {0x61e2, 0x61e3, 0x61e4, 0x49a, 0x49b, 0x49c, 0x49e, 0x4a7, 0x4aa, 0x4ad, 0x4b0, 0x4b3, 0x4b6, 0x4cb};
+            rules.thumb.wholeBack = {60213, -37, -36, true};
+            rules.thumb.wholeGlow = {60215, -37, -36, true};
+            rules.thumb.wholeSpecial = {60214, -189, -236};
+            rules.thumb.specialPictures = {0x509, 0x508};
+            rules.thumb.width = 430, rules.thumb.height = 242;
+            rules.thumb.marks = false;
+            if (!known) break;
+            // 0x1400a8f90.
+            rules.scrolling = {{Name{ExeImage::kHere | 0x1404f1048}, 1}, {Name{ExeImage::kHere | 0x1404f1050}, 2}, {Name{ExeImage::kHere | 0x1404f1058}, 3},
+                               {Name{ExeImage::kHere | 0x1404f1060}, 2}, {Name{ExeImage::kHere | 0x1404f1068}, 2}};
+            break;
         case LucaGame::Cartagra: {
             rules.placesTall = rules.placesFromMiddle = rules.upDownToo = rules.signsNearNumber = true;
             rules.viewerLevel = 2;
@@ -92,7 +133,30 @@ CGGalleryPageRules cgGalleryPageRulesFor(const Services& services) {
             rules.notFromMiddle = {starts(0x820), starts(0x824)};
             break;
         }
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // 0x140075330, 0x1400786e0, 0x1400798c0
+            rules.viewerLevel = 2;
+            rules.hintsBelowAlways = true;
+            rules.seenOfTab = false;
+            rules.seenX = 0, rules.seenGroup = -2;
+            rules.planetPictures = rules.tallByAnchor = rules.fingersByScroll = true;
+            rules.overOther = {{21, 22}, {21, 25045}, {16, 25042}, {1001, 25040}, {1001, 25041}};  // 0x14006eb40
+            rules.number = {0x30, 0x40, 0x24, 0x68, 0x2a, 0x88, 0x4a, 0x2a};
+            rules.music = 100011;  // 0x14007a2d0
+            rules.thumb.wholeBack = {60001, -4, -4};
+            rules.thumb.sheet = 64047;
+            rules.thumb.glow = {2, 316, 280, 158};
+            rules.thumb.shift = 0;
+            rules.thumb.fills = {{0x6c, 0x8cffff, 1}, {0x23, 0x8cffff, 2}};
+            rules.thumb.width = 280, rules.thumb.height = 158;
+            rules.thumb.digitSheet = 64046;
+            rules.thumb.digit = {60, 100, 19, 22};  // cut 18 wide, but drawn so
+            rules.thumb.digitStep = 22;
+            rules.thumb.digitsX = 0xd9, rules.thumb.digitsY = 0x84;
+            rules.thumb.step = 0x15, rules.thumb.stepAfterStroke = 0x11;
+            rules.thumb.sidewaysX = 5, rules.thumb.sidewaysWithBothX = 20, rules.thumb.sidewaysY = -5;
+            rules.thumb.upDownX = -6, rules.thumb.upDownY = 5;
+            rules.thumb.marksGrow = true;
+            break;
         case LucaGame::Air:  // 0x140072c70, 0x140075020
             rules.music = 0;  // 0x140076890
             break;
@@ -201,14 +265,27 @@ void CGGallery::captureView() {
     lastViewX_ = 0;
     if (engine_.images->effects) engine_.images->effects->forgetNextRender();
     lastView_.begin();
-    engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0xff000000, 1);
+    if (fades_ != 0) drawPage(true);
+    else engine_.canvas->fillRectAtTask(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0xff000000, 1);
     drawViewer();
+    drawSnow(0.0f, false);
     lastView_.end();
     lastView_.show(0);
 }
 
 void CGGallery::drawViewer() {
-    for (Image* picture : viewerPictures()) picture->draw(255);
+    const bool deeper = liesDeeper();
+    for (Image* picture : viewerPictures()) {
+        if (deeper && picture == viewed_.get()) {  // planetarian_SnowGlobe.exe 0x140078160, 0x1400786e0
+            engine_.canvas->moveBaseZ(-10.0f);
+            engine_.canvas->setDepth(1);
+        }
+        picture->draw(255);
+        if (deeper && picture == viewed_.get()) {
+            engine_.canvas->setDepth(2);
+            engine_.canvas->moveBaseZ(1.0f);
+        }
+    }
 }
 
 // Where the viewer's picture stands: 0x140072f3f to 0x1400730d0, CARTAGRA.exe 0x1400c5880 to 0x1400c84d0.
@@ -221,6 +298,12 @@ void CGGallery::placeView(int picture) {
         if (!named(picture, place.name)) continue;
         if (place.y != kUnset) y = place.y;
         if (place.x != kUnset) x = place.x;
+        if (place.still) {
+            view.centreX.fill(0.0f);
+            view.centreY.fill(0.0f);
+            view.setPlace(x, y);
+            return;
+        }
         if (place.second != 0) {
             if (Image* second = viewerB_[0].get()) {
                 if (const std::optional<int> id = engine_.files->find(FileKind::Images, engine_.exe->string(place.second))) second->open(*id);
@@ -230,18 +313,22 @@ void CGGallery::placeView(int picture) {
         break;
     }
     if (h > height) {
+        if (pageRules_.tallByAnchor) y = static_cast<int>(-view.centreY[0]);
         view.centreY.fill(0.0f);
-        if (!pageRules_.placesTall) return;
+        if (!pageRules_.placesTall && !pageRules_.tallByAnchor) return;
     } else if (pageRules_.placesFromMiddle) {
         const bool stays = std::any_of(pageRules_.notFromMiddle.begin(), pageRules_.notFromMiddle.end(),
                                        [&](const CGGalleryPageRules::Name& name) { return named(picture, name); });
         if (!stays) x += width / 2;
+        if (!stays && pageRules_.placesFromMiddleDown) y += height / 2;
     }
     view.setPlace(x, y);
 }
 
-// 0x140072910, CARTAGRA.exe 0x1400c5370, LUNARiA.exe 0x140071ca0, AIR.exe 0x140072c70.
+// 0x140072910, CARTAGRA.exe 0x1400c5370, LUNARiA.exe 0x140071ca0, AIR.exe 0x140072c70, HarmoniaFHD.exe 0x1400703d0,
+// planetarian_SnowGlobe.exe 0x140075330, KOUSAI_TOSHI.exe 0x1400a6c70.
 bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
+    leaves_ = deeper_ = false;
     forViewFiles(picture, [this](int file) {
         Image::askForFiles(engine_, file);                               // 0x14006ba20
         while (!Image::filesReady(engine_, file)) {                      // 0x14006c2b0
@@ -271,7 +358,13 @@ bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
         view.centreX.fill(0.0f);
         view.centreY.fill(0.0f);
     }
+    if (pageRules_.anchorAside) view.setPlace3(view.centreX[static_cast<size_t>(engine_.language)], view.centreY[static_cast<size_t>(engine_.language)]);
+    if (onBlack(picture) && viewerA_[0]) {
+        viewerA_[0]->open(65000);
+        viewerA_[0]->setColor(0x80, 0, 0, 0);
+    }
     placeView(picture);
+    if (pageRules_.planetPictures) placePlanetPicture(picture, !keepsLook);
     view.setPlace2(0, twoScreens_);
     engine_.systemData().seePicture(static_cast<int>(engine_.files->value(FileKind::Images, image_value::kCgNumber, picture)));
     engine_.clock->countNextAsOne();  // 0x14170b100
@@ -284,6 +377,7 @@ bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
             all.push_back(extra);
         }
     }
+    if (pageRules_.planetPictures) linkPlanetPicture(picture, !keepsLook);
     // The picture itself always, the others if they show something (slot 10).
     const auto forAll = [&](auto&& what) {
         for (Image* image : all) {
@@ -310,6 +404,15 @@ bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
                 lastView_.hide();
                 slide_.slideDeeper(0);
             }
+            if (pageRules_.fades) {  // KOUSAI_TOSHI.exe 0x1400a6c70
+                fades_ = 1;
+                if (!keepsLook) {
+                    captureView();
+                    lastView_.show(20);
+                }
+                fadesFirst_ = !keepsLook;
+                viewGone_ = false;
+            }
         }
         Input& input = *engine_.input;
         while (view.gliding()) {
@@ -319,6 +422,10 @@ bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
             moved = true;
             Fiber::yield();
             const Keys& keys = input.keys;
+            if (pageRules_.planetPictures && (keys.isPressed(bits(Key::Cancel, Key::Escape, Key::X)) || input.mouse.right.clicked() || input.pointers.flicksDown())) {
+                leaves_ = true;  // planetarian_SnowGlobe.exe 0x1400775f2 on
+                return true;
+            }
             // (0x1416324c8, c9: somebody has asked for the fingers. Nothing in the port reads it.)
             const bool stop = keys.isPressed(bit(Key::Decide)) || input.pointers.tapped() ||
                               keys.isPressed(bits(Key::Cancel, Key::Escape, Key::X)) ||
@@ -335,7 +442,9 @@ bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
 
     // A picture made of a part and what lies behind it doesn't scroll; numbers from 1000 on are something else.
     const auto plain = [&view] { return view.extra == 0 || static_cast<uint16_t>(view.extra) > 999; };
-    if (plain()) {
+    const bool still = std::any_of(pageRules_.places.begin(), pageRules_.places.end(),
+                                   [&](const CGGalleryPageRules::Place& place) { return place.still && named(picture, place.name); });
+    if (plain() && !still) {
         scroll_.setWide(false, &view);
         scroll_.open(0);
         if (keepsLook && (look.zoom != 0.0f || look.x != startX || look.y != startY)) scroll_.setView(look);
@@ -357,7 +466,7 @@ bool CGGallery::showPicture(int picture, Arrival arrival, bool keepsLook) {
             upDownSign_.put(255);
         }
     }
-    wantsFingers_ = waysOf(picture) != 0;
+    wantsFingers_ = (pageRules_.fingersByScroll ? scroll_.scrolls() : waysOf(picture)) != 0;
     return moved;
 }
 
@@ -378,6 +487,7 @@ void CGGallery::prepareDraw() {
 // Slot 18, 0x140074950, CARTAGRA.exe 0x1400cb1c0, LUNARiA.exe 0x140073bc0, AIR.exe 0x140075020.
 void CGGallery::draw(DrawStep step) {
     if (step != DrawStep::Scene || !ready_) return;
+    if (pageRules_.fades) return drawFading();
     basePictures_.draw();
     pictures_.draw();
     if (Image* const heading = headings_[static_cast<size_t>(engine_.language)].get()) {
@@ -419,6 +529,7 @@ void CGGallery::draw(DrawStep step) {
         fifth.x.look(engine_.motion, engine_.motionRules);
         fifth.y.look(engine_.motion, engine_.motionRules);
         if (fifth.x.busy() || fifth.y.busy() || lastView_.fading()) drawLast();
+        drawSnow(viewed_->place[0].y.value(), true);
     }
     if (!viewed_->gliding()) drawViewerNumber();
 }
@@ -531,6 +642,7 @@ bool CGGallery::tabReady(int tab) {
 void CGGallery::openThumbParts() {
     const CGGalleryPageRules::Thumb& look = pageRules_.thumb;
     const auto sheetOf = [this](int number) -> Image* {
+        if (number == -2) return look_.frame.get();
         if (number <= 0) return look_.list.get();
         return pictures_.open(number);
     };
@@ -548,6 +660,16 @@ void CGGallery::openThumbParts() {
         thumbSpecial_ = cut(sheet, look.special);
     }
     if (look.digitSheet != 0) thumbDigits_ = cut(sheetOf(look.digitSheet), look.digit);
+    const auto whole = [this](const CGGalleryPageRules::Thumb::Whole& one) {
+        Image* const picture = one.picture != 0 ? pictures_.open(one.picture) : nullptr;
+        if (!picture) return PicturePointer<Image>();
+        if (one.dropsMargins) picture->textures[0].dropMargins(false);
+        return pictures_.track(*picture);
+    };
+    wholeBack_ = whole(look.wholeBack);
+    wholeSpecial_ = whole(look.wholeSpecial);
+    wholeGlow_ = whole(look.wholeGlow);
+    if (wholeSpecial_) wholeSpecial_->setPlace3(static_cast<float>(look.wholeSpecial.x), static_cast<float>(look.wholeSpecial.y));
 }
 
 int CGGallery::specialOfSlot(int tab, int slot) const {
@@ -561,7 +683,8 @@ int CGGallery::specialOfSlot(int tab, int slot) const {
     return found == special.end() ? -1 : static_cast<int>(found - special.begin());
 }
 
-// 0x140075ab0, LUNARiA.exe 0x140074bb0, AIR.exe 0x140075fe0, CARTAGRA.exe 0x1400cc310.
+// 0x140075ab0, LUNARiA.exe 0x140074bb0, AIR.exe 0x140075fe0, CARTAGRA.exe 0x1400cc310, HarmoniaFHD.exe 0x140073970,
+// planetarian_SnowGlobe.exe 0x1400798c0, KOUSAI_TOSHI.exe 0x1400aa6c0.
 void CGGallery::drawThumb(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const CGGalleryPageRules::Thumb& look = pageRules_.thumb;
     const int x = static_cast<int>(item.x), y = static_cast<int>(item.y);
@@ -573,21 +696,38 @@ void CGGallery::drawThumb(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
         image->drawRect();
     };
     drawAt(cuts ? thumbBack_.get() : titles_.get(), x + look.shift, y + look.shift);
+    drawAt(wholeBack_.get(), x + look.wholeBack.x, y + look.wholeBack.y);
     // (Then a second picture at 90 of 255, +0x97f0, LUNARiA.exe +0x98e0. No exe opens one.)
     const bool there = !item.hidden && item.usable;
     if (!there && tab >= 0 && static_cast<size_t>(tab) < closed_.size()) drawAt(closed_[static_cast<size_t>(tab)].get(), x + look.shift, y + look.shift);
     if (there && item.normal) {
         if (look.width != 0) item.normal->setSize(look.width, look.height);
         item.normal->draw(255);
-        if (!look.specialPictures.empty() && specialOfSlot(tab, slot) != -1) drawAt(thumbSpecial_.get(), x, y);
+        if (!look.specialPictures.empty() && specialOfSlot(tab, slot) != -1) {
+            drawAt(thumbSpecial_.get(), x, y);
+            drawAt(wholeSpecial_.get(), x, y);
+        }
     }
     if (item.index == cursor.item) {
         if (cuts) drawAt(thumbOver_.get(), x + look.shift, y + look.shift);
         const int glow = list_.glow(cursor);
+        const auto fill = [&](bool under) {
+            for (const CGGalleryPageRules::Thumb::Fill& one : look.fills) {
+                if (one.underGlow != under) continue;
+                engine_.canvas->fillRectAtTask(static_cast<float>(x), static_cast<float>(y), static_cast<float>(look.width), static_cast<float>(look.height),
+                                               static_cast<uint32_t>(std::clamp(glow * one.strength / 255, 0, 255)) << 24 | one.colour, one.mode);
+            }
+        };
+        fill(true);
+        if (wholeGlow_) {
+            wholeGlow_->setPlace(x + look.wholeGlow.x, y + look.wholeGlow.y);
+            wholeGlow_->drawPlain(glow);
+        }
         if (Image* over = cuts ? thumbGlow_.get() : numbers_.get()) {
             over->setPlace(x + look.shift, y + look.shift);
             over->drawPlain(glow);
         }
+        fill(false);
     }
     if (!there) return;
     drawSeenOfSlot(x + look.digitsX, y + look.digitsY, tab, slot);
@@ -624,7 +764,8 @@ void CGGallery::drawSeenOfSlot(int x, int y, int tab, int slot) {
                                       digits->drawY() + static_cast<float>(y), static_cast<float>(wide), static_cast<float>(h),
                                       static_cast<float>(from), static_cast<float>(v), static_cast<float>(wide), static_cast<float>(h));
         };
-        const auto cell = [&](int at, int digit) { put(at, digit * w + u, w); };
+        const int step = look.digitStep != 0 ? look.digitStep : w;
+        const auto cell = [&](int at, int digit) { put(at, digit * step + u, w); };
         const auto stroke = [&](int at) { look.stroke != 0 ? put(at, u - look.stroke, look.stroke) : cell(at, 10); };
         if (all < 10) {
             cell(x, known);
@@ -706,7 +847,9 @@ void CGGallery::keepMusic() {
     if (music_ >= 0) return;
     // The title's.
     int wanted = pageRules_.music;
-    if (wanted < 0) {
+    if (wanted == -2) {  // HarmoniaFHD.exe 0x14006baf0, written out in MAIN
+        wanted = stage && stage->variable(12013) != 0 ? 100002 : 100006;
+    } else if (wanted < 0) {
         const auto set = [this](int variable) { return stage && stage->variable(variable) != 0; };
         wanted = set(12004) && set(12005) ? 100037 : set(12003) ? 100026 : 100017;
     }

@@ -1,7 +1,9 @@
 // The halves of ExtraLook for HarmoniaFHD.exe, planetarian_SnowGlobe.exe and KOUSAI_TOSHI.exe: other pictures than in the other games.
+#include "nyan/luca/engine.hpp"
 #include "nyan/luca/exe_image.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/script_file.hpp"
+#include "nyan/luca/style.hpp"
 #include "nyan/luca/tasks/extra_look.hpp"
 #include "nyan/luca/tasks/nine_cells.hpp"
 #include "nyan/luca/task.hpp"
@@ -125,6 +127,18 @@ void ExtraLook::drawPlatedMarks(int current, int count, int x, int y, int w, int
         numbers->color.fill(i == current ? 0xffffffff : 0xff000000);
         numbers->drawRect();
     }
+}
+
+void ExtraLook::widen(GuideButtons& row, int id, const GuideButtons::Texts& texts) {
+    int widest = 0;
+    for (int language = 0; language < languageCount(services_.game); ++language) {
+        const int size = services_.style->guide.size[static_cast<size_t>(language)];
+        const TextFont* const font = services_.fonts->find(size, language);
+        if (font) widest = std::max(widest, size + services_.fonts->width(*font, static_cast<float>(size), texts[static_cast<size_t>(language)], language));
+    }
+    std::array<int, kMostLanguages> widths;
+    widths.fill(widest);
+    row.setWidths(id, widths);
 }
 
 }  // namespace nyan::luca

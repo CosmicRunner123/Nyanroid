@@ -135,7 +135,11 @@ void PlanetSnow1::prepareDraw() {
 }
 
 void PlanetSnow1::draw(DrawStep step) {
-    if (step != DrawStep::InPicture || hidden_ || flakes_.empty()) return;
+    if (step == DrawStep::InPicture && !hidden_) drawAt(0.0f, 0.0f);
+}
+
+void PlanetSnow1::drawAt(float x, float y) {
+    if (flakes_.empty()) return;
     Canvas& canvas = *engine_.canvas;
     picture_.prepare();
     DrawParams& params = picture_.params;
@@ -143,7 +147,9 @@ void PlanetSnow1::draw(DrawStep step) {
     for (const Flake& flake : flakes_) {
         if (!flake.used || engine_.clock->now() - flake.born < 0.0) continue;
         // 220 of 255: all are of the first kind; the exe has two more, which nothing makes.
-        canvas.batchCorners(params, 0xdcffffff, flake.corners(), 0.0f, 0.0f, kFlakeSize, kFlakeSize);
+        std::array<float, 12> corners = flake.corners();
+        for (size_t i = 0; i < corners.size(); i += 3) corners[i] += x, corners[i + 1] += y;
+        canvas.batchCorners(params, 0xdcffffff, corners, 0.0f, 0.0f, kFlakeSize, kFlakeSize);
     }
     canvas.endBatch(params);
 }
@@ -251,7 +257,16 @@ void PlanetSnow2::prepareDraw() {
 }
 
 void PlanetSnow2::draw(DrawStep step) {
-    if (step != DrawStep::InPicture || flakes_.empty()) return;
+    if (step == DrawStep::InPicture) drawAt(0.0f, 0.0f);
+}
+
+void PlanetSnow2::startFading() {
+    start();
+    mode_ = 1;
+}
+
+void PlanetSnow2::drawAt(float x, float y) {
+    if (flakes_.empty()) return;
     Canvas& canvas = *engine_.canvas;
     picture_.prepare();
     DrawParams& params = picture_.params;
@@ -261,7 +276,9 @@ void PlanetSnow2::draw(DrawStep step) {
         flake.alpha.look(engine_.motion, engine_.motionRules);
         std::array<float, 12> corners{};
         uint32_t argb = 0;
-        if (flake.look(now, flake.alpha.value(), corners, argb)) canvas.batchCorners(params, argb, corners, 0.0f, 0.0f, kNearSize, kNearSize);
+        if (!flake.look(now, flake.alpha.value(), corners, argb)) continue;
+        for (size_t i = 0; i < corners.size(); i += 3) corners[i] += x, corners[i + 1] += y;
+        canvas.batchCorners(params, argb, corners, 0.0f, 0.0f, kNearSize, kNearSize);
     }
     canvas.endBatch(params);
 }

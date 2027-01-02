@@ -61,6 +61,8 @@ public:
     void addTurnButtons(ItemSelect& list, int left, int y, int page = 0);
     // What of the look isn't in the list of pictures, to be drawn behind it: the titles of HarmoniaFHD.exe, which are written.
     void drawWritten();
+    // The hint `id` of a row as wide in every language as in the one that needs most. HarmoniaFHD.exe 0x14006baf0 and its like.
+    void widen(GuideButtons& row, int id, const GuideButtons::Texts& texts);
 
     std::array<GuideButtons, 4> hints;   // +0xdf8, +0x1960, +0x24c8, +0x3030
     PicturePointer<ImageRef> title;      // +0x5fc0: 421 x 120

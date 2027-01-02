@@ -215,17 +215,7 @@ void Music::addNewerHint() {
     GuideButtons& row = look_.hints[ExtraLook::kRight];
     if (musicRules_.rows == MusicRules::Rows::Sheet) {
         row.setColours(0xff65728a, 0xff64738c);
-        // As wide in every language as in the one that needs most.
-        const auto& texts = fixedText(*engine_.exe, FixedText::HintClose);
-        int widest = 0;
-        for (int language = 0; language < languageCount(engine_.game); ++language) {
-            const int size = services_.style->guide.size[static_cast<size_t>(language)];
-            const TextFont* const font = services_.fonts->find(size, language);
-            if (font) widest = std::max(widest, size + services_.fonts->width(*font, static_cast<float>(size), texts[static_cast<size_t>(language)], language));
-        }
-        std::array<int, kMostLanguages> widths;
-        widths.fill(widest);
-        row.setWidths(kHint, widths);
+        look_.widen(row, kHint, fixedText(*engine_.exe, FixedText::HintClose));
     } else if (musicRules_.rows == MusicRules::Rows::Whole) {
         row.setTextColours({0xff000000, 0xff000000, 0}, std::array<uint32_t, 3>{0x3c000000, 0x3c000000, 0});
     }

@@ -374,6 +374,8 @@ add_library(nyan_core STATIC
   src/luca/tasks/bgm_select.cpp
   src/luca/tasks/boot_logo.cpp
   src/luca/tasks/cg_gallery.cpp
+  src/luca/tasks/cg_gallery_kousai.cpp
+  src/luca/tasks/cg_gallery_planet.cpp
   src/luca/tasks/cg_gallery_pages.cpp
   src/luca/tasks/chapter_select.cpp
   src/luca/tasks/clear_save.cpp

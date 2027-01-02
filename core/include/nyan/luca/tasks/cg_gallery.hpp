@@ -31,6 +31,8 @@ namespace nyan::luca {
 
 class Engine;
 class ImageRef;
+class PlanetSnow1;
+class PlanetSnow2;
 
 // What only the exe holds, by address in the player's exe, and where the exes differ. Filled per game in
 // cgGalleryRulesFor() (cg_gallery.cpp); 0 = this build has none.
@@ -61,11 +63,16 @@ struct CGGalleryRules {
         int page = 0;  // of the extras, for ExtraLook::open()
         int columns = 0, rows = 0, itemWidth = 0, itemHeight = 0, stepX = 0, stepY = 0, x = 0, y = 0;
         int arrowsLeft = 0, arrowsY = 0;
-        // "No." and the digits of the viewer's number: u, v, width, height in the black pattern's picture, or in ExtraLook::list.
+        // "No." and the digits of the viewer's number: u, v, width, height in the black pattern's picture, in ExtraLook::frame or in
+        // ExtraLook::list.
         std::array<std::array<int, 4>, 2> number{};
-        bool numberInPattern = false;
+        enum class NumberIn { List, Pattern, Frame } numberIn = NumberIn::List;
     } flat;
-    uint32_t hintColour = 0;  // of the hints' texts, 0 = the usual ones
+    std::array<uint32_t, 2> hintColours{};  // of the hints, 0 = the usual ones
+    std::array<uint32_t, 2> hintTexts{};    // not 0: their texts alone, and the grey ones' (KOUSAI_TOSHI.exe 0x1400a18e0)
+    bool wideCloseHint = false;             // the closing one is as wide as in the language that needs most (HarmoniaFHD.exe)
+    int musicSound = 2;                     // when the choice of the music opens
+    bool snow = false;                      // planetarian_SnowGlobe.exe 0x14006ff40: two tasks of the scenario belong to the page, too
     // Two fingers change no language while the viewer is open, and one more thing is asked (CARTAGRA.exe 0x1400c0d58 to 0x1400c0dc4).
     bool viewerKeepsLanguage = false;
     bool givesLastPictures = false;  // giveLastPictures()
@@ -130,13 +137,22 @@ struct CGGalleryPageRules {
         int y = kUnset, x = kUnset;  // kUnset: in the middle
         uint64_t second = 0;      // the name of the second one, 0 = none
         int secondX = 0, secondY = 0;
+        bool still = false;       // it is put there without its anchor, and it doesn't scroll (HarmoniaFHD.exe 0x1400703d0)
     };
     std::vector<Place> places;
     std::vector<std::pair<int, int>> overOther;  // a picture and the one whose file has to be there with it
+    // Pictures with a half black sheet behind them (KOUSAI_TOSHI.exe 0x1400a6c70): while one comes in, the one before it stays and fades.
+    std::vector<int> onBlack;
+    bool fades = false;             // the viewer fades in and out over the thumbnails for a picture that moves (KOUSAI_TOSHI.exe)
+    bool planetPictures = false;    // placePlanetPicture() (planetarian_SnowGlobe.exe 0x140075330)
+    bool anchorAside = false;       // a picture's own anchor is its fourth place (KOUSAI_TOSHI.exe 0x1400a6c70)
+    bool tallByAnchor = false;      // a picture higher than the screen stands where its own anchor says (planetarian_SnowGlobe.exe)
+    bool fingersByScroll = false;   // two fingers zoom every picture that scrolls, not those with a name (planetarian_SnowGlobe.exe)
     bool placesTall = false;  // a picture higher than the screen is placed, too; else it stays where it is (CARTAGRA.exe)
     // Pictures that aren't higher than the screen stand half the screen further to the right, but not those with these names
     // (CARTAGRA.exe 0x1400c5370).
     bool placesFromMiddle = false;
+    bool placesFromMiddleDown = false;  // and half the screen further down (HarmoniaFHD.exe 0x1400703d0)
     std::vector<Name> notFromMiddle;
     bool forgetsAnchor = false;     // a picture's own anchor doesn't count (LUNARiA.exe 0x140071ca0)
     bool upDownToo = false;         // the sign for up and down comes along with the one for sideways (CARTAGRA.exe)
@@ -163,11 +179,28 @@ struct CGGalleryPageRules {
         Cut special;               // over a thumbnail whose first picture is one of `specialPictures`
         std::vector<int> specialPictures;
         int shift = -5;            // where they stand from the thumbnail, but `special`
+        // Whole pictures for the same: under the thumbnail, over the chosen one as strong as the cursor glows, and over a special one.
+        struct Whole {
+            int picture = 0;
+            int x = 0, y = 0;          // from the thumbnail
+            bool dropsMargins = false;  // the margins of its file don't count
+        };
+        Whole wholeBack, wholeGlow, wholeSpecial;
+        // The chosen one gets these colours over it, each in `strength` of 255 parts of the glow.
+        struct Fill {
+            int strength = 0;
+            uint32_t colour = 0;  // without an amount
+            int mode = 1;
+            bool underGlow = false;
+        };
+        std::vector<Fill> fills;
         int width = 0, height = 0;  // of the thumbnail; 0 = the picture's own
-        // "Seen / all": the picture its cells are cut out of (0 = framePieces_[2] has them, -1 = ExtraLook::list) and the first one;
+        // "Seen / all": the picture its cells are cut out of (0 = framePieces_[2] has them, -1 = ExtraLook::list, -2 = ExtraLook::frame)
+        // and the first one;
         // where it begins; from a digit to the next, and to a stroke; from the stroke on to the next.
         int digitSheet = 0;
         Cut digit;
+        int digitStep = 0;         // from a cell to the next in the picture; 0 = a cell's width
         int digitsX = 0xd1, digitsY = 0x77, step = 0x13, stepAfterStroke = 0x13;
         int stroke = 0;            // the width of the stroke, which then stands left of the first digit; 0 = it is the cell after the 9
         bool marks = true;         // the signs of scrolling
@@ -249,6 +282,7 @@ private:
     void flatLoop();           // LUNARiA.exe 0x14006ed54 on, CARTAGRA.exe 0x1400c2c07 on
     void playFilm(int film);   // in LUNARiA.exe 0x14006d0e0: 0x14006f0c0 to 0x14006f7d0
     void chooseMusic();        // 0x1400702bc and 0x14006ee8f: BGMSelect, and the wait for it
+    bool viewFading(int tab, int slot);  // KOUSAI_TOSHI.exe 0x1400a4d00 (cg_gallery_kousai.cpp), in the place of view()
     bool musicAsked(GuideButtons& left, GuideButtons& right);
     bool backAsked(GuideButtons& first, GuideButtons* second);
     std::string thumbName(int tab, int slot) const;
@@ -311,7 +345,37 @@ private:
     }
     bool named(int picture, const CGGalleryPageRules::Name& name) const;
     void placeView(int picture);  // the part of showPicture() that puts it in its place
+    // cg_gallery_planet.cpp: what some of planetarian_SnowGlobe.exe's pictures have of their own. `first`: the viewer has just opened.
+    void placePlanetPicture(int picture, bool first);
+    void linkPlanetPicture(int picture, bool first);  // behind the links that all pictures have
+    void findSnow();
+    void endSnow();
+    void drawSnow(float y, bool clips);
+    bool liesDeeper() const;
+    // cg_gallery_kousai.cpp
+    bool onBlack(int picture) const;
+    void copyViewed();   // 0x14009f720
+    void fadeCopy();     // 0x14009f890
+    void drawCopy();
+    void finishSlide();
+    void drawPage(bool captured);
+    void drawFading();           // the second half of 0x1400a9310
+    void drawScrollSheets();
+    void turnFading(int picture, int side);
     CGGalleryPageRules pageRules_ = cgGalleryPageRulesFor(services_);
+    PicturePointer<Image> wholeBack_, wholeGlow_, wholeSpecial_;  // KOUSAI_TOSHI.exe +0x8ab0, +0x8b20, +0x8b58
+    // planetarian_SnowGlobe.exe's.
+    PlanetSnow1* snow1_ = nullptr;
+    PlanetSnow2* snow2_ = nullptr;
+    bool leaves_ = false;        // +0x13199: the player has closed the viewer while its picture still moved
+    bool deeper_ = false;        // +0x1319a: what lies over the picture is drawn by its depth
+    // KOUSAI_TOSHI.exe's.
+    PicturePointer<Image> copy_;                          // +0xaec8: the picture before this one, which fades out beside it
+    std::array<PicturePointer<Image>, 4> copyA_, copyB_;  // +0xb600, +0xb6e0
+    std::array<PicturePointer<Image>, 4> sheets_;         // +0x89d0 to +0x8a78: the signs, each as large as the screen
+    int fades_ = 0;              // +0xe30c: 1 = the viewer has faded in, 2 = it is pulled away like a page
+    bool fadesFirst_ = false;    // +0xe310
+    bool viewGone_ = false;      // +0xe311
     PicturePointer<ImageRef> thumbBack_, thumbOver_, thumbGlow_, thumbSpecial_, thumbDigits_;  // +0x98a8, +0x9918, +0x9950, +0x9988, +0x9800
     PageRender lastView_;        // the exe takes the next of the renders for masks (0x1414f0990 + n * 0x1f98), which nobody else needs then
     bool lastViewFollows_ = false;  // its +0x15e0, +0x1600: it stands beside viewed_ and moves with that one's fifth place
