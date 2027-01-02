@@ -23,11 +23,25 @@ class AssetIndex;
 //   <x>.dif      #include (.inc); #position, #scale, #scaleoffset: the placement
 //   <x>.inc      #defval; #dif: digit n -> part name; #pattern: "%n <value>" -> variable values
 //
+// Before the E-mote library became a DLL (Witch's Garden) the motion is the spec's third entry,
+// `<profile>,<body>,<motion>,<digit 1>...`: Nekopara's cs2.exe still keeps that place and fills it with
+// "0" (0x57e7a0), and Witch's Garden's specs and #pattern values fit only this way.
+//
 // Argument numbering: 0 is the body, so `#dif 9 <part>` is the tenth argument.
 class EmoteProfiles {
 public:
+    // A model's file, and the motion it starts with (EmoteModel::load's `start`; empty: its own).
+    static std::string modelFile(const std::string& model) { return model.substr(0, model.find('|')); }
+    static std::string modelStart(const std::string& model) {
+        const size_t bar = model.find('|');
+        return bar == std::string::npos ? std::string() : model.substr(bar + 1);
+    }
+
     struct Resolved {
-        std::string model;  // .psz name
+        // The .psz's name. In games without emotedriver.dll (Witch's Garden), whose models have the
+        // characters' costumes as objects and name no base motion, "|<object>|<motion>" follows: what
+        // #charaname and #motname pick. Each is a model of its own to the host.
+        std::string model;
         std::map<std::string, float> vars;
         // Placement, the .dif's (cs2.exe 0x587ba0 reads it, 0x574070 uses it every frame; Amakano's
         // 0x4d3bb0 the same): the model's coordinate (from the centre of the view) is the bank's
@@ -42,7 +56,8 @@ public:
         std::string idle;  // the set's timeline (.pfl #motname's set)
         std::string bodyDif;  // .pfl #motname's fifth column (the body profile), the `m2body` digits
         // Lip sync for the spec's expression (.inc #lip_variable, #lip_table, #clipper): the
-        // variable the mouth drives, its value at rest (the table row's first pattern), the
+        // variable the mouth drives (Witch's Garden, which has no #lip_variable: the expression's own),
+        // its value at rest (the table row's first pattern), the
         // vowel weights (silence, a, i, u, e, o), latency and smoothing (frames).
         std::string lipVariable;
         float lipRest = 0;
@@ -58,6 +73,14 @@ public:
             int32_t pattern = 0, frames = 1, check = 0;
         };
         std::vector<LipStep> lipFlow;
+        // .inc #pattern_shift (cs2.exe 0x58b190), by argument value as #pattern: "<variable> <shift> <type>
+        // <frames>", added to the variable whatever sets it (Witch's Garden's glances, on top of the body
+        // digits' eye directions), and how it gets there.
+        struct Shift {
+            float value = 0;
+            int32_t type = 0, frames = 0;
+        };
+        std::map<std::string, Shift> shifts;
         // .inc #chain: how a change of argument n goes, "n <type> <frames>" (cs2.exe 0x4f1df0, types
         // 0x4ed9b0): fix 0, linear 1, sin_fs 2, sin_sf 3, sin_ss 4, fade 5 (a crossfade), nomove 6.
         std::map<int32_t, std::pair<int32_t, int32_t>> chains;
@@ -76,6 +99,7 @@ public:
         // The spec's arguments (as resolve splits them) and, for each variable an argument's
         // #pattern block sets, that argument's #dif number (its #chain row).
         std::vector<std::string> args;
+        bool motionInSpec = false;  // the spec has the motion between the body and digit 1 (not in args)
         std::map<std::string, int32_t> varArg;
         // .inc #blink rows for the spec's own arguments ("<argument> <value> <start> <end> <speed>
         // <min> <max>", cs2.exe 0x4f21b0 / 0x4d7610): the variable is the first one the argument's
@@ -138,6 +162,22 @@ public:
     };
     const Action* action(const std::string& name) const;
 
+    // A named course of variables (spline.inf: `#<name> [loop]`, then `<variable> <value>,<frames> ...`), which
+    // `mpl <n> m2splay` adds to the springs (cs2.exe 0x5a1f90 reads it, 0x5a2a80 fits the curves, 0x5a28c0
+    // gives a value).
+    struct Course {
+        // A point's place and the cubic from it on: y + b t + c t^2 + d t^3.
+        struct Point {
+            float x = 0, y = 0, b = 0, c = 0, d = 0;
+        };
+        bool loop = false;
+        std::map<std::string, std::vector<Point>> vars;
+
+        // The variable's value `frames` after the course began.
+        float at(const std::vector<Point>& points, int32_t frames) const;
+    };
+    const Course* course(const std::string& name) const;
+
     // Reads m2view.cnf; empty (no profiles) for games without E-mote.
     static EmoteProfiles load(const AssetIndex& assets);
     bool empty() const { return profiles_.empty(); }
@@ -189,6 +229,7 @@ private:
     std::vector<LipChannel> lipChannels_;
     bool lipMpl_ = false;
     mutable std::map<std::string, std::optional<Action>> actions_;
+    mutable std::optional<std::map<std::string, Course>> courses_;
 };
 
 }  // namespace nyan::cs2

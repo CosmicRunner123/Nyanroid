@@ -1005,6 +1005,16 @@ void ScenePlayer::restore(const Resume& r, int32_t keepFrom, int32_t keepTo) {
             }
         }
     }
+    // The models are loaded again too (0x571a30), here and now: the copies of a return or the previous choice
+    // share the players that went on since.
+    for (Stage* st : {&pending_, &shown_}) {
+        for (auto& [i, img] : st->layer(Layer::Mpl)) {
+            if (img.emote.empty()) continue;
+            img.emotePlayer.reset(), img.emoteInertia.reset();
+            img.emoteFadeFrom.reset(), img.emoteBefore.reset();
+            img.emoteBeforeFrame = UINT64_MAX;
+        }
+    }
     rereadSways();
     shown_.transition = Transition{};
     shown_.planeFades.clear();
@@ -3292,6 +3302,11 @@ void ScenePlayer::command(const std::string& text) {
         // as decimal text (sprintf "%d", native 14; native 276), 0 without one; each word through the
         // calculator. REBELLIONS writes its dates this way.
         vars_.setStr(argNum(args, 1, 0), std::to_string(args.size() > 2 ? argNum(args, 2, 0) : 0));
+        return;
+    }
+    if (cmd == "week" && args.size() >= 5) {
+        // `week <variable> <year> <month> <day>` (Witch's Garden's sscript 0x06e02c, keyword 93; native 786).
+        vars_.set(argNum(args, 1, 0), weekday(argNum(args, 2, 0), argNum(args, 3, 0), argNum(args, 4, 0)));
         return;
     }
     if (cmd == "bs_clear") {
@@ -5591,17 +5606,19 @@ std::shared_ptr<const EmoteModel> ScenePlayer::emoteModel(const std::string& nam
             return m;
         }
     }
+    if (badModels_.count(name)) return nullptr;
     PhaseTimes::Scope timed(PhaseTimes::Load);
     std::shared_ptr<const EmoteModel> m;
     if (modelsAhead_) {
         if (auto early = modelsAhead_->take(name)) m = std::move(*early);
     }
     if (!m) try {
-        Bytes file = assets_.read(name);
-        if (auto model = EmoteModel::load(file, assets_.emoteKey(file))) m = std::make_shared<const EmoteModel>(std::move(*model));
+        Bytes file = assets_.read(EmoteProfiles::modelFile(name));
+        if (auto model = EmoteModel::load(file, assets_.emoteKey(file), EmoteProfiles::modelStart(name))) m = std::make_shared<const EmoteModel>(std::move(*model));
     } catch (const Error&) {
     }
     if (!m) {
+        badModels_.insert(name);
         missing(name);
         return nullptr;
     }
@@ -5624,11 +5641,36 @@ void ScenePlayer::startEmote(StageImage& img, int32_t bank) {
         }
     }
     img.emotePlayer = std::make_shared<EmotePlayer>(model, static_cast<uint32_t>(frame_ * 2654435761u + bank + 1));
-    for (const auto& [name, v] : img.emoteVars) img.emotePlayer->setVariable(name, v * emoteVarScale(img, name));
+    const auto spec = emoteProfiles_.resolve(img.spec);
+    img.emoteShifts.clear();
+    if (spec) {
+        for (const auto& [name, s] : spec->shifts) img.emoteShifts[name] = s.value;
+    }
+    for (const auto& [name, v] : img.emoteVars) img.emotePlayer->setVariable(name, emoteTarget(img, name, v));
     // The idle as a difference timeline (Nekopara 0x571f88, Amakano 0x4d2126: flags 2).
     if (!img.emoteIdle.empty()) img.emotePlayer->playTimeline(img.emoteIdle, EmotePlayer::kTimelineDifference);
-    if (auto r = emoteProfiles_.resolve(img.spec)) img.emotePlayer->setHostBlinks(hostBlinks(*r));
+    if (spec) img.emotePlayer->setHostBlinks(hostBlinks(*spec));
     img.emotePlayer->setBlink(img.emoteBlink);
+}
+
+void ScenePlayer::keepPose(StageImage& img) {
+    if (!img.emotePlayer || img.emote.empty() || !emoteSettings_.motion || img.emoteBeforeFrame == frame_) return;
+    img.emoteBefore = std::make_shared<const EmotePlayer>(*img.emotePlayer);
+    img.emoteBeforeFrame = frame_;
+    img.emoteBeforePlace = {img.emoteX, img.emoteY, img.emoteScale, img.emoteScaleOffX, img.emoteScaleOffY};
+}
+
+void ScenePlayer::startPoseFade(StageImage& img, std::shared_ptr<const EmotePlayer> from, int32_t frames) {
+    const StageImage::EmotePlace at = from == img.emoteBefore ? img.emoteBeforePlace
+                                                              : StageImage::EmotePlace{img.emoteX, img.emoteY, img.emoteScale, img.emoteScaleOffX, img.emoteScaleOffY};
+    img.emoteFadeFrom = std::move(from);
+    img.emoteFadeX = at.x;
+    img.emoteFadeY = at.y;
+    img.emoteFadeScale = at.scale;
+    img.emoteFadeScaleOffX = at.scaleOffX;
+    img.emoteFadeScaleOffY = at.scaleOffY;
+    img.emoteFadeStart = frame_;
+    img.emoteFadeFrames = frames;
 }
 
 void ScenePlayer::pinLoaded(StageImage& img) {
@@ -5663,6 +5705,11 @@ float ScenePlayer::emoteVarSpeed(const StageImage& img, const std::string& name)
 float ScenePlayer::emoteVarScale(const StageImage& img, const std::string& name) {
     auto it = img.emoteScaleVars.find(name);
     return it != img.emoteScaleVars.end() ? it->second : img.emoteScaleAll;
+}
+
+float ScenePlayer::emoteTarget(const StageImage& img, const std::string& name, float v) {
+    auto it = img.emoteShifts.find(name);
+    return (it != img.emoteShifts.end() ? v + it->second : v) * emoteVarScale(img, name);
 }
 
 void ScenePlayer::applyBody(StageImage& img, const std::string& digits, bool animate, bool all) {
@@ -5705,7 +5752,7 @@ void ScenePlayer::applyBody(StageImage& img, const std::string& digits, bool ani
             // 0x56d280: the frames over the variable's speed (truncated), the target times its scale.
             const float speed = emoteVarSpeed(img, name);
             const int32_t f = move && speed > 0 ? static_cast<int32_t>(static_cast<float>(frames) / speed) : 0;
-            img.emotePlayer->hostTween(name, v * emoteVarScale(img, name), f, curve);
+            img.emotePlayer->hostTween(name, emoteTarget(img, name, v), f, curve);
         }
     }
     img.emoteBody = merged;
@@ -5927,12 +5974,18 @@ void ScenePlayer::stepEmotes() {
                 // mode 0, like the spec's arguments at a model load).
                 startEmote(img, i);
                 pinLoaded(img);
+                // The springs are built again as well (0x591dc0).
+                if (!img.emoteInertia && img.emotePlayer) {
+                    if (const auto r = emoteProfiles_.resolve(img.spec); r && !r->materials.empty()) img.emoteInertia = std::make_shared<EmoteInertia>(*r);
+                }
             }
             EmotePlayer* p = img.emotePlayer.get();
             if (!img.emoteFading(frame_)) img.emoteFadeFrom.reset();
+            if (img.emoteBeforeFrame != frame_) img.emoteBefore.reset();
             if (!p || !stepped.insert(p).second) continue;
             // During a crossfade the bank's update is skipped (0x4dae30 returns before it).
             if (img.emoteFading(frame_)) continue;
+            if (!img.emoteCourse.empty() && img.emoteCourseStart == UINT64_MAX) img.emoteCourseStart = frame_;
             if (stepBank(img, i, frame_, *p, img.emoteInertia.get(), nullptr)) img.emotePinned.clear();
         }
     }
@@ -5963,7 +6016,7 @@ bool ScenePlayer::stepBank(const StageImage& img, int32_t bank, uint64_t frame, 
     // looping idle alone doesn't count, so they rarely outlive the frame they were sent.
     for (const auto& name : img.emotePinned) {
         if (auto v = img.emoteVars.find(name); v != img.emoteVars.end())
-            p.setVariable(name, v->second * emoteVarScale(img, name));
+            p.setVariable(name, emoteTarget(img, name, v->second));
     }
     const bool through = !img.emotePinned.empty() && !p.animating();
     p.setBlink(img.emoteBlink && emoteSettings_.motion && emoteSettings_.blink);
@@ -6023,7 +6076,14 @@ bool ScenePlayer::stepBank(const StageImage& img, int32_t bank, uint64_t frame, 
         for (const auto& [group, level] : emoteSettings_.inerLevel) inertia->setLevel(group, level);
         for (const auto& [group, on] : emoteSettings_.inerEnable) inertia->setEnabled(group, on != 0);
         inertia->setPaused(img.emoteInerPaused);
-        inertia->step(at.ax, at.ay, p, emoteSettings_.motion && emoteSettings_.iner);
+        inertia->step(at.ax, at.ay, p, emoteSettings_.motion && emoteSettings_.iner && img.emoteEffects);
+        // The bank's named course on top (0x573d60 -> 0x585bd0), counted from its first step.
+        if (emoteSettings_.motion && emoteSettings_.iner && !img.emoteCourse.empty()) {
+            if (const auto* course = emoteProfiles_.course(img.emoteCourse)) {
+                const int32_t t = img.emoteCourseStart > frame ? 0 : static_cast<int32_t>(frame - img.emoteCourseStart);
+                for (const auto& [name, points] : course->vars) inertia->add(name, course->at(points, t), p);
+            }
+        }
         if (trace && std::getenv("NYAN_PHYS_TRACE")) {
             log("iner " + std::to_string(bank) + " f" + std::to_string(frame) + " at " + std::to_string(at.ax) + "," + std::to_string(at.ay) +
                 " bust_UD=" + std::to_string(p.values()["bust_UD"]) + " bust_LR=" + std::to_string(p.values()["bust_LR"]));
@@ -6300,6 +6360,20 @@ const std::vector<float>& ScenePlayer::voiceLevels(const std::string& voice) {
     if (it != voiceLevels_.end()) return it->second;
     if (voiceLevels_.size() > 32) voiceLevels_.clear();
     std::vector<float> out;
+    if (assets_.find(voice + ".plv")) {
+        // Levels made beforehand take their place (0x5ead20 reads them beside the sound; 0x5ea890 and
+        // 0x5ea8f0 give them out, by the time since the voice started, 0 after the last):
+        // "PVL\0", samples a level, levels, milliseconds a level (always 50 here), then 16 bits each.
+        const Bytes b = assets_.read(voice + ".plv");
+        if (b.size() >= 16 && std::memcmp(b.data(), "PVL", 4) == 0 && readLE32(b.data() + 12) > 0) {
+            const size_t count = std::min<size_t>(readLE32(b.data() + 8), (b.size() - 16) / 2), ms = readLE32(b.data() + 12);
+            out.resize(static_cast<size_t>((voiceLength(voice) + 2) / 3));
+            for (size_t k = 0; k < out.size(); ++k) {
+                if (const size_t at = k * 50 / ms; at < count) out[k] = static_cast<float>(readLE16(b.data() + 16 + at * 2));
+            }
+            return voiceLevels_.emplace(voice, std::move(out)).first->second;
+        }
+    }
     if (auto ref = assets_.find(voice + ".ogg")) {
         Bytes b = ref->archive->read(*ref->entry);
         int channels = 0, rate = 0;
@@ -6428,8 +6502,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
         // Model behaviour (interrupt motions, blink and lip-sync switches, physics, attribute
         // points): the pose is drawn still for now.
         static const std::set<std::string> kModel = {"m2intmot", "m2enable_blink", "m2enable_lip",
-                                                     "m2splay", "m2draw",
-                                                     "m2wmot", "m2eff", "m2rotrep", "m2rotrepc"};
+                                                     "m2wmot", "m2rotrep", "m2rotrepc"};
         if (what == "m2att") {
             // `m2att <no> <pos> <x var> <y var> [<ex var>]` (Nekopara's sscript 0x052a0c): the
             // model's attribute point <no> (native 910 -> message 0x211, cs2.exe 0x574540 /
@@ -6468,15 +6541,39 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
                 img->emoteBody.clear();
                 return;
             }
-            // 0x5735a0: no move while a crossfade runs ([0x27]) or the bank is hidden ([0x43]).
-            applyBody(*img, args[3], img->emotePlayer && img->visible && emoteSettings_.motion && !img->emoteFading(frame_), false);
+            keepPose(*img);
+            // 0x5735a0: no move while a crossfade runs ([0x27]), on a hidden bank or with its effects off ([0x43]).
+            applyBody(*img, args[3], img->emotePlayer && img->visible && emoteSettings_.motion && img->emoteEffects && !img->emoteFading(frame_), false);
             dirty_ = true;
+            return;
+        }
+        if (what == "m2eff") {
+            // `m2eff [0]` (sscript 0x042687, bit 0 of the bank's +888): its effects, 1 without a number.
+            slot(Layer::Mpl, n, true)->emoteEffects = argNum(args, 3, 1) != 0;
             return;
         }
         if (StageImage* img = slot(Layer::Mpl, n, false)) {
             if (what == "m2intmot" && args.size() > 3) {
                 // A one-off timeline (a nod) over the idle motion (Amakano 0x4d5436: flags 1, parallel).
                 if (img->emotePlayer) img->emotePlayer->playTimeline(args[3], EmotePlayer::kTimelineParallel);
+                return;
+            }
+            if (what == "m2draw") {
+                // `m2draw [frames]` (sscript 0x043d21, native 931 -> message 0x221, 0x5743f0): a crossfade over so
+                // many frames, 30 without a number, from the pose last drawn: the one a model change makes, with
+                // its own length. None without effects, and none of 0 frames (0x57abd0).
+                keepPose(*img);
+                if (!img->emoteBefore || img->emoteBeforeFrame != frame_ || !emoteSettings_.dif || !img->emoteEffects) return;
+                if (!img->emoteFadeFrom || img->emoteFadeStart != frame_) startPoseFade(*img, img->emoteBefore, 0);
+                img->emoteFadeFrames = std::max(0, argNum(args, 3, 30));
+                dirty_ = true;
+                return;
+            }
+            if (what == "m2splay") {
+                // `m2splay [name]` (sscript 0x043b9d, natives 929 / 930 -> 0x574d70 / 0x574dc0): the course begins,
+                // in place of the one running; without a name it stops.
+                img->emoteCourse = args.size() > 3 ? args[3] : std::string();
+                img->emoteCourseStart = UINT64_MAX;
                 return;
             }
             if (what == "m2enable_blink" || what == "m2enable_lip") {
@@ -6488,7 +6585,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
             }
         }
         // On an empty bank (one a previous scene would have filled) there is no model to tell.
-        if (what == "m2intmot" || what == "m2enable_blink" || what == "m2enable_lip") return;
+        if (what == "m2intmot" || what == "m2enable_blink" || what == "m2enable_lip" || what == "m2draw" || what == "m2splay") return;
         if (kModel.count(what)) {
             unhandled("mpl " + what);
             return;
@@ -6551,7 +6648,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
         imageCommand(Layer::Mpl, args);
         return;
     }
-    if (!assets_.find(resolved->model)) {
+    if (!assets_.find(EmoteProfiles::modelFile(resolved->model))) {
         missing(resolved->model);
         return;
     }
@@ -6567,20 +6664,14 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
     // changes (0x4d18d0 sets the flag, the length m2view.cnf #fade) or when a changed argument's
     // #chain is fade (0x4d3430). The old player is copied as it stands.
     const bool shown = existing && existing->emotePlayer && !existing->emote.empty() && emoteSettings_.motion &&
-                       emoteSettings_.dif;
+                       emoteSettings_.dif && img->emoteEffects;
+    keepPose(*img);
     int32_t fade = 0;
     if (shown) {
         fade = img->emote != resolved->model ? emoteProfiles_.fadeFrames() : EmoteProfiles::chainFade(*resolved, img->spec, what);
     }
     if (fade > 0) {
-        img->emoteFadeFrom = std::make_shared<const EmotePlayer>(*img->emotePlayer);
-        img->emoteFadeX = img->emoteX;
-        img->emoteFadeY = img->emoteY;
-        img->emoteFadeScale = img->emoteScale;
-        img->emoteFadeScaleOffX = img->emoteScaleOffX;
-        img->emoteFadeScaleOffY = img->emoteScaleOffY;
-        img->emoteFadeStart = frame_;
-        img->emoteFadeFrames = fade;
+        startPoseFade(*img, std::make_shared<const EmotePlayer>(*img->emotePlayer), fade);
         if (log && std::getenv("NYAN_PHYS_TRACE")) log("emote fade " + std::to_string(n) + " f" + std::to_string(framesRun()) + " " + std::to_string(fade) + " " + img->spec + " -> " + what);
     }
     auto newModelOf = [](const StageImage& i, const EmoteProfiles::Resolved& r) {
@@ -6594,7 +6685,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
     // otherwise; either way the player eases from where the variable is.
     std::map<std::string, std::pair<int32_t, int32_t>> specMoves;  // variable -> (type, frames)
     {
-        const bool animateSpec = !newModelOf(*img, *resolved) && fade == 0 && img->visible && emoteSettings_.motion;
+        const bool animateSpec = !newModelOf(*img, *resolved) && fade == 0 && img->visible && emoteSettings_.motion && img->emoteEffects;
         std::vector<std::string> oldArgs;
         if (auto old = emoteProfiles_.resolve(img->spec)) oldArgs = old->args;
         for (const auto& [name, arg] : resolved->varArg) {
@@ -6617,7 +6708,7 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
     img->toneLoaded = img->tone;
     img->emoteIdle = resolved->idle;
     img->emoteBodyDif = resolved->bodyDif;
-    img->emoteVars = std::move(resolved->vars);
+    const auto varsBefore = std::exchange(img->emoteVars, std::move(resolved->vars));  // (the body digits' too)
     img->emoteLipVar = resolved->lipVariable;
     img->emoteLipRest = resolved->lipRest;
     img->emoteLipWeights = resolved->lipWeights;
@@ -6647,15 +6738,40 @@ void ScenePlayer::emoteCommand(const std::vector<std::string>& args) {
         // The same model with other parts: the variables change at once, or along a changed
         // argument's eased move (types 1-4; the frames over the variable's speed, as for the body
         // digits, 0x56d280).
+        // A changed argument first takes every shift back to 0, linear over 20 frames, then sets the new
+        // spec's with their own moves (0x572640 -> 0x56ded0, 0x56de30); a variable changed as well keeps its
+        // own move. (Nekopara's cs2.exe adds a shift moving alone twice, 0x56e7a0 and 0x56d5bb, but has none to
+        // move. Once is fitted to Witch's Garden's values, most of which twice would take past the eyes' range.)
+        std::map<std::string, EmoteProfiles::Resolved::Shift> shiftMoves;
+        if (oldSpec != what) {
+            for (const auto& [name, v] : img->emoteShifts) {
+                if (v != 0) shiftMoves[name] = {0, 1, 20};
+            }
+            for (const auto& [name, s] : resolved->shifts) shiftMoves[name] = s;
+            img->emoteShifts.clear();
+            for (const auto& [name, s] : resolved->shifts) img->emoteShifts[name] = s.value;
+        }
+        const bool still = fade > 0 || !img->visible || !emoteSettings_.motion || !img->emoteEffects;
+        for (const auto& [name, s] : shiftMoves) {
+            if (specMoves.count(name)) continue;
+            float base = 0;
+            if (auto v = img->emoteVars.find(name); v != img->emoteVars.end()) base = v->second;
+            else if (auto b = varsBefore.find(name); b != varsBefore.end()) base = b->second;
+            const float speed = emoteVarSpeed(*img, name);
+            const bool move = !still && s.type >= 1 && s.type <= 4 && speed > 0;
+            img->emotePlayer->hostTween(name, emoteTarget(*img, name, base),
+                                        move ? static_cast<int32_t>(static_cast<float>(s.frames) / speed) : 0,
+                                        static_cast<uint8_t>(s.type <= 1 ? 0 : s.type - 1));
+        }
         for (const auto& [name, v] : img->emoteVars) {
             auto mv = specMoves.find(name);
             if (mv != specMoves.end() && mv->second.first >= 1 && mv->second.first <= 4 && mv->second.second > 0) {
                 const float speed = emoteVarSpeed(*img, name);
                 const int32_t f = speed > 0 ? static_cast<int32_t>(static_cast<float>(mv->second.second) / speed) : 0;
                 const uint8_t curve = static_cast<uint8_t>(mv->second.first <= 1 ? 0 : mv->second.first - 1);
-                img->emotePlayer->hostTween(name, v * emoteVarScale(*img, name), f, curve);
+                img->emotePlayer->hostTween(name, emoteTarget(*img, name, v), f, curve);
             } else {
-                img->emotePlayer->setVariable(name, v * emoteVarScale(*img, name));
+                img->emotePlayer->setVariable(name, emoteTarget(*img, name, v));
             }
         }
     }

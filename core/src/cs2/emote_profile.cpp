@@ -207,10 +207,11 @@ int32_t EmoteProfiles::chainFade(const Resolved& to, const std::string& fromSpec
     // the eased types tween the variables instead (none in Amakano 2; instant here).
     auto a = splitArgs(fromSpec), b = splitArgs(toSpec);
     int32_t frames = 0;
-    for (size_t n = 2; n < std::max(a.size(), b.size()); ++n) {
+    const size_t first = to.motionInSpec ? 3 : 2;  // argument 1
+    for (size_t n = first; n < std::max(a.size(), b.size()); ++n) {
         std::string x = n < a.size() ? lower(a[n]) : std::string(), y = n < b.size() ? lower(b[n]) : std::string();
         if (x == y) continue;
-        auto c = to.argChain(static_cast<int32_t>(n - 1), x, y);
+        auto c = to.argChain(static_cast<int32_t>(n - first + 1), x, y);
         if (c.first == 5) frames = c.second;
     }
     return frames;
@@ -230,13 +231,18 @@ std::optional<EmoteProfiles::Resolved> EmoteProfiles::resolve(const std::string&
     auto prof = profiles_.find(lower(args[0]));
     if (prof == profiles_.end()) return std::nullopt;
     args.erase(args.begin());
+    Resolved r;
+    r.motionInSpec = assets_->emoteKeys().empty();
+    if (r.motionInSpec) {
+        motion = args.size() > 1 && !args[1].empty() ? args[1] : "0";
+        if (args.size() > 1) args.erase(args.begin() + 1);
+    }
     const std::string costume = args.empty() ? std::string() : args[0];
     const Sections* pfl = file(prof->second);
     if (!pfl) return std::nullopt;
 
-    Resolved r;
     r.args = args;
-    std::string dif;
+    std::string dif, object;
     auto find = [](const Sections* s, const char* name) -> const std::vector<std::vector<std::string>>* {
         if (!s) return nullptr;
         auto it = s->find(name);
@@ -244,19 +250,20 @@ std::optional<EmoteProfiles::Resolved> EmoteProfiles::resolve(const std::string&
     };
     if (auto* rows = find(pfl, "charaname")) {
         for (const auto& row : *rows) {
-            if (row.size() >= 3 && row[0] == costume) r.model = row[2] + ".psz";
+            if (row.size() >= 3 && row[0] == costume) r.model = row[2] + ".psz", object = row[1];
         }
-        if (r.model.empty() && !rows->empty() && rows->front().size() >= 3) r.model = rows->front()[2] + ".psz";
+        if (r.model.empty() && !rows->empty() && rows->front().size() >= 3) r.model = rows->front()[2] + ".psz", object = rows->front()[1];
     }
     if (auto* rows = find(pfl, "motname")) {
         // The display profiles come from the body's motion "0" row (0x59d5c0 / 0x59d7b0 with the
-        // spec's third entry, always "0"), the idle set from the spec's motion's row (0x59da80).
+        // spec's third entry, which Nekopara's reader always fills with "0"), the idle set from the
+        // spec's motion's row (0x59da80).
         const std::vector<std::string>* first = nullptr;  // the body's first row, if neither matches
         bool idleFound = false;
         for (const auto& row : *rows) {
             if (row.size() < 4 || row[0] != costume) continue;
             if (!first) first = &row;
-            if (row[1] == "0" && dif.empty()) {
+            if (row[1] == (r.motionInSpec ? motion : "0") && dif.empty()) {
                 dif = row[3];
                 if (row.size() >= 5) r.bodyDif = row[4];
             }
@@ -270,6 +277,11 @@ std::optional<EmoteProfiles::Resolved> EmoteProfiles::resolve(const std::string&
         if (!idleFound && first) r.idle = (*first)[2];
     }
     if (r.model.empty()) return std::nullopt;
+    if (assets_->emoteKeys().empty() && !object.empty() && !r.idle.empty()) {
+        // There it names a motion. (A model that has a base motion of its own takes it as the timeline it is
+        // elsewhere.)
+        r.model += '|' + object + '|' + r.idle;
+    }
 
     // The display profile and the files it includes; later files' settings are applied after.
     std::vector<const Sections*> chain;
@@ -336,6 +348,20 @@ std::optional<EmoteProfiles::Resolved> EmoteProfiles::resolve(const std::string&
         }
         return 0;
     };
+    for (const Sections* s : chain) {
+        auto* rows = find(s, "pattern_shift");
+        if (!rows) continue;
+        bool on = false;
+        for (const auto& row : *rows) {
+            if (row[0][0] == '%') {
+                const size_t n = static_cast<size_t>(std::max(0, std::atoi(row[0].c_str() + 1)));
+                on = n < args.size() && row.size() >= 2 && row[1] == args[n];
+            } else if (on && row.size() >= 2) {
+                r.shifts[row[0]] = {std::strtof(row[1].c_str(), nullptr), row.size() >= 3 ? typeOf(row[2]) : 0,
+                                    row.size() >= 4 ? std::atoi(row[3].c_str()) : 0};
+            }
+        }
+    }
     for (const Sections* s : chain) {
         if (auto* rows = find(s, "chain")) {
             for (const auto& row : *rows) {
@@ -477,6 +503,20 @@ std::optional<EmoteProfiles::Resolved> EmoteProfiles::resolve(const std::string&
                 r.lipLevelMin = std::strtof(row[3].c_str(), nullptr);
                 r.lipPatterns.clear();
                 for (size_t k = 5; k < row.size(); ++k) r.lipPatterns.push_back(std::strtof(row[k].c_str(), nullptr));
+                if (!r.motionInSpec) continue;
+                // The mouth is the first variable the value's #pattern block sets, before there was a
+                // #lip_variable (the fallback cs2.exe 0x583d20 still has, though its caller, 0x578473, now
+                // passes only rows #lip_variable names).
+                r.lipVariable.clear();
+                for (const Sections* ps : chain) {
+                    auto* pattern = find(ps, "pattern");
+                    if (!pattern) continue;
+                    bool on = false;
+                    for (const auto& prow : *pattern) {
+                        if (prow[0][0] == '%') on = prow[0].substr(1) == row[0] && prow.size() >= 2 && prow[1] == row[1];
+                        else if (on && prow.size() >= 2 && r.lipVariable.empty()) r.lipVariable = prow[0];
+                    }
+                }
             }
         }
         if (auto* rows = find(sec, "lip_flow")) {
@@ -581,6 +621,108 @@ const EmoteProfiles::Action* EmoteProfiles::action(const std::string& name) cons
     }
     auto& slot = actions_[name] = std::move(parsed);
     return slot ? &*slot : nullptr;
+}
+
+namespace {
+
+// 0x5a2a80: a cubic through the points, the ends' third derivatives those of the cubics through the first and the
+// last four. Two points or fewer have no curve: each value holds to the next.
+void fit(std::vector<EmoteProfiles::Course::Point>& p) {
+    const size_t n = p.size();
+    if (n < 3) return;
+    const size_t last = n - 1;
+    p[0].d = p[1].x - p[0].x;
+    p[1].c = (p[1].y - p[0].y) / p[0].d;
+    for (size_t i = 1; i < last; ++i) {
+        p[i].d = p[i + 1].x - p[i].x;
+        p[i].b = 2.0f * (p[i - 1].d + p[i].d);
+        p[i + 1].c = (p[i + 1].y - p[i].y) / p[i].d;
+        p[i].c = p[i + 1].c - p[i].c;
+    }
+    p[0].b = -p[0].d;
+    p[last].b = -p[last - 1].d;
+    p[0].c = p[last].c = 0;
+    if (n > 3) {
+        p[0].c = p[2].c / (p[3].x - p[1].x) - p[1].c / (p[2].x - p[0].x);
+        p[last].c = p[last - 1].c / (p[last].x - p[last - 2].x) - p[last - 2].c / (p[last - 1].x - p[last - 3].x);
+        p[0].c = p[0].c * p[0].d * p[0].d / (p[3].x - p[0].x);
+        p[last].c = -p[last].c * p[last - 1].d * p[last - 1].d / (p[last].x - p[last - 3].x);
+    }
+    for (size_t i = 1; i < n; ++i) {
+        const float t = p[i - 1].d / p[i - 1].b;
+        p[i].b -= t * p[i - 1].d;
+        p[i].c -= t * p[i - 1].c;
+    }
+    p[last].c /= p[last].b;
+    for (size_t i = last; i-- > 0;) p[i].c = (p[i].c - p[i].d * p[i + 1].c) / p[i].b;
+    p[last].b = (p[last].y - p[last - 1].y) / p[last - 1].d + p[last - 1].d * (p[last - 1].c + 2.0f * p[last].c);
+    for (size_t i = 0; i < last; ++i) {
+        p[i].b = (p[i + 1].y - p[i].y) / p[i].d - p[i].d * (p[i + 1].c + 2.0f * p[i].c);
+        p[i].d = (p[i + 1].c - p[i].c) / p[i].d;
+        p[i].c *= 3.0f;
+    }
+    p[last].c *= 3.0f;
+    p[last].d = p[last - 1].d;
+}
+
+}  // namespace
+
+float EmoteProfiles::Course::at(const std::vector<Point>& p, int32_t frames) const {
+    if (p.empty()) return 0;
+    const size_t n = p.size();
+    if (loop && n >= 2 && frames >= static_cast<int32_t>(p[n - 2].x)) {
+        // A looping course is stored twice over, so that its curve runs on through the join; past the last
+        // point but one it goes on in the second round.
+        const int32_t round = static_cast<int32_t>(p[(n - 1) / 2].x);
+        if (round > 0) frames = round + frames % round;
+    }
+    float t = static_cast<float>(frames);
+    size_t k = 0;
+    while (k < n && t >= p[k].x) ++k;
+    if (k == n) t = p[n - 1].x;
+    if (k > 0) --k;
+    t -= p[k].x;
+    return p[k].y + p[k].b * t + p[k].c * t * t + p[k].d * t * t * t;
+}
+
+const EmoteProfiles::Course* EmoteProfiles::course(const std::string& name) const {
+    if (!courses_) {
+        courses_.emplace();
+        if (assets_ && assets_->find("spline.inf")) {
+            const Bytes b = assets_->read("spline.inf");
+            std::istringstream in(sjisToUtf8(std::string_view(reinterpret_cast<const char*>(b.data()), b.size())));
+            Course* now = nullptr;
+            for (std::string line; std::getline(in, line);) {
+                if (size_t c = line.find("//"); c != std::string::npos) line.resize(c);
+                std::istringstream ls(line);
+                std::string word;
+                if (!(ls >> word)) continue;
+                if (word[0] == '#') {
+                    const auto [it, added] = courses_->try_emplace(word.substr(1));
+                    now = &it->second;
+                    while (added && ls >> word) now->loop = now->loop || word == "loop";
+                    continue;
+                }
+                if (!now || now->vars.count(word)) continue;
+                std::vector<Course::Point> points;
+                float x = 0;
+                for (std::string t; ls >> t;) {
+                    const size_t comma = t.find(',');
+                    Course::Point p;
+                    p.y = std::strtof(t.c_str(), nullptr);
+                    if (comma != std::string::npos) p.x = x += std::strtof(t.c_str() + comma + 1, nullptr);
+                    points.push_back(p);
+                }
+                if (now->loop) {
+                    for (size_t k = 0, n = points.size(); k < n; ++k) points.push_back({points[k].x + x, points[k].y, 0, 0, 0});
+                }
+                fit(points);
+                now->vars.emplace(word, std::move(points));
+            }
+        }
+    }
+    const auto it = courses_->find(name);
+    return it == courses_->end() ? nullptr : &it->second;
 }
 
 }  // namespace nyan::cs2

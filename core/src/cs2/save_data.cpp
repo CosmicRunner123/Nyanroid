@@ -9,7 +9,7 @@ namespace {
 
 constexpr uint32_t kSaveMagic = 0x5653594E;    // "NYSV"
 constexpr uint32_t kGlobalMagic = 0x4C47594E;  // "NYGL"
-constexpr uint32_t kVersion = 45;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
+constexpr uint32_t kVersion = 46;  // 2: read-message flags; 3: looping SE; 4: plane sizes; 5: image filters;
                                    // 6: plane shapes, image blur;
                                    // 7: motion keyframes (quake/spline);
                                    // 8: delay, plane vram/bmode/raster/afterimages;
@@ -53,6 +53,7 @@ constexpr uint32_t kVersion = 45;  // 2: read-message flags; 3: looping SE; 4: p
                                    // 43: the window's first style "default" (before: the old built-in name)
                                     // 44: planes' z
                                     // 45: an image slot's default plane (`def`)
+                                    // 46: an E-mote bank's effects switch and named course
 // The global data's own number, so that a change to the saves alone does not lock an older build out of it. (Builds
 // before it had one wrote 44 over the same contents: read as 43. The next change is 45.)
 constexpr uint32_t kGlobalVersion = 43, kGlobalReads = 44;
@@ -178,6 +179,8 @@ public:
         f32(img.rotation);
         for (uint8_t g : {img.posGroup, img.alphaGroup, img.scaleGroup}) u8(g);
         i32(img.planeDef);
+        u8(img.emoteEffects ? 1 : 0);
+        str(img.emoteCourse);
     }
     void plane(const Plane& p) {
         tween(p.x);
@@ -549,6 +552,10 @@ public:
             img.scaleGroup = u8();
         }
         if (version_ >= 45) img.planeDef = i32();
+        if (version_ >= 46) {
+            img.emoteEffects = u8() != 0;
+            img.emoteCourse = str();
+        }
         return img;
     }
     Plane plane() {

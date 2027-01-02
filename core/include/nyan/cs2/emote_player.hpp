@@ -96,6 +96,7 @@ public:
         ++changes_;
         offsets_[name] = value;
     }
+    void addOffset(const std::string& name, float value) { setOffset(name, offsets_[name] + value); }
     // setVariable at once for a value that is one of a course the host reads out frame by frame (lip
     // sync): the same, but no jump (noteJumps).
     void setSampled(const std::string& name, float value);

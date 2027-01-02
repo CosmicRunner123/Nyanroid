@@ -53,6 +53,9 @@ void decryptWholeHeader(uint8_t* d, size_t size, uint32_t key) {
 bool plausible(const Bytes& d, size_t total) {
     uint32_t h[8];
     for (int k = 0; k < 8; ++k) h[k] = readLE32(d.data() + 8 + 4 * k);
+    // Version 2 (Witch's Garden's models) leaves its header's length 0: the two words of the signature
+    // and eight more, the offsets where the later versions have them.
+    if (h[0] == 0 && readLE16(d.data() + 4) < 3) h[0] = 8 + 4 * 8;
     if (h[0] < 0x20 || h[0] > 0x80) return false;
     for (int k = 1; k < 8; ++k) {
         if (h[k] < h[0] || h[k] > total) return false;

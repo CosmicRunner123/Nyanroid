@@ -152,6 +152,9 @@ void fixRandomSeed(uint32_t seed);
 // share the handler, 0x722440): lo + genrand % (hi - lo + 1), in unsigned arithmetic.
 int32_t randomBetween(int32_t lo, int32_t hi);
 
+// The day of the week of a date, 0 for Sunday (cs2.exe 0x6a7440).
+int32_t weekday(int32_t year, int32_t month, int32_t day);
+
 // Evaluated transform contributions of a set of motions at a given frame.
 struct MotionState {
     float dx = 0, dy = 0;          // added offset
@@ -309,6 +312,9 @@ struct StageImage {
     // sender's records and is re-sent each frame (0x56d280; Amakano 0x4cd9d0) until a moved change
     // replaces it. Their values are emoteVars'.
     std::set<std::string> emotePinned;
+    // What the spec's arguments add to variables whatever sets them (EmoteProfiles::Resolved::shifts); emoteVars
+    // are without it. Not saved: read from the spec again.
+    std::map<std::string, float> emoteShifts;
     // An E-mote bank's turn (`mpl <n> rot` / `mrot`), degrees; motions add to it. kcTaskM2Plane takes
     // the plane message's z (0x37 -> 0x574480) and hands it to the player each frame (0x574070,
     // SetRot), which turns the model's root layer (emotedriver 0x1001bb90 -> node 0's angle).
@@ -336,6 +342,20 @@ struct StageImage {
     float emoteFadeScale = 1, emoteFadeScaleOffX = 0, emoteFadeScaleOffY = 0;
     uint64_t emoteFadeStart = 0;
     int32_t emoteFadeFrames = 0;
+    // `mpl <n> m2draw [frames]` asks for that crossfade whatever the change is (0x5743f0): the pose as it was
+    // drawn before the changes of frame emoteBeforeFrame. Not saved.
+    std::shared_ptr<const EmotePlayer> emoteBefore;
+    uint64_t emoteBeforeFrame = UINT64_MAX;
+    struct EmotePlace {
+        int32_t x = 0, y = 0;
+        float scale = 1, scaleOffX = 0, scaleOffY = 0;
+    } emoteBeforePlace;
+    // `mpl <n> m2eff 0`: no crossfades, no springs and no moves on this bank (the engine's +0x10c).
+    bool emoteEffects = true;
+    // `mpl <n> m2splay <name>`: the named course running on the springs' variables (EmoteProfiles::Course),
+    // and the frame it began (UINT64_MAX: at its first step).
+    std::string emoteCourse;
+    uint64_t emoteCourseStart = UINT64_MAX;
     bool emoteFading(uint64_t now) const { return emoteFadeFrom && now < emoteFadeStart + static_cast<uint64_t>(std::max(0, emoteFadeFrames)); }
     // `mpl <n> m2body` (Nekopara): the bank's body digits (sscript object +820, merged by native 904,
     // `@` keeping a digit) and the body profile they go through (.pfl #motname's fifth column). A

@@ -42,6 +42,9 @@ public:
     // One frame at the bank's position; reads the dif sources from the player and sets its offsets.
     // `active` false (E-mote motion or inertia off) puts every spring at rest.
     void step(float x, float y, EmotePlayer& player, bool active);
+    // A course's value on a spring's variable (`m2splay`), times the variable's scale, added to what step() set
+    // (0x585bd0); nothing for a variable without a spring.
+    void add(const std::string& name, float value, EmotePlayer& player) const;
 
     // Smooth motion: the springs' variables, all or those an expression input among `sources` drives.
     void variables(std::set<std::string>& out) const;

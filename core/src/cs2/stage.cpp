@@ -46,6 +46,17 @@ void fixRandomSeed(uint32_t seed) {
     seedRandom(seed);
 }
 
+int32_t weekday(int32_t year, int32_t month, int32_t day) {
+    if (month < 3) {
+        year -= 1;
+        month += 13;
+    } else {
+        month += 1;
+    }
+    const int32_t days = day - 429 + static_cast<int32_t>(year * 365.25) - static_cast<int32_t>(month * -30.6) + year / 400 - year / 100;
+    return (days % 7 + 1) % 7;
+}
+
 int32_t randomBetween(int32_t lo, int32_t hi) {
     const uint32_t range = static_cast<uint32_t>(hi) - static_cast<uint32_t>(lo) + 1u;
     const uint32_t r = generator().next();

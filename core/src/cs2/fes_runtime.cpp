@@ -763,6 +763,7 @@ void FesInstance::applyRow(Object& o, const std::map<std::string, std::string>& 
         else if (col == "PRI_P") o.pri = num(v);  // priority among planes (scroll bars outside any plane)
         else if (col == "PARENT") o.parent = v;
         else if (col == "POS" && pairOf(v, a, b)) o.x = Tween::constant(a), o.y = Tween::constant(b);
+        else if (col == "POS" && !v.empty() && v.find(',') == std::string::npos) o.x = Tween::constant(num(v));  // y as it was (cs2.exe 0x759e40)
         else if (col == "BASE" && pairOf(v, a, b)) o.baseX = a, o.baseY = b, o.baseSet = true;
         else if (col == "BTYPE") o.btype = num(v);
         else if (col == "SIZE" && pairOf(v, a, b)) {
@@ -1233,7 +1234,7 @@ bool foreseeable(const std::vector<std::string>& t, bool object) {
         "if", "else", "endif", "next", "call", "break", "exit", "wait", "reset_frame", "rwipe", "rdraw", "react", "resetactive",
         "decode", "force_redraw", "restoremove", "lockactive", "config_open", "btnsimulate", "deletebgbutton", "enablebgbutton",
         "basebtnpri", "sendbtn", "keyskip", "getsndconfex", "m2_getconf", "getconf", "config", "cgreg_t", "cgregnum", "cgregmax",
-        "cgregtbl", "cgreg", "debug", "getexvar", "newsave", "saveexist", "saveget_str", "replacespace", "wndmenu", "bitcount",
+        "cgregtbl", "cgreg", "debug", "isdebug", "getweek", "getexvar", "newsave", "saveexist", "saveget_str", "replacespace", "wndmenu", "bitcount",
         "strvar", "clearstrvar", "strcmp", "dbgstr", "bgm", "se",
         "steam_isbroadcast"};  // (not known here: it does nothing)
     // The other statements execute() knows: an object may have the name of one, which is run all the same.
@@ -1753,6 +1754,11 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         if (log && t.size() >= 2 && std::getenv("NYAN_FES_TRACE")) log("fes " + name_ + ": debug = " + std::to_string(v));
         return true;
     }
+    if (k == "isdebug" && t.size() >= 2) {
+        // `isdebug <var>` (Amakano 2 0x71d3a0): whether the engine runs as the developers' (a game's doesn't).
+        globals_.set(num(t[1]), 0);
+        return true;
+    }
     if (k == "getexvar" && t.size() >= 3) {
         auto v = host_ ? host_->exVar(t[1]) : std::nullopt;
         if (!v) unhandled("getexvar " + t[1]);
@@ -1763,6 +1769,10 @@ bool FesInstance::execute(const FesScript::Statement& st) {
         // `psversion <variable>` (cs2.exe 0x605ff0 of 2015): the low word of D3DCAPS9.PixelShaderVersion.
         // Menu scripts refuse to start below 2.0 (0x200). The renderer draws all of ps_3_0.
         globals_.set(num(t[1]), 0x300);
+        return true;
+    }
+    if (k == "getweek" && t.size() >= 5) {  // `getweek <variable> <year> <month> <day>` (cs2.exe 0x77ee10)
+        globals_.set(num(t[1]), weekday(num(t[2]), num(t[3]), num(t[4])));
         return true;
     }
     if (k == "gettime") {

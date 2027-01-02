@@ -266,7 +266,7 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
              const std::vector<std::string>& assigns) {
     DirectoryGameFolder folder(dir);
     AssetIndex index = AssetIndex::load(folder);
-    Bytes file = index.read(name);
+    Bytes file = index.read(cs2::EmoteProfiles::modelFile(name));
     std::ifstream lib(fs::path(dir) / "emotedriver.dll", std::ios::binary);
     Bytes dll((std::istreambuf_iterator<char>(lib)), {});
     uint32_t key = 0;
@@ -277,13 +277,14 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
         }
     }
     std::printf("key %u\n", key);
-    auto model = EmoteModel::load(file, key);
+    auto model = EmoteModel::load(file, key, cs2::EmoteProfiles::modelStart(name));
     if (!model) {
         std::fprintf(stderr, "not an E-mote model\n");
         return 1;
     }
     std::map<std::string, float> vars;
     float time = 0;
+    bool list = false;  // list=1: what the pose draws
     std::string traceTimeline, traceVar;
     int traceFrames = 0;
     uint32_t traceFlags = cs2::EmotePlayer::kTimelineParallel;
@@ -294,6 +295,7 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
         if (eq == std::string::npos) continue;
         std::string k = a.substr(0, eq), v = a.substr(eq + 1);
         if (k == "time") time = std::stof(v);
+        else if (k == "list") list = v != "0";
         else if (k == "timeline") traceTimeline = v;  // trace: play this timeline...
         else if (k == "trace") traceVar = v;          // ...and print this variable each frame
         else if (k == "frames") traceFrames = std::stoi(v);
@@ -315,6 +317,15 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
     }
     EmoteModel::Pose pose;
     model->evaluate(vars, time, pose);
+    if (list) {  // back to front: depth, opacity, place and layer of each image
+        for (const auto& d : pose.draws) {
+            const float *x = pose.x(d), *y = pose.y(d);
+            const auto [x0, x1] = std::minmax_element(x, x + EmoteModel::kPoints);
+            const auto [y0, y1] = std::minmax_element(y, y + EmoteModel::kPoints);
+            std::printf("z %8.3f opa %.2f bm %d st %u%s %6.1f,%6.1f..%6.1f,%6.1f  %gx%g  %s\n", d.z, d.opacity, d.blend, d.stencilCount,
+                        d.maskOnly ? " mask" : "", *x0, *y0, *x1, *y1, d.icon->width, d.icon->height, model->label(d.label).c_str());
+        }
+    }
     const int W = 900, H = 1100;
     const float OX = 450, OY = 520;
     std::vector<float> img(static_cast<size_t>(W) * H * 4, 0.0f);
@@ -343,6 +354,7 @@ int cmdEmote(const std::string& dir, const std::string& name, const std::string&
         }
     };
     for (const auto& d : pose.draws) {
+        if (d.maskOnly) continue;
         const int g = EmoteModel::kGrid;
         for (int j = 0; j < g; ++j) {
             for (int i = 0; i < g; ++i) {
