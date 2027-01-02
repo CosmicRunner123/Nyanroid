@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "nyan/luca/image.hpp"
 #include "nyan/luca/image_motion.hpp"
 #include "nyan/luca/language.hpp"
 #include "nyan/luca/task.hpp"
@@ -23,10 +24,14 @@ struct LanguageIndicatorRules {
     std::array<uint32_t, 2> colours{0x824137, 0x641e1e};  // without alpha: top, bottom
     // Which of the box functions paints them; they round differently. One: of colours[0].
     // Early: the frame of LITBUS_WIN32.exe.
-    enum class Paint { One, Rows, Corners, Early } paint = Paint::Corners;
+    // Picture: none; KOUSAI_TOSHI.exe shows a picture.
+    enum class Paint { One, Rows, Corners, Early, Picture } paint = Paint::Corners;
     uint32_t outline = 0x730f0f;
     int textSize = 25;       // font and size
     float textDown = 3.0f;   // from the box's top
+    std::array<int, kMostLanguages> textLower{0, -1, 0, 0, 0};  // and so much lower, by language
+    int radius = 0;          // of the corners, 0 = 16 of 1280
+    float down = 0.0f;       // the box's top, 0 = 8 of 1280
     int slideRoom = 142;     // it comes so far onto the screen; the text's room, too
     int outlineReach = 2;
     double stays = 90.0;     // units
@@ -57,6 +62,7 @@ public:
     // 8: a box that is on the screen starts again without sliding in. Kanon.exe 0x1402fd5d0, CARTAGRA.exe 0x14035f1e0.
     void start() override;
     void onStart() override;  // 14: Kanon.exe 0x1402fd630, CARTAGRA.exe 0x14035f240
+    void init() override;     // 12: KOUSAI_TOSHI.exe 0x140348e60
     void main() override;     // 12: Kanon.exe 0x1402fd640, CARTAGRA.exe 0x14035f250, LUNARiA.exe 0x1402f66b0, AIR.exe 0x1402fc790
     // 18: Kanon.exe 0x1402fdb20, CARTAGRA.exe 0x14035f6f0, LUNARiA.exe 0x1402f6b40, AIR.exe 0x1402fcc50
     void draw(DrawStep step) override;
@@ -67,11 +73,13 @@ private:
     bool earlyNext();
     void usePointers();
     void drawEarly();
+    void drawPicture();  // KOUSAI_TOSHI.exe 0x140349430
     bool asked();  // the key, the mouse or the second finger, not used by anything else
     const std::u16string& name();
 
     Engine& engine_;
     LanguageIndicatorRules rules_;
+    Image box_;  // KOUSAI_TOSHI.exe +0xfa0
     // The numbers of the languages the game offers, in the order of the switch.
     std::vector<int> languages_;
     std::array<std::u16string, kMostLanguages> names_;  // every language in its own words; read with the first draw()

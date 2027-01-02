@@ -167,10 +167,38 @@ int splitChoice(std::array<std::u16string, 16>& items, std::u16string_view text,
 SelectWinRules selectWinRulesFor(LucaGame game) {
     SelectWinRules rules;
     switch (game) {
-    case LucaGame::Harmonia:  // UNREAD
     case LucaGame::Kanon: rules.barPicture = 0xfb2d, rules.readBackColour = 0x80000000; break;
-    case LucaGame::SnowGlobe:  // UNREAD
     case LucaGame::Air: rules.barPicture = 0xfb2e; break;
+    case LucaGame::Harmonia:
+    case LucaGame::SnowGlobe:
+    case LucaGame::KousaiToshi: {
+        // Drawn boxes as in LUNARiA.exe: HarmoniaFHD.exe 0x140353a70, planetarian_SnowGlobe.exe 0x140372c40, KOUSAI_TOSHI.exe
+        // 0x1403ce080. Left out: slot 11 opens a picture that nothing draws (0x140353730, 0x140372900, 0x1403cdd30).
+        const bool planet = game == LucaGame::SnowGlobe, kousai = game == LucaGame::KousaiToshi;
+        rules.look = SelectWinRules::Look::Frames;
+        rules.slidesIn = false;
+        rules.readTextsOff = 1;
+        rules.mouseFollows = 1;
+        rules.questionEndsSkipMode = false;
+        const int size = planet ? 30 : kousai ? 52 : 44;
+        rules.textSize.fill(size);
+        rules.frameRadius = size;
+        // HarmoniaFHD.exe 0x14020eea0, planetarian_SnowGlobe.exe 0x1402234c3, KOUSAI_TOSHI.exe in 0x140252c20
+        rules.itemWidth = planet ? 0x500 : 0x540, rules.itemHeight = kousai ? 0x6e : 0x60;
+        rules.itemStep = planet ? 0x62 : kousai ? 0xac : 0x94;
+        rules.bottomPlace = planet ? 0x28b : 0x3d0;             // 0x14020dc30, 0x140221f00, 0x140252710
+        rules.placedForMouse = game != LucaGame::Harmonia;      // 0x14020aff0, 0x14020dc30
+        rules.mouseBelowText = game != LucaGame::Harmonia;      // 0x14021f3b6, 0x14024f439
+        rules.skipMode = SelectWinRules::SkipMode::NotHere;
+        if (kousai) {
+            rules.skipMode = SelectWinRules::SkipMode::OnlyEnds;
+            rules.systemMenuVariable = EngineVar{26043};
+            rules.autoLooksOn = true;       // in 0x14024f1f0
+            rules.goOnNeedsUsable = true;   // the same
+            rules.countsFastRewind = true;  // the same
+        }
+        break;
+    }
     case LucaGame::Lunaria:
         rules.barName = 0x14049f418;  // opened, but its items are drawn without it
         rules.textSize = {44, 44, 44};
@@ -185,7 +213,6 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         rules.skipMode = SelectWinRules::SkipMode::NotHere;
         rules.questionEndsSkipMode = false;
         break;
-    case LucaGame::KousaiToshi:  // UNREAD
     case LucaGame::Cartagra:
         rules.barName = 0x140508a40;
         rules.textSize = {44, 44, 44};
@@ -229,7 +256,6 @@ SelectWinRules selectWinRulesFor(LucaGame game) {
         }
         break;
     }
-    if (game == LucaGame::Harmonia || game == LucaGame::SnowGlobe || game == LucaGame::KousaiToshi) rules.readTextsOff = 1;
     return rules;
 }
 
@@ -534,7 +560,7 @@ bool SelectWin::leaveOutTop(ItemSelect::Item& item, float barWidth) {
     case SelectWinRules::Look::Bars:
         engine_.parts->ball(32, static_cast<float>((width - static_cast<int>(barWidth)) / 2), y + 4.0f, barWidth, 64.0f, 0);
         break;
-    case SelectWinRules::Look::Frames: engine_.parts->ball(44, x, y, w, h, 0); break;
+    case SelectWinRules::Look::Frames: engine_.parts->ball(rules_.frameRadius, x, y, w, h, 0); break;
     case SelectWinRules::Look::Strip: engine_.parts->ball(16, x + 14.0f, y + 8.0f, w - 28.0f, h - 16.0f, 0); break;
     case SelectWinRules::Look::Plate: break;  // (its items don't slide in)
     }
@@ -576,12 +602,11 @@ void SelectWin::drawBars(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int
 
 // A dark box with a light edge; under the cursor three glowing layers are added.
 void SelectWin::drawFrames(ItemSelect::Item& item, ItemSelect::Cursor& cursor, int alpha) {
-    constexpr int kRadius = 44;
     const float x = static_cast<float>(static_cast<int>(item.x)), y = static_cast<float>(static_cast<int>(item.y));
     const float w = static_cast<float>(static_cast<int>(item.width)), h = static_cast<float>(static_cast<int>(item.height));
     const auto box = [&](int mode, int style, int strength, uint32_t colour) {
         const uint32_t a = static_cast<uint32_t>(std::min(strength, 0xff)) << 24;
-        engine_.parts->frameWithMode(mode, kRadius, x, y, w, h, style, a | colour);
+        engine_.parts->frameWithMode(mode, rules_.frameRadius, x, y, w, h, style, a | colour);
     };
     box(kModeNormal, 1, alpha * 0xeb / 0xff, 0x4b3c34);
     box(kModeNormal, 6, alpha, 0xebebeb);
@@ -1277,7 +1302,8 @@ void SelectWin::endSkipMode() {
         if (buttons && buttons->currentPage().itemAt(finger.position) >= 0) return;
     }
     if (list_.pageCount() != 0 && list_.currentPage().itemAt(finger.position) >= 0) return;
-    marks.skipping = marks.skipAsked = marks.fastestSkip = false;
+    marks.fastestSkip = false;
+    if (rules_.skipMode != SelectWinRules::SkipMode::OnlyEnds) marks.skipping = marks.skipAsked = false;
 }
 
 // Kanon.exe 0x140214700 to 0x140214d89: the item under the cursor is the answer, and the jump begins behind it.
@@ -1319,7 +1345,8 @@ void SelectWin::main() {
     const Options& options = *engine_.options;
     begin();
     const auto jumpsOrEnd = [this] {
-        if (!jumps() && rules_.skipMode == SelectWinRules::SkipMode::ReadAnswer) endSkipMode();
+        const bool ends = rules_.skipMode == SelectWinRules::SkipMode::ReadAnswer || rules_.skipMode == SelectWinRules::SkipMode::OnlyEnds;
+        if (!jumps() && ends) endSkipMode();
     };
     for (bool first = true;; first = false) {
         // ---- 0x140212b06: the list's part of the frame

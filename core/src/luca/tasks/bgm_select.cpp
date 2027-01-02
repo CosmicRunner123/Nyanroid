@@ -13,6 +13,7 @@
 #include "nyan/luca/input.hpp"
 #include "nyan/luca/parts.hpp"
 #include "nyan/luca/sound_player.hpp"
+#include "nyan/luca/style.hpp"
 #include "nyan/luca/system_data.hpp"
 #include "nyan/luca/tasks/app.hpp"
 #include "nyan/luca/tasks/dialog.hpp"
@@ -105,7 +106,65 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
             rules.hintGreyText = {0x20000000, 0x20555555, 0};
             rules.hintHighlight = 0xffd7462d;
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia:  // its colours: 0x14046d75c to 0x14046d85c, 0x1405589c8, 0x140558a18, 0x140558f00, 0x14050782c, 0x140507a98
+            large();
+            rules.rows = 10;
+            rules.rowHeight = 96;
+            rules.textSize = 48;
+            rules.textSpaceWidth = 13;
+            rules.numberSize = {44, 44, 44};  // 0x140558ee0; the third comes from the start-up code
+            rules.numberDown = {-2, -2, -2};
+            rules.rowRoom = 52;
+            rules.inset = 2;
+            rules.noteSize = 44;
+            rules.row = {0xffffffff, 0xffffffff};
+            rules.glow = {0xffe6d296, 0xffe6d296};
+            rules.ring = rules.note = rules.number = 0xff965a0f;
+            rules.name = {{{0xff000000, 0, 0xff000000}, {0xff000000, 0, 0xff000000}}};
+            rules.barGrooveColour = 0xffffffff;
+            rules.barThumbColour = 0xffc8aa32;
+            rules.shade = 0x80000000;
+            rules.window = 0xffc8c8c8;
+            rules.headingUp = 63;
+            rules.heading = 0xff505050;
+            rules.line = 0xff808080;
+            rules.hintLineHeight = 62;
+            rules.hintLift = 0;
+            rules.hintWidest = true;
+            rules.hintBox = {0xffededed, 0xffededed};
+            rules.hintOver = {0x3c000000, 0x3c000000};
+            rules.ownHintOver = true;
+            rules.hintNoShine = true;
+            rules.hintGreyBox = {0x28ededed, 0x28ededed};
+            rules.hintGreyText = {0x28000000, 0x28000000, 0};
+            rules.hintHighlight = 0xffe6d296;
+            break;
+        case LucaGame::KousaiToshi:  // its colours: 0x1404eac5c to 0x1404ead5c, 0x14059de58, 0x14059dea8, 0x14059ebe0, 0x140583c2c, 0x140583c3c
+            large();
+            rules.rows = 10;
+            rules.rowHeight = 96;
+            rules.radius = 0;
+            rules.row = {0x00000000, 0xfff0dcaf};
+            rules.glow = {0xffc49a00, 0xffc49a00};
+            rules.glowIsBorder = true;
+            rules.mark = {60005, 60006};
+            rules.name = {{{0xff000000, 0, 0xff000000}, {0xff000000, 0, 0xff000000}}};
+            rules.barThumbInset = 1;
+            rules.barThumbLess = 1;
+            rules.barThumbRadius = 0;
+            rules.barGrooveColour = 0xff999999;
+            rules.barThumbColour = 0xffc49a00;
+            rules.windowRadius = 0;
+            rules.window = 0xdc999999;
+            rules.headingUp = 63;
+            rules.heading = 0xffffffff;
+            rules.line = 0xffffffff;
+            rules.hintBox = {0xff3c3c3c, 0xff3c3c3c};
+            rules.hintGreyBox = {0, 0};
+            rules.shade = 0xbe000000;
+            rules.ownHintText = false;
+            rules.hintHighlight = 0xfff0dcaf;
+            break;
         case LucaGame::Cartagra:
             large();
             rules.row = {0x00000000, 0x3cffa564};
@@ -124,7 +183,41 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
             rules.ownHintText = false;
             rules.hintHighlight = 0xffffa564;
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe:  // its colours: 0x14048c75c to 0x14048c85c, 0x140532e58, 0x140532ea8, 0x140583d48, 0x140516d4c, 0x140516d5c
+            rules.rows = 11;
+            rules.rowHeight = 58;
+            rules.rowRoom = 38;
+            rules.headingRoom = 0;
+            rules.headingByItsLanguage = false;
+            rules.numberDown = {0, 0, 0};  // 0x1418244c0
+            rules.hasShine = true;
+            rules.noteSize = 30;
+            rules.row = {0xffffffff, 0xffffffff};
+            rules.glow = {0xffffd269, 0xffffd269};
+            rules.ring = rules.note = rules.number = 0xffcda55a;
+            rules.name = {{{0xff000000, 0, 0xff000000}, {0xff000000, 0, 0xff000000}}};
+            rules.barFromRow = 5;
+            rules.barGrooveColour = 0xff4b413c;
+            rules.windowSide = 10;
+            rules.windowTop = 52;
+            rules.windowBelow = 10;
+            rules.window = 0xffc8c8c8;
+            rules.headingUp = 42;
+            rules.shade = 0x80000000;  // 0x140516d6c
+            rules.heading = 0xff505050;
+            rules.hintUpMore = {3, 6};
+            rules.hintInWindow = true;
+            rules.line = 0x37808080;
+            rules.up = 44;
+            rules.down = 42;
+            rules.hintLineHeight = 38;
+            rules.hintTextLower = {0.0f, 2.0f, 2.0f, 0.0f, 0.0f};
+            rules.hintLowerAt35 = false;
+            rules.hintBox = {0xfff0f0f0, 0xfff0f0f0};
+            rules.hintGreyBox = {0, 0};
+            rules.hintHighlight = 0xffcda55a;
+            rules.hintMayLeaveScreen = false;
+            break;
         case LucaGame::Air:
             rules.ownTrackIsTitles = false;
             rules.headingRoom = 0;
@@ -170,7 +263,8 @@ BGMSelectRules bgmSelectRulesFor(LucaGame game) {
 // CARTAGRA.exe 0x14021d960, LUNARiA.exe 0x1401b8ff0, AIR.exe 0x1401c0d60: the hints' look. INIT also makes the list
 // of the extras' music page, listedMusicTracks().
 BGMSelect::BGMSelect(Engine& engine)
-    : Task(*engine.tasks), engine_(engine), rules_(bgmSelectRulesFor(engine.game)), slide_(engine), list_(engine), hints_(engine) {
+    : Task(*engine.tasks), engine_(engine), rules_(bgmSelectRulesFor(engine.game)), slide_(engine), list_(engine), hints_(engine),
+      marks_{Image(engine), Image(engine)} {
     GuideStyle& style = hints_.style;
     if (rules_.hintLift != 0) {
         const float up = engine.width == 1280 ? static_cast<float>(rules_.hintLift / 2) : static_cast<float>(rules_.hintLift);
@@ -186,6 +280,7 @@ BGMSelect::BGMSelect(Engine& engine)
             style.textOffset[i].y += kTextDown[i];
         }
     }
+    for (size_t i = 0; i < style.textOffset.size(); ++i) style.textOffset[i].y += rules_.hintTextLower[i];
     if (rules_.hintLineHeight != 0) style.lineHeight = rules_.hintLineHeight;
     style.box = rules_.hintBox;
     style.greyBox = rules_.hintGreyBox;
@@ -197,6 +292,11 @@ BGMSelect::BGMSelect(Engine& engine)
     if (rules_.ownHintOver) style.over = rules_.hintOver;
     if (rules_.hintNoShine) style.shine = 0;
     style.highlight = rules_.hintHighlight;
+}
+
+void BGMSelect::listFiles(FileList& files) {
+    for (const int id : rules_.mark)
+        if (id != 0) files.add(FileKind::Images, id);
 }
 
 void BGMSelect::open(int& chosen) {
@@ -374,10 +474,26 @@ void BGMSelect::main() {
     tasks().findActive();
     if (tracks_.empty()) tracks_ = readMusicTracks(engine_);
 
+    for (size_t i = 0; i < marks_.size(); ++i)
+        if (rules_.mark[i] != 0) marks_[i].open(rules_.mark[i]);
+
     hints_.setUp(GuideButtons::kRight);
     hints_.add(kClose, kCloseKey, fixedText(*engine_.exe, FixedText::HintClose));
     if (hasOwnTrack_) hints_.add(kOwn, kOwnKey, fixedText(*engine_.exe, FixedText::HintDefaults));
     if (rules_.hintMayLeaveScreen) hints_.mayLeaveScreen = true;
+    if (rules_.hintWidest) {
+        const std::array<std::u16string, kMostLanguages> close = fixedText(*engine_.exe, FixedText::HintClose);
+        int widest = 0;
+        for (int language = 0; language < languageCount(engine_.game); ++language) {
+            const int size = engine_.style->guide.size[static_cast<size_t>(language)];
+            const TextFont* font = engine_.fonts->find(size, language);
+            const int wide = font ? engine_.fonts->width(*font, static_cast<float>(size), close[static_cast<size_t>(language)], language) : 0;
+            widest = std::max(widest, size + wide);
+        }
+        std::array<int, kMostLanguages> widths{};
+        widths.fill(widest);
+        hints_.setWidths(kClose, widths);
+    }
     measure();
     addRows();
 
@@ -444,11 +560,24 @@ void BGMSelect::drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
                              static_cast<float>(rules_.rowHeight - 2 * inset), style, colour);
     };
     if (rules_.row[isChosen] >> 24 != 0) box(rules_.inset, 1, rules_.row[isChosen]);
-    if (item.index == cursor.item) {
+    if (item.index == cursor.item && rules_.glowIsBorder) {
+        // Each bar asks for the glow anew, which is the same within a frame.
+        constexpr int kThick = 4;
+        const uint32_t colour = fainter(rules_.glow[isChosen], std::min(list_.glow(cursor), 255));
+        const int across = shownWidth() - 2 * rules_.inset, inner = rules_.rowHeight - 2 * rules_.inset - 2 * kThick;
+        const auto bar = [&](int x, int y, int w, int h) {
+            engine_.parts->frame(0, static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h), 1, colour);
+        };
+        const int x = left + rules_.inset, y = top + rules_.inset;
+        bar(x, y, across, kThick);
+        bar(x, y + kThick, kThick, inner);
+        bar(x, y + kThick + inner, across, kThick);
+        bar(x + across - kThick, y + kThick, kThick, inner);
+    } else if (item.index == cursor.item) {
         box(rules_.inset, 1, fainter(rules_.glow[isChosen], std::min(list_.glow(cursor), 255)));
         if (rules_.hasShine) box(rules_.inset, 9, fainter(rules_.shine[isChosen], std::min(list_.glow(cursor), 255)));
     }
-    if (isChosen != 0) {
+    if (isChosen != 0 && rules_.mark[0] == 0) {
         for (int i = 1; i <= 3; ++i) box(rules_.inset + i, 3, rules_.ring);
     }
 
@@ -457,7 +586,12 @@ void BGMSelect::drawRow(ItemSelect::Item& item, ItemSelect::Cursor& cursor) {
     const int size = item.caption.size[language];
     int x = size / 2 + left;
     const int y = top + text.y;
-    if (item.index > 0) {
+    if (item.index > 0 && rules_.mark[0] != 0) {
+        Image& mark = marks_[isChosen];
+        mark.setPlace(x, y + 1 + (size - static_cast<int>(mark.height)) / 2);
+        mark.drawRect();
+        x += static_cast<int>(mark.width) + 8;
+    } else if (item.index > 0) {
         if (isChosen != 0) {
             drawTexts(*engine_.fonts, static_cast<float>(x - size / 4), static_cast<float>(y + (size - rules_.noteSize) / 2),
                       static_cast<float>(rules_.noteSize), rules_.note, {u"\u266a", u"", u""});
@@ -480,8 +614,8 @@ void BGMSelect::drawBar(int x, int y, int w, int h, float thumbAt, int thumbLeng
     const int from = x + rules_.barFromRow;
     engine_.canvas->fillRectAtTask(static_cast<float>(from - rules_.barGroove + w / 2), static_cast<float>(y), rules_.barGrooveWidth,
                                    static_cast<float>(h), fainter(rules_.barGrooveColour, alpha), kModeNormal);
-    engine_.parts->frame(width * 4 / 1280, static_cast<float>(from + rules_.barThumbInset - 1), thumbAt,
-                         static_cast<float>(w - 2 * rules_.barThumbInset), static_cast<float>(thumbLength), 1, fainter(rules_.barThumbColour, alpha));
+    engine_.parts->frame(width * rules_.barThumbRadius / 1280, static_cast<float>(from + rules_.barThumbInset - 1), thumbAt,
+                         static_cast<float>(w - 2 * rules_.barThumbInset - rules_.barThumbLess), static_cast<float>(thumbLength), 1, fainter(rules_.barThumbColour, alpha));
 }
 
 void BGMSelect::draw(DrawStep step) {

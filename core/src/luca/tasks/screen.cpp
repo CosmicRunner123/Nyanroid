@@ -115,6 +115,7 @@ ScreenRules screenRulesFor(LucaGame game) {
             rules.aboveIsPlainGroup = 1;
             rules.flickering = 22;
             rules.flickers = ExeImage::kHere | 0x1404f69d0;
+            rules.stillEvents = ExeImage::kHere | 0x1404909b8;  // in 0x1403677b0
             break;
         case LucaGame::Air:
             rules.listed = {1, 2, 4, 5, 6, 7, 8};  // 0x140498470
@@ -728,7 +729,8 @@ bool Screen::load(Image& image) {
         scrolls = engine_.script().variable(2) == 0 && !beginsWith(name, engine_.exe->string(rules_.stillEvents));
     }
     if (scrolls && files.inFirstArchive("EVENTCG", id)) {
-        const int start = static_cast<int>(files.value(FileKind::Images, image_value::kStartY, id));
+        // planetarian_SnowGlobe.exe 0x140367ace, 0x140367aef: no start is given.
+        const int start = engine_.game == LucaGame::SnowGlobe ? EvScroll::kNone : static_cast<int>(files.value(FileKind::Images, image_value::kStartY, id));
         if (!rules_.early && image.canvasWidth() > width && image.canvasHeight() >= height) evScroll_->setWide(true, &image, start);
         else if (image.canvasHeight() > height) evScroll_->setTall(&image, start);
     }

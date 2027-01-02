@@ -22,6 +22,7 @@
 #include "nyan/luca/tasks/boot_logo.hpp"
 #include "nyan/luca/tasks/cg_gallery.hpp"
 #include "nyan/luca/tasks/chapter_select.hpp"
+#include "nyan/luca/tasks/chapter_select_newer.hpp"
 #include "nyan/luca/tasks/clear_save.hpp"
 #include "nyan/luca/tasks/date_eye_catch.hpp"
 #include "nyan/luca/tasks/date_win.hpp"
@@ -447,7 +448,9 @@ void makeTasks(Engine& engine, TaskSet& set) {
     set.sampleVoiceAdjust = make<SampleVoiceAdjust>(engine, set, loopers || litbus ? "task::ConfigSampleVoiceAdjust" : "task::OptionsSampleVoiceAdjust");
     // TitleMenu and SystemMenu
     if (lunaria || loopers || harmonia || snowGlobe || kousai) {
-        set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
+        if (snowGlobe) set.chapterSelect = make<ChapterSelectPlanet>(engine, set, "task::ChapterSelect");
+        else if (kousai) set.chapterSelect = make<ChapterSelectKousai>(engine, set, "task::ChapterSelect");
+        else set.chapterSelect = make<ChapterSelect>(engine, set, "task::ChapterSelect");
         set.chapterSelect->stage = stage;
     }
     if (air) {

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "nyan/luca/guide_buttons.hpp"
+#include "nyan/luca/image.hpp"
 #include "nyan/luca/item_select.hpp"
 #include "nyan/luca/language.hpp"
 #include "nyan/luca/music_tracks.hpp"
@@ -26,7 +27,7 @@ struct BGMSelectRules {
     // ---- the rows
     int rows = 10, rowHeight = 64;          // as many as are seen
     int textSize = 30, textSpaceWidth = 9;  // 0x141651480, 0x1416514c8
-    std::array<int, kMostLanguages> numberSize{28, 28, 28};     // 0x140572f00, by language; the third comes from the start-up code (0x14001c2b0)
+    std::array<int, kMostLanguages> numberSize{28, 28, 28, 28, 28};     // 0x140572f00, by language; the third comes from the start-up code (0x14001c2b0)
     std::array<int, kMostLanguages> numberDown{-2, -2, -2};     // 0x140572f10, 0x14001c300
     int rowRoom = 37;                       // beside number and name
     int headingSize = 27;
@@ -43,6 +44,10 @@ struct BGMSelectRules {
     uint32_t ring = 0xffe1b450;             // around the chosen one, three times
     int noteSize = 29;                      // the note before the chosen one
     uint32_t note = 0xffe1b450, number = 0xffe1b450;
+    // KOUSAI_TOSHI.exe 0x140203600: a picture before every track but the silence, one for the chosen one and one for the others, in
+    // place of ring, note and number; and under the cursor a border of four bars in place of the boxes.
+    std::array<int, 2> mark{};              // 0 = none
+    bool glowIsBorder = false;
     struct NameLook {
         uint32_t colour = 0xffffffff;
         int style = 0;
@@ -53,7 +58,9 @@ struct BGMSelectRules {
     int barFromRow = 4;                     // from the bar's place to its thumb
     int barGroove = 3;                      // the groove's left edge is so much left of that ...
     float barGrooveWidth = 4.0f;
-    int barThumbInset = 1;                  // of the thumb at each side
+    int barThumbInset = 1;                  // of the thumb at each side ...
+    int barThumbLess = 0;                   // ... and so much narrower still
+    int barThumbRadius = 4;                 // of 1280
     uint32_t barGrooveColour = 0xff501e00, barThumbColour = 0xffffffff;
     // ---- the window
     uint32_t shade = 0xbe000000;            // behind it
@@ -70,6 +77,8 @@ struct BGMSelectRules {
     // ---- the hints' look (slot 11)
     int hintLineHeight = 0;                 // 0 = the game's
     int hintLift = 0;                       // of 1280, half of it: pictures and texts of the hints higher ...
+    std::array<float, kMostLanguages> hintTextLower{};  // only the texts, by language (planetarian_SnowGlobe.exe 0x1401c6d40)
+    bool hintWidest = false;                // the closing hint is as wide as in its widest language (Harmonia's 0x1401b6e70)
     bool hintLowerAt35 = true;              // ... or lower, if the game's rows are 35 high (Kanon.exe 0x1401bc020, AIR.exe 0x1401c0d60)
     std::array<uint32_t, 2> hintBox{0xfff0f0f0, 0xffe6e6e6}, hintOver{}, hintGreyBox{0x50f0f0f0, 0x50e6e6e6};
     bool hintNoShine = false;
@@ -97,6 +106,7 @@ public:
     void beforeFibers() override;       // 1, Kanon.exe 0x1401bc2e0, CARTAGRA.exe 0x14021db20, LUNARiA.exe 0x1401b9270, AIR.exe 0x1401c1090
     void prepareDraw() override;        // 3, 0x1401be870, 0x140220220, 0x1401bb850, 0x1401c3540
     void main() override;               // 12, 0x1401bc320, 0x14021db60, 0x1401b92b0, 0x1401c10d0
+    void listFiles(FileList& files) override;  // 31, KOUSAI_TOSHI.exe 0x140201b50
     void draw(DrawStep step) override;  // 18, 0x1401bea20, 0x1402204a0, 0x1401bba00, 0x1401c3700
 
 private:
@@ -119,6 +129,7 @@ private:
     SlideScreen slide_;                     // +0xdf8
     ItemSelect list_;                       // +0xe68
     GuideButtons hints_;                    // +0x3208
+    std::array<Image, 2> marks_;            // rules_.mark: KOUSAI_TOSHI.exe 0x1412a21b0, 0x1412a4370
     bool hasOwnTrack_ = false;              // +0x3d70: `chosen` below 0 is the title's track, and the second hint is there
     std::array<std::u16string, kMostLanguages> heading_;  // +0x3d78
     AskedFader<int> shade_;                 // +0x3df0

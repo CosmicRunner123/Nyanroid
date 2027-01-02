@@ -86,12 +86,15 @@ public:
     PicturePointer<Image> arrowLeft, arrowRight;  // +0x6318, +0x6350
     PicturePointer<Image> markPlate, markNumbers;  // +0x63c0, +0x6388
 
+    // The last two, for a page that has its own look otherwise, and the marks drawn with them: KOUSAI_TOSHI.exe 0x1400b2290, 0x1400b0fd0.
+    void openMarks(ImageList& front);
+    void drawPlatedMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth);
+
 private:
     // extra_look_newer.cpp
     void openHarmonia(ImageList& front, int number);   // HarmoniaFHD.exe 0x140079ed0
     void openSnowGlobe(ImageList& front, int number);  // planetarian_SnowGlobe.exe 0x14007fee0
     void openKousai(ImageList& front, int number);     // KOUSAI_TOSHI.exe 0x1400b0530
-    void drawPlatedMarks(int current, int count, int x, int y, int w, int h, float at, int markWidth);  // KOUSAI_TOSHI.exe 0x1400b0fd0
     void openCartagra(ImageList& front, int number);  // CARTAGRA.exe 0x1400d2560
     // LUNARiA.exe 0x14007b6a0 (extra_look_lunaria.cpp): a number of 0 or below has no title, there the pages begin with 1.
     void openLunaria(ImageList& front, int number);

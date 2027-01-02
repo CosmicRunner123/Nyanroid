@@ -189,6 +189,7 @@ struct ItemSelectRules {
     // The mouse is put on where an item is now, in whole pixels, and also while another task is in front (LUNARiA.exe
     // 0x14023a290); the others go by where it is when nothing slides (Kanon.exe 0x14023ebe0).
     bool mouseToPlaceNow = false;
+    bool mouseAlsoBehind = false;  // that, but to where it is when nothing slides (planetarian_SnowGlobe.exe 0x14024c7e0)
     // setMarks() goes by the gap and the width it is given (LUNARiA.exe 0x1402387f0, CARTAGRA.exe 0x1402a4670); the others
     // take 12 and 156 whatever the caller says (Kanon.exe 0x14023d130, AIR.exe 0x140240e00).
     bool marksAsAsked = false;

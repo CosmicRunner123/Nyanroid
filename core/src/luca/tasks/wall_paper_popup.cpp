@@ -14,12 +14,12 @@ namespace nyan::luca {
 
 WallPaperPopupRules wallPaperPopupRulesFor(LucaGame game) {
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia: return {ExeImage::kHere | 0x140479230};     // in 0x14020a450
         case LucaGame::Kanon: return {0x140490120};     // in 0x140211740
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: return {ExeImage::kHere | 0x1404fc830};  // in 0x14024e4d0
         case LucaGame::Cartagra: return {0x1405000f0};  // in 0x140276960
         case LucaGame::Lunaria: return {0x14048d1a0};   // in 0x14020dff0
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::SnowGlobe: return {ExeImage::kHere | 0x14049c8a8};    // in 0x14021e650
         case LucaGame::Air: return {0x1404884c0};       // in 0x1402165d0
         default: return {};  // LOOPERS.exe and SummerPocketsRB.exe have the class (Data: its name); not checked in either
     }

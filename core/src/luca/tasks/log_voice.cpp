@@ -42,17 +42,19 @@ bool is(int command, Op op) { return command == static_cast<int>(op); }
 LogVoiceRules logVoiceRulesFor(LucaGame game) {
     LogVoiceRules rules;
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
+        case LucaGame::Harmonia:  // 0x1401b50a0
         case LucaGame::Kanon:
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi: rules.linesGoOn = true; [[fallthrough]];
         case LucaGame::Cartagra:
             rules.rewindSwipeHolds = rules.fastestRewind = rules.menusAsk = true;
             break;
         case LucaGame::Lunaria:
-        case LucaGame::SnowGlobe:  // UNREAD
         case LucaGame::Air:
             rules.rewindSwipeHolds = rules.fastestRewind = true;
+            break;
+        case LucaGame::SnowGlobe:
+            rules.rewindSwipeHolds = rules.fastestRewind = rules.menusAsk = rules.menuWithQuickSaves = true;
             break;
         case LucaGame::LittleBusters: rules.early = true; break;
         case LucaGame::SummerPocketsRB:
@@ -110,8 +112,8 @@ void LogVoice::begin(int voice, bool endsAtOnce, bool tasksBetween) {
     endsAtOnce_ = endsAtOnce;
     tasksBetween_ = tasksBetween;
     if (channel_ < 0 || channel_ >= SoundPlayer::kVoices) channel_ = 0;
-    if (!marks.goesOn) {
-        stage->prepareState();
+    if (!marks.goesOn || rules_.linesGoOn) {
+        if (!rules_.linesGoOn || stage->atFirstTextPlace()) stage->prepareState();
         if (!runsThrough()) {
             context.running = context.notAtEnd = false;  // the script stands still until main() has begun
             start();
@@ -121,7 +123,7 @@ void LogVoice::begin(int voice, bool endsAtOnce, bool tasksBetween) {
     if (rules_.early) return;  // 0x49c580 ends here
     wasFinishing_ = stage->finishing();
     state_ = 1;
-    if (endsAtOnce || tasksBetween || !stage->finishing()) return;
+    if (endsAtOnce || tasksBetween || !stage->finishing() || (rules_.linesGoOn && runsThrough())) return;
 
     // The player wants the line to be over: is there nothing but a wait before its end?
     ScriptVm& ahead = stage->lookAhead();
@@ -130,9 +132,24 @@ void LogVoice::begin(int voice, bool endsAtOnce, bool tasksBetween) {
     if (is(next, Op::END) || !(is(ahead.command(), Op::WAIT) || is(ahead.command(), Op::WAIT_COUNT))) return;
     ahead.fetch();
     if (!is(ahead.command(), Op::LOG_END)) return;
-    while (!runsThrough() && (stage->picturesPending() || stage->picturesMove())) Fiber::yield();
+    while (!runsThrough() && (stage->picturesPending() || stage->picturesMove())) {
+        if (rules_.linesGoOn && (scriptHasFocus() || stage->messageWindow().hasFocus())) {
+            stage->maySkipThisFrame();
+            if (heardWhilePicturesMove()) break;
+        }
+        Fiber::yield();
+    }
+    if (rules_.linesGoOn && !wasFinishing_) return;
     stage->stopFinishing();
     wasFinishing_ = false;
+}
+
+bool LogVoice::heardWhilePicturesMove() {
+    if (services_.input->pointers.tapped() || goOnPressed()) stage->decide(true);
+    else if (nextWholePressed() || stage->context().read(kLooksOnly) != 0) stage->askNextWhole();
+    else return stage->finishesText();
+    wasFinishing_ = false;
+    return true;
 }
 
 void LogVoice::breakRun() {
@@ -143,7 +160,7 @@ void LogVoice::breakRun() {
 
 void LogVoice::finish(int mode, int least, int perLetter, int rest) {
     if (rules_.early) return earlyFinish(mode);
-    if (marks.goesOn) return;
+    if (marks.goesOn && !rules_.linesGoOn) return;
     ScriptVm& context = stage->context();
     if (mode < 0) {
         keepsVoice_ = true;
@@ -184,11 +201,12 @@ void LogVoice::finish(int mode, int least, int perLetter, int rest) {
                 return;
             }
         }
-        if (context.read(kLooksOnly) == 0) stage->pushHistory();
+        if (context.read(kLooksOnly) == 0 && (!rules_.linesGoOn || marks.finish)) stage->pushHistory();
         if (!marks.goesOn) stage->endMessageBlock();
+        else if (rules_.linesGoOn) stage->nextTextPlace();
     }
     end();
-    if (mode != 0 && runsThrough() && mode_ >= 0) {
+    if (mode != 0 && runsThrough() && (rules_.linesGoOn ? mode_ > 0 : mode_ >= 0)) {
         // Nobody sees the line: what leaveLine() does.
         stage->pushHistory();
         stage->nextTextPlace();
@@ -233,9 +251,12 @@ void LogVoice::main() {
         ahead = context;
         const int next = ahead.fetch();
         if (!is(next, Op::END) && !is(ahead.command(), Op::LOG_END)) {
-            while (stage->picturesPending() || stage->picturesMove()) Fiber::yield();
+            while (stage->picturesPending() || stage->picturesMove()) {
+                if (rules_.linesGoOn && (scriptHasFocus() || stage->messageWindow().hasFocus()) && heardWhilePicturesMove()) break;
+                Fiber::yield();
+            }
         }
-        stage->stopFinishing();
+        if (!rules_.linesGoOn || (wasFinishing_ && !marks.goesOn)) stage->stopFinishing();
     }
     // The time of the last input: Kanon.exe 0x1401ba550, CARTAGRA.exe 0x14021bbef, LUNARiA.exe 0x1401b74d0, AIR.exe 0x1401bf170,
     // LITBUS_WIN32.exe 0x49c813; and when the line is over: 0x1401bafbf, 0x14021c83b, 0x1401b7fd9, 0x1401bfc8b, 0x49d0e5.
@@ -246,7 +267,7 @@ void LogVoice::main() {
         stage->endSkipping();
     }
     context.notAtEnd = true;
-    if (!marks.goesOn) {
+    if (!marks.goesOn || rules_.linesGoOn) {
         stage->clearWindowTexts();
         if (!tasksBetween_) stage->endRestore();
         if (stage->endQuickJump()) Fiber::yield();
@@ -353,8 +374,10 @@ void LogVoice::menus() {
 
     const int wheel = rules_.early && services_.options->wheelTurnsPages != 0 ? input.mouse.wheel : 0;
     const bool systemMenu = input.keys.isPressedAlone(Action::SystemMenu) || ((input.pointers.flicksUp() || 0 < wheel) && noKeyHeld) || menuButton();
-    if (rules_.menusAsk ? !noMenus() && context.read(kNoSystemMenu) == 0 && (systemMenu || stage->takeMenuWish()) : systemMenu) {
-        if (rules_.menusAsk) stage->takeMenuWish();  // however it was asked for, the wish is fulfilled
+    if (rules_.menusAsk ? !noMenus() && context.read(rules_.menuWithQuickSaves ? kNoQuickSaves : kNoSystemMenu) == 0 &&
+                              (systemMenu || (!rules_.menuWithQuickSaves && stage->takeMenuWish()))
+                        : systemMenu) {
+        if (rules_.menusAsk && !rules_.menuWithQuickSaves) stage->takeMenuWish();  // however it was asked for, the wish is fulfilled
         stage->systemMenu().start();
         return;
     }
@@ -409,9 +432,15 @@ void LogVoice::leaveLine() {
     ScriptVm& context = stage->context();
     stage->noteInput();
     services_.input->active = true;
-    stage->pushHistory();
-    stage->nextTextPlace();
-    if (context.read(kKeepsTexts) == 0 && (marks.undo || !marks.goesOn)) stage->endMessageBlock();
+    if (rules_.linesGoOn) {
+        if (marks.finish) stage->pushHistory();
+        if (marks.goesOn) stage->nextTextPlace();
+        else if (context.read(kKeepsTexts) == 0) stage->endMessageBlock();
+    } else {
+        stage->pushHistory();
+        stage->nextTextPlace();
+        if (context.read(kKeepsTexts) == 0 && (marks.undo || !marks.goesOn)) stage->endMessageBlock();
+    }
     stage->goOnAfterLine();
     if (services_.options->keepVoice == 0 && !keepsVoice_) stage->sounds().stopVoices();
     keepsVoice_ = false;

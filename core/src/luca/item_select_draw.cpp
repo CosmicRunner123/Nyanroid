@@ -1250,7 +1250,7 @@ bool ItemSelect::Page::putMouseOnCursor(bool always) {
     Input& input = *all.input;
     const bool jumps = all.options && all.options->snapPointer != 0;
     const bool withMouse = input.pointers.isMouse, toPlaceNow = list.rules_.mouseToPlaceNow;
-    if (!always && !(jumps && (toPlaceNow || list.inFront()))) {
+    if (!always && !(jumps && (toPlaceNow || list.rules_.mouseAlsoBehind || list.inFront()))) {
         list.mouseMoved = true;
         return false;
     }

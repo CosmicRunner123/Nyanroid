@@ -1,5 +1,6 @@
 #include "nyan/luca/tasks/chapter_select.hpp"
 
+#include <algorithm>
 #include <array>
 
 #include "nyan/luca/context.hpp"
@@ -78,6 +79,15 @@ constexpr LoopersChapter kLoopers[] = {
 constexpr uint64_t kLoopersNewGame = 0x14043fb88;
 constexpr std::array<uint64_t, kMostLanguages> kLoopersQuestion = {0x14043fba0, 0x14043fc08, 0x14043fbe8};
 
+// HarmoniaFHD.exe 0x14001c780: the scripts and the titles by language. The pictures stand in the order of the chapters.
+constexpr LoopersChapter kHarmonia[] = {
+    {0x140480898, {0x1404808d0, 0x1404808c0, 0x140480910}}, {0x1404808e8, {0x140480930, 0x140480920, 0x140480964}},
+    {0x140480940, {0x140480980, 0x140480970, 0x1404809b4}}, {0x140480990, {0x1404809d8, 0x1404809c0, 0x140480a10}},
+    {0x1404809e8, {0x140480a30, 0x140480a20, 0x140480a70}}, {0x140480a48, {0x140480a90, 0x140480a80, 0x140480ac8}},
+    {0x140480aa0, {0x140480ae0, 0x140480ad8, 0x140480b0c}}, {0x140480ae8, {0x140480b30, 0x140480b18, 0x140480b58}},
+    {0x14047fab8, {0x140480b48, 0x140480b78, 0x140480b68}}};
+constexpr std::array<uint64_t, kMostLanguages> kHarmoniaQuestion = {0x140480b90, 0x140480c08, 0x140480be0};  // in 0x1402e1f80
+
 Engine& checked(Engine& engine) {
     if (!engine.tasks) fail("Luca System: a choice of chapters without a task list");
     return engine;
@@ -89,6 +99,35 @@ Engine& checked(Engine& engine) {
 // variables 0x1402f84c0, the plate and the title 0x1402fa0a0, a chapter's picture 0x1402fa320.
 ChapterSelectRules chapterSelectRulesFor(LucaGame game) {
     ChapterSelectRules r;
+    if (game == LucaGame::Harmonia) {
+        // HarmoniaFHD.exe 0x1402e1f80: the pictures, their pieces and the places; the variables and the title's place 0x1402e3a80;
+        // a chapter 0x1402e3cf0; the files 0x1402e1e40.
+        r.chapters = static_cast<int>(std::size(kHarmonia));
+        r.firstPicture = 64044;
+        r.files = {60009};
+        r.background = 64053;
+        r.arrows = 60009;
+        r.digits = r.frames = r.plate = 64067;
+        r.seenFrom = 12003;
+        r.frame = {0, 102, 526, 302};
+        r.cover = {526, 102, 526, 302};
+        r.light = {1052, 102, 526, 302};
+        r.glow = {1578, 102, 526, 302};
+        r.lightGlows = true;
+        r.plateCut = {0, 0, 1200, 102};
+        r.digitCut = {1200, 0, 220, 30};
+        r.digitAt = {0x24, 0x1f};
+        r.item = {526, 302};
+        r.first = {141, 334};
+        r.ownNames = r.noneIsFirst = true;
+        r.hintColour = 0xff50707e;
+        r.commonLook = 5;
+        r.arrowsY = 0x28b;
+        r.titleSize = 48;
+        r.titleBox = {0x16d, 0xb2, 0x4a6, 0x5c};
+        r.countsSeen = false;  // 0x1402e1ebf: nine are to be seen, and nothing ever counts them down
+        return r;
+    }
     if (game != LucaGame::Loopers) {
         r.files = {64061, 64062, 64063, 64060};
         return r;
@@ -118,23 +157,33 @@ ChapterSelectRules chapterSelectRulesFor(LucaGame game) {
 }
 
 ChapterSelect::ChapterSelect(Engine& engine)
-    : ExtraBase(checked(engine)), look_(chapterSelectRulesFor(engine.game)), engine_(engine), pictures_(engine), list_(engine), left_(engine), right_(engine), title_(engine) {}
+    : ExtraBase(checked(engine)), look_(chapterSelectRulesFor(engine.game)), engine_(engine), common_(engine), pictures_(engine), list_(engine),
+      left_(common_.hints[ExtraLook::kLeft]), right_(common_.hints[ExtraLook::kRight]), title_(engine) {}
 
 // LUNARiA.exe 0x14001e7c0, 0x14001ede0: the exe puts both lists together when it starts.
 void ChapterSelect::readChapters() {
     if (!chapters_.empty()) return;
     const LucaExe exe = engine_.exe ? identifyExe(*engine_.exe) : LucaExe{};
     if (!exe.knownBuild) fail("Luca System: the chapters can't be read from this build of the exe");
-    if (exe.game == LucaGame::Loopers) {
-        for (const LoopersChapter& one : kLoopers) {
-            Chapter chapter;
-            chapter.script = engine_.exe->string(one.script);
-            for (size_t l = 0; l < one.title.size(); ++l) {
-                chapter.question[l] = engine_.exe->string(one.title[l]);
-                chapter.title[l] = utf8ToUtf16(chapter.question[l]);
-            }
-            chapters_.push_back(std::move(chapter));
+    const auto read = [this](const LoopersChapter& one) {
+        const ExeImage& image = *engine_.exe;
+        Chapter chapter;
+        chapter.script = image.string(image.here(one.script));
+        for (size_t l = 0; l < one.title.size(); ++l) {
+            if (one.title[l] != 0) chapter.question[l] = image.string(image.here(one.title[l]));
+            chapter.title[l] = utf8ToUtf16(chapter.question[l]);
         }
+        chapters_.push_back(std::move(chapter));
+    };
+    if (exe.game == LucaGame::Harmonia) {
+        for (const LoopersChapter& one : kHarmonia) read(one);
+        // HarmoniaFHD.exe 0x1402e1f80, its end: a new game begins with the first chapter's script.
+        const std::string first = chapters_.front().script;
+        chapters_.emplace_back().script = first;
+        return;
+    }
+    if (exe.game == LucaGame::Loopers) {
+        for (const LoopersChapter& one : kLoopers) read(one);
         chapters_.emplace_back().script = engine_.exe->string(kLoopersNewGame);
         return;
     }
@@ -168,10 +217,10 @@ void ChapterSelect::onStart() {
     tasks().findActive();
     unseen_ = look_.chapters;
     for (int i = 0; i < look_.chapters; ++i) {
-        if (seen(i)) --unseen_;
+        if (look_.countsSeen && seen(i)) --unseen_;
     }
     title_.create(width, 2, 200, 0);
-    title_.baseSize = 52;
+    title_.baseSize = look_.titleSize;
     title_.lineSpacing = 0;
     title_.baseColour = 0xffffffff;
 }
@@ -190,8 +239,12 @@ void ChapterSelect::beforeFibers() {
 // The first part of LUNARiA.exe 0x1402f8600. What it also opens and nobody ever shows here is left out: the two pictures of the
 // pages' common look (0x14007b6a0 with 0) and two more pieces of the frames (+0x90e0, +0x9150).
 void ChapterSelect::openPictures() {
-    left_.setUp(GuideButtons::kLeft);
-    right_.setUp(GuideButtons::kRight);
+    if (look_.commonLook >= 0) {
+        common_.open(pictures_, look_.commonLook);
+    } else {
+        left_.setUp(GuideButtons::kLeft);
+        right_.setUp(GuideButtons::kRight);
+    }
 
     if (Image* background = pictures_.open(look_.background)) background->show(0);
     Image* const frames = pictures_.open(look_.frames);
@@ -210,11 +263,16 @@ void ChapterSelect::openPictures() {
         return pictures_.track(part);
     };
     frame_ = piece(look_.frame);
+    if (look_.cover[2] != 0) cover_ = piece(look_.cover);
     light_ = piece(look_.light);
     glow_ = piece(look_.glow);
 
     right_.add(kBackHint, kBackKeys, fixedText(*engine_.exe, FixedText::HintClose), 0, -1);
     if (look_.hintColour != 0) right_.setColours(look_.hintColour, look_.hintColour);
+    if (engine_.game == LucaGame::Harmonia) {  // in 0x1402e1f80
+        right_.setTextColours({0xffffffff, 0xffffffff, 0}, std::array<uint32_t, 3>{0x50ffffff, 0x50ffffff, 0});
+        common_.widen(right_, kBackHint, fixedText(*engine_.exe, FixedText::HintClose));
+    }
 }
 
 void ChapterSelect::addItems() {
@@ -224,8 +282,8 @@ void ChapterSelect::addItems() {
     list_.next.skipsGaps = 1;
     list_.next.columns = kColumns;
     list_.next.rows = kRows;
-    list_.next.itemWidth = 512;
-    list_.next.itemHeight = 288;
+    list_.next.itemWidth = look_.item[0];
+    list_.next.itemHeight = look_.item[1];
     list_.next.stepX = look_.step[0];
     list_.next.stepY = look_.step[1];
     list_.next.x = look_.first[0];
@@ -242,13 +300,18 @@ void ChapterSelect::addItems() {
         item.onFrame = [this](ItemSelect::Item& one) { one.usable = seen(one.choice.value2); };
         item.draw = [this](ItemSelect::Item& one, ItemSelect::Cursor& cursor) { drawItem(one, cursor); };
     }
+    list_.wraps = true;
+    if (look_.commonLook >= 0) {  // HarmoniaFHD.exe 0x14007ac60, 0x14007adb0
+        common_.setMarks(list_);
+        common_.addTurnButtons(list_, look_.first[0], look_.arrowsY, look_.commonLook);
+        return;
+    }
     // LUNARiA.exe 0x14007c230 with 0: the marks between the hints say which page it is.
     constexpr int kMarkHeight = 0x2b;
     const int line = engine_.style->guide.lineHeight;
     list_.setMarks(&left_, &right_, height + (line - kMarkHeight) / 2 - line, kMarkHeight, {}, 0x12, 0xea);
     list_.marks.shown = {-1, -1, static_cast<int>(0xffd7c323), -1, static_cast<int>(0xffd7c323), static_cast<int>(0xffd7c323)};
     addTurnButtons();
-    list_.wraps = true;
 }
 
 // LUNARiA.exe 0x1402fa5c0. The part of a button that reacts lies beside it: the exe takes 10 and 16 more than the place itself,
@@ -303,12 +366,17 @@ void ChapterSelect::drawItem(ItemSelect::Item& item, ItemSelect::Cursor& cursor)
     if (open && item.normal) {
         item.normal->setPlace2(look_.pictureInset, look_.pictureInset);
         item.normal->draw(255);
+        if (ImageRef* cover = cover_.get()) {
+            cover->setPlace(left, top);
+            cover->drawRect();
+        }
     }
     if (item.index == cursor.item) {
         const int glow = list_.glow(cursor);
         if (ImageRef* light = light_.get()) {
             light->setPlace(left, top);
-            light->drawRect();
+            if (look_.lightGlows) light->drawPlain(glow);
+            else light->drawRect();
         }
         if (ImageRef* over = glow_.get()) {
             over->setPlace(left, top);
@@ -324,12 +392,12 @@ void ChapterSelect::drawItem(ItemSelect::Item& item, ItemSelect::Cursor& cursor)
     const float digitHeight = static_cast<float>(static_cast<int>(cut ? look_.digitCut[3] : digits->height));
     const float from = cut ? look_.digitCut[0] : 0.0f, down = cut ? look_.digitCut[1] : static_cast<float>(static_cast<int>(digits->sourceY));
     const auto digit = [&](int value, int x) {
-        engine_.canvas->batchRect(digits->params, ~0u, ~0u, ~0u, ~0u, digits->drawX() + static_cast<float>(left + 2 + x),
-                                  digits->drawY() + static_cast<float>(top - 2), digitWidth, digitHeight,
+        engine_.canvas->batchRect(digits->params, ~0u, ~0u, ~0u, ~0u, digits->drawX() + static_cast<float>(left + look_.digitAt[0] + x),
+                                  digits->drawY() + static_cast<float>(top + look_.digitAt[1]), digitWidth, digitHeight,
                                   from + static_cast<float>(value * static_cast<int>(digitWidth)), down, digitWidth, digitHeight);
     };
     if (look_.twoDigits == 0) {
-        digit(item.choice.value2, 0);
+        digit(item.choice.value2 % 10, 0);
     } else {
         digit((item.choice.value2 + 1) / 10, look_.pictureInset);
         digit((item.choice.value2 + 1) % 10, look_.pictureInset + look_.twoDigits);
@@ -357,8 +425,13 @@ void ChapterSelect::drawTitle() {
     const Language language = engine_.language;
     if (!look_.ownNames) engine_.language = Language::English;
     title_.setRawText(chapters_[static_cast<size_t>(chapter)].title[static_cast<size_t>(language)], -1);
-    title_.y = title_.textHeight() / 2 + look_.titleMiddle;
-    title_.x = (width - title_.widest) / 2;
+    if (const auto& [boxX, boxY, boxW, boxH] = look_.titleBox; boxW != 0) {
+        title_.y = (boxH - title_.textHeight()) / 2 + boxY;
+        title_.x = (boxW - title_.widest) / 2 + boxX;
+    } else {
+        title_.y = title_.textHeight() / 2 + look_.titleMiddle;
+        title_.x = (width - title_.widest) / 2;
+    }
     title_.draw(255);
     engine_.language = language;
 }
@@ -456,7 +529,7 @@ void ChapterSelect::startNewGame(int chapter) {
     title.end();
     script.openingAsked = 1;
     title.chosen = &script;
-    const int number = engine_.scriptMachine().scripts().numberOf(chapters_.back().script);
+    const int number = numberOf(newGameScript());
     if (number >= 0) script.startAt(number, 0, true);
     if (chapter != 0) {
         // A new game that jumps over the chapters before it.
@@ -465,40 +538,66 @@ void ChapterSelect::startNewGame(int chapter) {
     }
 }
 
+int ChapterSelect::currentChapter() {
+    std::vector<std::string> names;
+    for (const Chapter& one : chapters_) names.push_back(one.script);
+    const std::string script = engine_.scriptMachine().scripts().nameOf(engine_.script().context().scriptNumber());
+    if (!look_.noneIsFirst) return chapterOf(script, names);
+    const auto found = std::find(names.begin(), names.end() - 1, script);  // HarmoniaFHD.exe 0x1402e1f80
+    return found == names.end() - 1 ? 0 : static_cast<int>(found - names.begin());
+}
+
+std::u16string ChapterSelect::filledIn(std::string text, int number, const std::string& name) {
+    if (const size_t at = text.find("%d"); at != std::string::npos) text.replace(at, 2, std::to_string(number));
+    if (const size_t at = text.find("%s"); at != std::string::npos) text.replace(at, 2, name);
+    return utf8ToUtf16(text);
+}
+
+// LUNARiA.exe 0x1402fabe0: "%s" is the title. HarmoniaFHD.exe 0x1402e4320: the number in front of it, as the digits show it.
+LanguageStrings ChapterSelect::questionFor(int chapter) {
+    const auto& texts = engine_.game == LucaGame::Loopers ? kLoopersQuestion : engine_.game == LucaGame::Harmonia ? kHarmoniaQuestion : kQuestion;
+    LanguageStrings question;
+    for (size_t i = 0; i < question.size(); ++i) {
+        if (texts[i] == 0) continue;
+        question[i] = filledIn(engine_.exe->string(engine_.exe->here(texts[i])), chapter, chapters_[static_cast<size_t>(chapter)].question[i]);
+    }
+    return question;
+}
+
+int ChapterSelect::numberOf(const std::string& script) { return engine_.scriptMachine().scripts().numberOf(script); }
+
+void ChapterSelect::raise(Fader<int>& fade) {
+    fade.put(255);
+    fade.rise(kLeaveFrames, engine_.motionRules);
+    for (;;) {
+        fade.look(engine_.motion, engine_.motionRules);
+        if (!fade.busy()) return;
+        Fiber::yield();
+    }
+}
+
+void ChapterSelect::fadeOut(int /*chapter*/) {
+    engine_.sound->music().stop(kLeaveFrames);
+    raise(stage->black());
+    capturedStep.reset();
+    stage->clearPicture(kBlack);
+}
+
 // LUNARiA.exe 0x1402f924d to 0x1402f9f54.
 bool ChapterSelect::goTo(int chapter) {
     Script& script = engine_.script();
-    std::vector<std::string> names;
-    for (const Chapter& one : chapters_) names.push_back(one.script);
-    const int current = chapterOf(engine_.scriptMachine().scripts().nameOf(script.context().scriptNumber()), names);
-    while (list_.running || list_.inCallback) Fiber::yield();
+    const int current = currentChapter();
+    while (currentList().running || currentList().inCallback) Fiber::yield();
 
     if (script.startedWithParents()) {
         Dialog& dialog = engine_.dialog();
         dialog.shadeAtOnce(engine_.style->pageShade);
-        LanguageStrings question;
-        for (size_t i = 0; i < question.size(); ++i) {
-            // LUNARiA.exe 0x1402fabe0: "%s" is the title.
-            std::string text = engine_.exe->string(engine_.game == LucaGame::Loopers ? kLoopersQuestion[i] : kQuestion[i]);
-            if (const size_t at = text.find("%s"); at != std::string::npos) text.replace(at, 2, chapters_[static_cast<size_t>(chapter)].question[i]);
-            question[i] = utf8ToUtf16(text);
-        }
-        dialog.ask(Dialog::kQuestion, question);
+        dialog.ask(Dialog::kQuestion, questionFor(chapter));
         while (dialog.startedWithParents()) Fiber::yield();
         if (dialog.answer != 1) return false;
     }
 
-    engine_.sound->music().stop(kLeaveFrames);
-    Fader<int>& black = stage->black();
-    black.put(255);
-    black.rise(kLeaveFrames, engine_.motionRules);
-    for (;;) {
-        black.look(engine_.motion, engine_.motionRules);
-        if (!black.busy()) break;
-        Fiber::yield();
-    }
-    capturedStep.reset();
-    stage->clearPicture(kBlack);
+    fadeOut(chapter);
     const bool endsSave = engine_.clearSave().startedWithParents();
     if (endsSave) engine_.clearSave().end();
     shown_ = false;

@@ -177,6 +177,7 @@ public:
     int replayState() override { return e.script().jumpState; }
     bool loading() override { return e.messageWin().quiet; }
     bool finishing() override { return e.script().marks.runMode != 0 || e.script().marks.finishText != 0; }
+    bool finishesText() override { return e.script().marks.finishText != 0; }
     void stopFinishing() override { e.script().marks.runMode = 0, e.script().marks.finishText = 0; }
     void stopNextWhole() override { e.script().marks.runMode = RunMarks::kNone; }
     void askNextWhole() override { e.script().setRunMode(RunMarks::kNextWhole); }
@@ -214,6 +215,8 @@ public:
     void noteInput() override { e.script().noteInput(); }
     // 0x1414dffec, 0x1414dfff0 (the script's +0xf09c, +0xf0a0) = -1: no text was seen last.
     void clearLineTimes() override { e.script().lastNumber = e.script().lastScript = -1; }
+    bool atFirstTextPlace() override { return ctx().shown.index == 0; }
+    void maySkipThisFrame() override { e.messageWin().runsDuring[1] = true; }
     // In Kanon.exe 0x1401b9d60: the task's own text (+0xe40) gets a box of the task's width (+0xc70) for 16 lines, the
     // block's text on show in the language in use is laid out in it (0x1401634b0 with -1), the lines' characters without
     // ruby (line +2) are added up, and the text gives everything back (its slot 4).

@@ -41,6 +41,7 @@ struct SelectWinRules {
         Plate,   // one picture as wide as the screen with two rows, the second is the glow. Data: SummerPocketsRB.exe's picture
     };
     Look look = Look::Bars;
+    int frameRadius = 44;   // Look::Frames: of the corners
     bool slidesIn = true;   // the items come from the top (0x140368ae0, AIR.exe 0x140363620); else they are just there
     int itemWidth = 0x500, itemHeight = 0x4a;  // an item's own size. Kanon.exe 0x140216980, AIR.exe 0x14021bb8c
     int itemStep = 100;     // from one item to the next, before the page is laid out
@@ -57,7 +58,9 @@ struct SelectWinRules {
         AnyKeyEnds,    // and any key but those for the cursor ends it, or a press beside the items. Kanon.exe 0x140212ebe, AIR.exe 0x140217d62
         ReadAnswer,    // only if the text behind the answer under the cursor is read; a finger beside the items ends it, at the
                        // end of the frame. CARTAGRA.exe 0x140278156, 0x14027a0bb
-        NotHere,       // nothing of it: LUNARiA.exe 0x14020f62f
+        NotHere,       // nothing of it: LUNARiA.exe 0x14020f62f, HarmoniaFHD.exe 0x14020aff0, planetarian_SnowGlobe.exe 0x14021f180
+        OnlyEnds,      // the end of CARTAGRA.exe's frame alone, and there a finger ends only skipping at a set speed: KOUSAI_TOSHI.exe
+                       // 0x140251b98
     };
     SkipMode skipMode = SkipMode::AnyKeyEnds;
     bool questionEndsSkipMode = true;  // the question before a jump; CARTAGRA.exe 0x140277660: only the answer "yes"

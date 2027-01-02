@@ -378,6 +378,7 @@ add_library(nyan_core STATIC
   src/luca/tasks/cg_gallery_planet.cpp
   src/luca/tasks/cg_gallery_pages.cpp
   src/luca/tasks/chapter_select.cpp
+  src/luca/tasks/chapter_select_newer.cpp
   src/luca/tasks/clear_save.cpp
   src/luca/tasks/commands_flow.cpp
   src/luca/tasks/commands_flow2.cpp

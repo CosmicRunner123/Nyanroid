@@ -19,6 +19,7 @@ namespace nyan::luca {
 
 namespace {
 constexpr int kSlideFrames = 12;
+constexpr int kBoxPicture = 63628;  // KOUSAI_TOSHI.exe 0x140348e60
 
 uint32_t withAlpha(int alpha, uint32_t colour) { return static_cast<uint32_t>(std::min(alpha, 0xff)) << 24 | colour; }
 }  // namespace
@@ -26,7 +27,31 @@ uint32_t withAlpha(int alpha, uint32_t colour) { return static_cast<uint32_t>(st
 LanguageIndicatorRules languageIndicatorRulesFor(LucaGame game) {
     LanguageIndicatorRules rules;  // Kanon.exe 0x1402fdb20, AIR.exe 0x1402fcc50; `stays`: Kanon.exe 0x1404a55d0, CARTAGRA.exe 0x1405182a0, LUNARiA.exe 0x1404a2900
     switch (game) {
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::Harmonia:  // 0x1402e0620, 0x1402e0ae0
+            rules.boxWidth = 240;
+            rules.boxHeight = 54.0f;
+            rules.colours = {0x965a0f, 0x824600};
+            rules.paint = LanguageIndicatorRules::Paint::Rows;
+            rules.outline = 0x643200;
+            rules.textSize = 40;
+            rules.textDown = 7.0f;
+            rules.radius = 16;
+            rules.down = 8.0f;
+            break;
+        case LucaGame::SnowGlobe:  // 0x140305a60, 0x140305f30
+            rules.colours = {0xac6628, 0xac6628};
+            rules.paint = LanguageIndicatorRules::Paint::One;
+            rules.outline = 0xff8935;
+            rules.textLower = {0, 0, 0, 0, 1};
+            break;
+        case LucaGame::KousaiToshi:  // 0x140348f90, 0x140349430
+            rules.boxWidth = 213;
+            rules.paint = LanguageIndicatorRules::Paint::Picture;
+            rules.outline = 0xc49a00;
+            rules.textSize = 37;
+            rules.textDown = 7.0f;
+            rules.textLower = {0, -3, 0, 0, 0};
+            break;
         case LucaGame::Cartagra:  // 0x14035f250, 0x14035f6f0
         case LucaGame::SummerPocketsRB:  // guess: made for 1920 pixels, too; not checked in SummerPocketsRB.exe
             rules.boxWidth = 213;
@@ -69,7 +94,7 @@ LanguageIndicatorRules languageIndicatorRulesFor(LucaGame game) {
 // The object is made with nothing but these fields: Kanon.exe 0x14001bfa0. INIT (0x1402fd4d0, CARTAGRA.exe 0x14035f140,
 // LUNARiA.exe 0x1402f6540, AIR.exe 0x1402fc620) only readies the thread that writes the settings.
 LanguageIndicator::LanguageIndicator(Engine& engine)
-    : Task(*engine.tasks), engine_(engine), rules_(languageIndicatorRulesFor(engine.game)),
+    : Task(*engine.tasks), engine_(engine), rules_(languageIndicatorRulesFor(engine.game)), box_(engine),
       languages_(optionsRulesFor(engine.game, 0, 1).languages) {
     if (languages_.empty()) languages_ = {0, 1, 2};
 }
@@ -93,6 +118,10 @@ void LanguageIndicator::start() {
     Task::start();
 }
 
+void LanguageIndicator::init() {
+    if (rules_.paint == LanguageIndicatorRules::Paint::Picture) box_.open(kBoxPicture);
+}
+
 void LanguageIndicator::onStart() { phase_ = Phase::New; }
 
 void LanguageIndicator::main() {
@@ -106,7 +135,7 @@ void LanguageIndicator::main() {
     };
 
     x_.put(static_cast<float>(width));
-    y_.put(static_cast<float>(width * 8 / 1280));
+    y_.put(rules_.down != 0.0f ? rules_.down : static_cast<float>(width * 8 / 1280));
     x_.glide(static_cast<float>(width - rules_.slideRoom), kSlideFrames);
     alpha_.put(255);
     alpha_.rise(kSlideFrames, engine_.motionRules);
@@ -131,9 +160,10 @@ void LanguageIndicator::main() {
 void LanguageIndicator::draw(DrawStep step) {
     if (step != DrawStep::Overlay) return;
     if (rules_.early) return drawEarly();
+    if (rules_.paint == LanguageIndicatorRules::Paint::Picture) return drawPicture();
     const auto look = [&](auto& fader) { fader.look(engine_.motion, engine_.motionRules); };
 
-    const int radius = width * 16 / 1280;
+    const int radius = rules_.radius != 0 ? rules_.radius : width * 16 / 1280;
     const float boxWidth = static_cast<float>(radius + rules_.boxWidth);
     look(alpha_);
     const int alpha = alpha_.value();
@@ -145,7 +175,8 @@ void LanguageIndicator::draw(DrawStep step) {
         using Paint = LanguageIndicatorRules::Paint;
         case Paint::One: parts.frame(radius, x_.value(), y_.value(), boxWidth, rules_.boxHeight, 1, top); break;
         case Paint::Rows: parts.frame(radius, x_.value(), y_.value(), boxWidth, rules_.boxHeight, 1, top, bottom); break;
-        case Paint::Early: break;
+        case Paint::Early:
+        case Paint::Picture: break;
         case Paint::Corners: parts.frame(radius, x_.value(), y_.value(), boxWidth, rules_.boxHeight, 1, {top, top, bottom, bottom}); break;
     }
 
@@ -156,12 +187,34 @@ void LanguageIndicator::draw(DrawStep step) {
     const float size = static_cast<float>(rules_.textSize);
     const int textWidth = fonts.width(*font, size, text);
     look(y_);
-    int y = static_cast<int>(y_.value() + rules_.textDown);
-    if (engine_.language == Language::English) --y;
+    const int y = static_cast<int>(y_.value() + rules_.textDown) + rules_.textLower[static_cast<size_t>(engine_.language)];
     look(x_);
     const float x = x_.value() + static_cast<float>((rules_.boxWidth - textWidth) / 2) + static_cast<float>(radius / 3);
     fonts.drawOutline(*font, x, static_cast<float>(y), StringLook::plain(size, withAlpha(alpha, rules_.outline)), text, 2);
     fonts.draw(*font, x, static_cast<float>(y), size, withAlpha(alpha, 0xffffff), text);
+}
+
+// KOUSAI_TOSHI.exe 0x140349430: a picture in the place of the box, everything on whole pixels.
+void LanguageIndicator::drawPicture() {
+    const auto look = [&](auto& fader) { fader.look(engine_.motion, engine_.motionRules); };
+    look(x_);
+    const int left = static_cast<int>(x_.value() - 1.0f);
+    look(y_);
+    const int top = static_cast<int>(y_.value() + 2.0f);
+    look(alpha_);
+    const int alpha = alpha_.value();
+    box_.setPlace(left - 6, top - 14);
+    box_.drawPlain(alpha);
+
+    FontStore& fonts = *engine_.fonts;
+    const TextFont* font = fonts.find(rules_.textSize);
+    if (!font) return;
+    const std::u16string& text = name();
+    const float size = static_cast<float>(rules_.textSize);
+    const float x = static_cast<float>(left + (rules_.boxWidth - fonts.width(*font, size, text)) / 2 + width * 16 / 3840);
+    const float y = static_cast<float>(top + static_cast<int>(rules_.textDown) + rules_.textLower[static_cast<size_t>(engine_.language)]);
+    fonts.drawOutline(*font, x, y, StringLook::plain(size, withAlpha(alpha, rules_.outline)), text, 2);
+    fonts.draw(*font, x, y, size, withAlpha(alpha, 0xffffff), text);
 }
 
 // LITBUS_WIN32.exe 0x525560: everything on whole pixels.

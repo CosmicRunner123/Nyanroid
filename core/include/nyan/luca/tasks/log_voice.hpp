@@ -29,6 +29,7 @@ public:
     virtual int replayState() = 0;  // 0x1414e0010: 1 to 5 = it runs through without showing anything, above 0 = quietly
     virtual bool loading() = 0;     // 0x141119778
     virtual bool finishing() = 0;   // 0x140bf6818 or 0x140583b10 isn't 0: the player wants the lines to be over
+    virtual bool finishesText() { return false; }  // only the second of them
     virtual void stopFinishing() = 0;       // both = 0
     // "Show the next message whole": 0x14008bdc0(1), which tells all tasks onSkipAsked().
     virtual void askNextWhole() = 0;
@@ -51,12 +52,16 @@ public:
     virtual void forgetVoiceToRepeat() = 0;  // ctx+0x2478 = 0
     virtual void noteInput() = 0;            // 0x140f396a0 = now: Script::noteInput()
     virtual void clearLineTimes() = 0;       // 0x1414dffec, f0 = -1
+    virtual bool atFirstTextPlace() { return true; }  // ctx+0x1ca8 is 0
     virtual int lettersOfLine() = 0;  // of the text as it is laid out in the task's width: 0x140162440, 0x1401634b0
     virtual void clearWindowTexts() = 0;     // the three of MessageWin, 0x140162c90 for 0x1411186d0 on
     virtual void endRestore() = 0;           // 0x1402068c0
     // A quick jump arrives here: 0x1414db448 = 0, the dialog and the loader stop, the copy for menus is set up from the
     // main context. In 0x1401ba450. False if there was none.
     virtual bool endQuickJump() = 0;
+
+    // The player may skip during this frame though no window shows a line: KOUSAI_TOSHI.exe 0x1412d3e11 = 1.
+    virtual void maySkipThisFrame() {}
 
     // ---- the picture
     virtual bool picturesPending() = 0;  // changes that aren't drawn yet, 0x1401f1030
@@ -95,6 +100,13 @@ struct LogVoiceRules {
     bool fastestRewind = false;
     // The menus' keys follow the tasks' rules and the script's variables (CARTAGRA.exe 0x14021baf0).
     bool menusAsk = false;
+    // KOUSAI_TOSHI.exe 0x1401fee10, 0x1401ff150, 0x1401ff840: a line that goes on is one as any other, which the script waits for, and it
+    // takes the block's next text; the history gets those with the mark "finish". What the player does while the pictures of a line
+    // that was to be over are still moving counts.
+    bool linesGoOn = false;
+    // planetarian_SnowGlobe.exe 0x1401c51a0: the system menu is refused with the quick saves (26005) instead of by its own variable, and a
+    // double click never asks for it.
+    bool menuWithQuickSaves = false;
     // LITBUS_WIN32.exe 0x49c790: the line waits for the voice alone, no time of the voice's own is added to the script's gap, which
     // is another variable; neither help nor quick load, and the wheel opens log and menu if it turns pages.
     bool early = false;
@@ -133,6 +145,7 @@ public:
     void finish(int mode, int least, int perLetter, int rest);
 
     void beforeFibers() override;  // Kanon.exe 0x1401ba360
+    bool heardWhilePicturesMove();  // KOUSAI_TOSHI.exe, in 0x1401fee10 and 0x1401ff840: true = no more waiting for them
     void main() override;          // Kanon.exe 0x1401ba450, CARTAGRA.exe 0x14021baf0, LUNARiA.exe 0x1401b73d0, AIR.exe 0x1401bf070
     void draw(DrawStep step) override;     // Kanon.exe 0x1401bb170
     void resetFields() override;           // Kanon.exe 0x1401bb2d0

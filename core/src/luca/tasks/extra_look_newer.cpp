@@ -104,6 +104,10 @@ void ExtraLook::openKousai(ImageList& front, int number) {
     }
     arrowLeft = opened(front, 60231);
     arrowRight = opened(front, 60233);
+    openMarks(front);
+}
+
+void ExtraLook::openMarks(ImageList& front) {
     markPlate = opened(front, 63694);
     if (!services_.exe || !identifyExe(*services_.exe).knownBuild) return;
     std::string name = services_.exe->string(services_.exe->here(0x1404f1798));  // 0x1400b2290

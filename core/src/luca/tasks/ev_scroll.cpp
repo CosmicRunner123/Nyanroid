@@ -44,11 +44,11 @@ float larger(float movement, float mean) { return std::abs(movement) < std::abs(
 
 // The second scale as slot 3 leaves it while nothing is zoomed. Kanon.exe 0x14021c7f3. (The exe also writes the
 // screen's size to +0x30 and +0x34 of the scale; the port's Zoom has neither.)
-void plainScale(Zoom& s) {
+void plainScale(Zoom& s, bool afterTurn) {
     s.from = s.to = s.now = {};
     s.elapsed = s.frames = 0.0f;
     s.delay = 0;
-    s.centreMode = Zoom::BeforeTurn;
+    s.centreMode = afterTurn ? Zoom::AfterTurn : Zoom::BeforeTurn;
     s.used = s.thereAndBack = false;
     s.keep = 0;
     s.breath = s.swingX = s.swingY = 0.0f;
@@ -78,20 +78,28 @@ EvScrollRules evScrollRulesFor(LucaGame game) {
         rules.pictureMayRefuse = true;
     };
     switch (game) {
-        case LucaGame::Harmonia:  // UNREAD
         case LucaGame::Kanon:
             break;
-        case LucaGame::SnowGlobe:  // UNREAD
+        case LucaGame::Harmonia:  // 0x1402110e0, 0x140211200, 0x1402114f0: LUNARiA.exe's; 0x140211a20: Kanon.exe's keys
+            older();
+            break;
+        case LucaGame::SnowGlobe:  // 0x140225350, 0x140225490, 0x140225850, 0x140225f10
+            older();
+            rules.leaveKeys = 0x0ffffa0f0f007c0f;
+            rules.hideWindowNumber = 19;
+            rules.stillWithList = true;
+            break;
         case LucaGame::Air:
             rules.leaveKeys = 0x0ffffa0f0f007c0f;
             rules.hideWindowNumber = 19;
             break;
-        case LucaGame::KousaiToshi:  // UNREAD
+        case LucaGame::KousaiToshi:  // 0x140255b00, 0x140255c30, 0x140256000, 0x140256660
         case LucaGame::Cartagra:
         case LucaGame::Lunaria:
             older();
             rules.leaveKeys = 0x0ffffa0f0f007c0f;
             rules.hideWindowNumber = 19;
+            rules.plainAfterTurn = game == LucaGame::KousaiToshi;
             break;
         case LucaGame::Loopers:
             // guess: as LUNARiA.exe, not checked in LOOPERS.exe. Data: the functions the first three rules stand in are as long as
@@ -182,6 +190,8 @@ void EvScroll::reset() {
     dragging_ = -1;
 }
 
+bool EvScroll::mayScroll(const Image& picture) const { return !rules_.stillWithList || picture.list.next == nullptr; }
+
 // Kanon.exe 0x140218bc0, CARTAGRA.exe 0x14027df50, LUNARiA.exe 0x140214e40, AIR.exe 0x14021da90.
 void EvScroll::setTall(Image* picture, int y0) {
     if (rules_.early) return setTallEarly(picture, y0);
@@ -194,7 +204,7 @@ void EvScroll::setTall(Image* picture, int y0) {
     }
     const float h = static_cast<float>(picture->canvasHeight()) * picture->scaleY;
     minY_ = 0.0f;
-    if (static_cast<float>(height) < h) {
+    if (static_cast<float>(height) < h && mayScroll(*picture)) {
         picture_ = picture;
         scrolls_ = 2;
         startY_ = 0.0f;
@@ -227,7 +237,7 @@ void EvScroll::setWide(bool keep, Image* picture, int x0) {
     int y0 = kNone;
     if (!keep) {
         // The viewer: what the picture's own place and centre say becomes the scroll's start.
-        if (x0 == kNone && static_cast<float>(width) < static_cast<float>(p.canvasWidth()) * p.scaleY) {
+        if (x0 == kNone && mayScroll(p) && static_cast<float>(width) < static_cast<float>(p.canvasWidth()) * p.scaleY) {
             const float own = read(p.place[0].x);
             const float centre = p.centreX[p.centreIndex()];
             put(p.place[0].x, 0.0f);
@@ -243,7 +253,7 @@ void EvScroll::setWide(bool keep, Image* picture, int x0) {
                 zeroCentreY(p, true);
             }
         }
-        if (static_cast<float>(height) < static_cast<float>(p.canvasHeight()) * p.scaleY) {
+        if (static_cast<float>(height) < static_cast<float>(p.canvasHeight()) * p.scaleY && mayScroll(p)) {
             const float own = read(p.place[0].y);
             y0 = rules_.startFromFile
                      ? static_cast<int>(engine_.files->value(FileKind::Images, image_value::kStartY, p.picture))
@@ -259,7 +269,7 @@ void EvScroll::setWide(bool keep, Image* picture, int x0) {
     }
     setTall(picture, y0);
     minX_ = 0.0f;
-    if (static_cast<float>(p.canvasWidth()) * p.scaleX <= static_cast<float>(width)) {
+    if (static_cast<float>(p.canvasWidth()) * p.scaleX <= static_cast<float>(width) || !mayScroll(p)) {
         maxX_ = 0.0f;
         return;
     }
@@ -477,7 +487,7 @@ void EvScroll::prepareDraw() {
         put(p.place[0].x, 0.0f);
         p.cameraY = read(y_);
         put(p.place[0].y, 0.0f);
-        plainScale(p.scale2);
+        plainScale(p.scale2, rules_.plainAfterTurn);
         return;
     }
 

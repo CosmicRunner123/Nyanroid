@@ -33,6 +33,10 @@ struct EvScrollRules {
     // Hiding the window decides whether the picture scrolls at all: not when the picture says no (Image::flag1288 == 0)
     // or the script's variable 26011 is set. CARTAGRA.exe, LUNARiA.exe. Kanon.exe and AIR.exe never switch it off.
     bool pictureMayRefuse = false;
+    // A picture with a list of parts (Image::list) doesn't scroll. planetarian_SnowGlobe.exe 0x140225350, 0x140225490.
+    bool stillWithList = false;
+    // How the second scale is left while nothing is zoomed: KOUSAI_TOSHI.exe 0x140258b60; else before the turn.
+    bool plainAfterTurn = false;
     // Keys that end the look at the picture, besides those main() names. Kanon.exe 0x14021b9ce and
     // 0x14021b9da: also V, H, L and bit 23; not in CARTAGRA.exe 0x140281098, LUNARiA.exe 0x140217bde, AIR.exe 0x1402208e2.
     uint64_t leaveKeys = 0x0ffffa0fff007c0f;
@@ -117,6 +121,7 @@ private:
     float read(Fader<float>& fader) const;
     void zeroCentreX(Image& picture, bool all) const;
     void zeroCentreY(Image& picture, bool all) const;
+    bool mayScroll(const Image& picture) const;
     bool sceneHeld() const;  // Kanon.exe 0x14015f130
     void takePlaces();       // open(): Kanon.exe's way
     void takePlacesOld();    // LUNARiA.exe's way

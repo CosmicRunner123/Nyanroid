@@ -97,6 +97,7 @@ ItemSelectRules itemSelectRulesFor(LucaGame game) {
             r.onlyInnerScrolls = r.measuresAlways = r.seenInPart = r.handEndsOrder = true;
             r.captionPicksLanguage = r.narrowTextLosesWidest = r.drawFontByLanguage = r.goesByFarthestItem = true;
             r.chineseWithKana = 3;
+            r.mouseAlsoBehind = true;
             r.marksSoundAtOnce = true;
             break;
         case LucaGame::KousaiToshi:
