@@ -11,7 +11,7 @@ Windows. The behaviour follows the engines' own executables, studied with Ghidra
 | White Album 2's engine | WHITE ALBUM2 Extended Edition (with the English patch) and its Special Contents |
 | Diesel Engine | Full Metal Daemon Muramasa; You and Me and Her; Phantom of Inferno; Mojika; The Song of Saya; Slow Damage; sweet pool |
 | Innocent Grey's engine | Flowers - Le Volume Sur Printemps, Ete, Automne and Hiver (the GOG English releases) |
-| Luca System | Kanon; AIR; Little Busters! English Edition; CARTAGRA; LUNARiA -Virtualized Moonchild- (the English Windows releases) |
+| Luca System | Kanon; AIR (also its other two Windows builds); Little Busters! English Edition; CARTAGRA; LUNARiA -Virtualized Moonchild-; Harmonia Full HD Edition; planetarian Snow Globe (the English Windows releases); KOUSAI TOSHI (Japanese) |
 
 **No games are included.** Nyanroid contains no code or data from the games it runs: play your own
 copies, copied from their install folders. It is not affiliated with or endorsed by the games'
